@@ -1,0 +1,262 @@
+{
+  "global": {
+    "tickRateMs": 50,
+    "defaultViewportWidth": 960,
+    "defaultViewportHeight": 540,
+    "spawnBuffer": {
+      "margin": 80,
+      "extraRange": 140,
+      "minDistance": 240,
+      "maxDistance": 900
+    },
+    "despawn": {
+      "outsideViewportMs": 3500,
+      "maxLifetimeMs": 180000,
+      "unseenGraceMs": 12000,
+      "leaveSpeedFactor": 1.15
+    },
+    "render": {
+      "scale": 3,
+      "healthBar": {
+        "width": 46,
+        "height": 5,
+        "offsetY": 86,
+        "trackColor": 3811864,
+        "fillColor": 14694703,
+        "borderColor": 0,
+        "borderAlpha": 0.55,
+        "borderPadding": 1
+      }
+    },
+    "sync": {
+      "interpolationSpeed": 18,
+      "maxExtrapolationMs": 150
+    },
+    "interaction": {
+      "clickRadius": 54,
+      "clickRadiusY": 90
+    },
+    "playerHurtbox": {
+      "halfWidth": 34,
+      "halfHeight": 52,
+      "offsetY": -4
+    },
+    "projectiles": {
+      "updateRateMs": 50
+    },
+    "ai": {
+      "separationRadius": 64,
+      "hardSeparationFactor": 0.85,
+      "steering": {
+        "rays": 16,
+        "maxDistance": 220,
+        "smoothing": 0.3,
+        "interestWeight": 1.0,
+        "dangerWeight": 1.0,
+        "noise": 0.06,
+        "separationInterestWeight": 1.2
+      },
+      "neural": {
+        "enabled": true,
+        "inputSize": 5,
+        "hiddenSize": 6,
+        "outputSize": 4,
+        "learningRate": 0.015,
+        "weightInitScale": 0.45,
+        "weightJitter": 0.35,
+        "mutationChance": 0.7,
+        "eliteCount": 5,
+        "cloneChance": 0.35,
+        "mutationScale": 0.12,
+        "rewardPerDamage": 0.25
+      }
+    }
+  },
+  "enemies": {
+    "Kırmızı Beyin": {
+      "charKey": "char17",
+      "spawn": {
+        "startTime": "05:30",
+        "endTime": "09:00",
+        "ratePerSecond": 0.14,
+        "maxAlive": 7,
+        "group": {
+          "enabled": true,
+          "minSize": 3,
+          "maxSize": 4,
+          "spread": 72
+        }
+      },
+      "despawn": {
+        "outsideViewportMs": 3500,
+        "maxLifetimeMs": 180000
+      },
+      "stats": {
+        "speed": 130,
+        "health": 100,
+        "damage": 8
+      },
+      "attack": {
+        "type": "melee",
+        "range": 64,
+        "hitRange": 82,
+        "cooldownMs": 1000,
+        "animation": "punch",
+        "animationDurationMs": 520,
+        "hitDelayMs": 160,
+        "moveSpeedFactorDuringAttack": 0
+      },
+      "ai": {
+        "style": "pack-hunter",
+        "detectionRange": 850,
+        "leash": {
+          "engageRange": 560,
+          "breakRange": 700,
+          "cooldownMs": 2500
+        },
+        "wanderRadius": 420,
+        "wanderIntervalMs": 3200,
+        "wanderSpeedFactor": 0.5,
+        "combatSpeedFactor": 1.0,
+        "surroundRadius": 58,
+        "orbitSpeed": 0.35,
+        "steering": {
+          "separationRadius": 58,
+          "targetWeight": 1.0,
+          "wanderWeight": 0.35,
+          "cohesionWeight": 0.75,
+          "alignmentWeight": 0.55,
+          "orbitWeight": 0.25
+        },
+        "personality": {
+          "aggression": 0.85,
+          "noise": 0.16,
+          "orbitBias": 0.2,
+          "noiseSpeed": 1.2,
+          "speedJitter": 0.1
+        }
+      }
+    },
+    "Mor Canavar": {
+      "charKey": "char16",
+      "spawn": {
+        "startTime": "18:30",
+        "endTime": "04:00",
+        "ratePerSecond": 0.22,
+        "maxAlive": 8,
+        "group": {
+          "enabled": false
+        }
+      },
+      "despawn": {
+        "outsideViewportMs": 4000,
+        "maxLifetimeMs": 220000
+      },
+      "stats": {
+        "speed": 64,
+        "health": 200,
+        "damage": 30
+      },
+      "attack": {
+        "type": "melee",
+        "range": 60,
+        "hitRange": 84,
+        "cooldownMs": 1500,
+        "animation": "punch",
+        "animationDurationMs": 520,
+        "hitDelayMs": 180,
+        "moveSpeedFactorDuringAttack": 0
+      },
+      "ai": {
+        "style": "stalker",
+        "detectionRange": 700,
+        "wanderRadius": 180,
+        "wanderIntervalMs": 4200,
+        "wanderSpeedFactor": 0.35,
+        "combatSpeedFactor": 0.9,
+        "surroundRadius": 54,
+        "orbitSpeed": 0.45,
+        "steering": {
+          "separationRadius": 70,
+          "targetWeight": 1.0,
+          "wanderWeight": 0.5,
+          "orbitWeight": 0.5
+        },
+        "personality": {
+          "aggression": 0.7,
+          "noise": 0.22,
+          "orbitBias": 0.45,
+          "noiseSpeed": 1.4,
+          "speedJitter": 0.08
+        }
+      }
+    },
+    "Ateş Canavarı": {
+      "charKey": "char15",
+      "spawn": {
+        "startTime": "12:00",
+        "endTime": "15:30",
+        "ratePerSecond": 0.28,
+        "maxAlive": 10,
+        "group": {
+          "enabled": false
+        }
+      },
+      "despawn": {
+        "outsideViewportMs": 3800,
+        "maxLifetimeMs": 180000
+      },
+      "stats": {
+        "speed": 96,
+        "health": 80,
+        "damage": 20
+      },
+      "attack": {
+        "type": "ranged",
+        "range": 300,
+        "minRange": 140,
+        "cooldownMs": 2000,
+        "animation": "throw",
+        "animationDurationMs": 720,
+        "hitDelayMs": 220,
+        "moveSpeedFactorDuringAttack": 0.2,
+        "projectile": {
+          "speed": 260,
+          "radius": 12,
+          "color": 16734751,
+          "outlineColor": 16765286,
+          "originOffset": 26,
+          "leadFactor": 0.5,
+          "lifespanMs": 2600,
+          "hitRadius": 18
+        }
+      },
+      "ai": {
+        "style": "kiter",
+        "detectionRange": 850,
+        "leash": {
+          "engageRange": 620,
+          "breakRange": 760,
+          "cooldownMs": 2500
+        },
+        "wanderRadius": 150,
+        "wanderIntervalMs": 3600,
+        "wanderSpeedFactor": 0.4,
+        "combatSpeedFactor": 1.0,
+        "steering": {
+          "separationRadius": 74,
+          "targetWeight": 1.0,
+          "wanderWeight": 0.4,
+          "orbitWeight": 0.8
+        },
+        "personality": {
+          "aggression": 0.65,
+          "noise": 0.18,
+          "orbitBias": 0.65,
+          "noiseSpeed": 1.6,
+          "speedJitter": 0.1
+        }
+      }
+    }
+  }
+}

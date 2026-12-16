@@ -8,7 +8,6 @@ const TITLE = 'SOHBET';
 const PADDING = 10;
 const TITLE_H = 24;
 const INPUT_H = 34;
-const ROW_H = 22;
 const MIN_W = 260;
 const MIN_H = 150;
 const MAX_ROWS = 60;           // ekranda tutulan en fazla satir (kaydirma icin)
@@ -19,7 +18,7 @@ const COLORS = {
   log: 0x000000,
   inputBg: 0x0d130d,
   title: '#c8f7bf',
-  system: '#8fae8f',
+  system: '#bfa7ff',
   name: '#9fe8a8',
   chat: '#e8f3e8',
   mention: '#ffe9b0',
@@ -35,7 +34,7 @@ export class ChatBox {
     this.group = null;
     this.lines = [];
     this.width = 460;
-    this.height = 240;
+    this.height = 300;
     this.margin = 16;
     this.dirty = false;
     this._text = '';
@@ -99,6 +98,11 @@ export class ChatBox {
 
   close() {
     if (!this.open) return;
+    if (this._detachResize) {
+      this._detachResize();
+      this._detachResize = null;
+    }
+    this._resizing = false;
     this.open = false;
     this._text = '';
     this.model.lookbackIndex = this.model.lookback.length;
@@ -114,10 +118,14 @@ export class ChatBox {
   rebuild() {
     if (!this.open) return;
     const text = this._text;
+    const resizing = this._resizing;
     this.close();
     this.open = true;
     this._text = text;
     this._build();
+    // Sürükleme sırasında yeniden kurulum olur; aktif boyutlandırma durumu
+    // korunmazsa hareket bir sonraki karede kesilir.
+    this._resizing = resizing;
   }
 
   _build() {
@@ -141,7 +149,7 @@ export class ChatBox {
     group.add(scene.add.text(ox + PADDING, oy + PADDING, TITLE, {
       fontFamily: 'Monocraft', fontSize: '16px', fontStyle: 'bold', color: COLORS.title
     }).setOrigin(0, 0).setDepth(depth).setScrollFactor(0));
-    group.add(scene.add.text(ox + w - PADDING, oy + PADDING, 'Koseden boyutlandir', {
+    group.add(scene.add.text(ox + w - PADDING - 24, oy + PADDING + 2, 'Sag ustten boyutlandir', {
       fontFamily: 'Monocraft', fontSize: '12px', color: COLORS.name
     }).setOrigin(1, 0).setDepth(depth).setScrollFactor(0));
 
@@ -217,20 +225,23 @@ export class ChatBox {
     const scene = this.scene;
     const origin = this.origin();
     const size = 22;
-    const mark = scene.add.text(origin.x + this.width - size + 4, origin.y + this.height - size + 2, '\u2b1a', {
+    // Tutamac sag ust kosede durur; pencere sol alt koseye yapisik kalir.
+    const mark = scene.add.text(origin.x + this.width - size + 4, origin.y + 2, '\u2b1a', {
       fontFamily: 'Monocraft', fontSize: '14px', color: COLORS.name, alpha: 0.8
     }).setOrigin(0, 0).setDepth(depth + 1).setScrollFactor(0);
     group.add(mark);
     const handle = scene.add.rectangle(
-      origin.x + this.width - size / 2, origin.y + this.height - size / 2, size, size, 0x000000, 0.001
+      origin.x + this.width - size / 2, origin.y + size / 2, size, size, 0x000000, 0.001
     ).setDepth(depth + 2).setScrollFactor(0).setInteractive({ useHandCursor: true });
     group.add(handle);
 
-    // Sol alt köşe sabittir: sürükleme yalnızca pencereyi büyütür/küçültür.
+    // Sol alt kose sabittir: sag ustten surukleme genisligi ve yuksekligi
+    // degistirir; alt kenar yerinde kalir.
     const onMove = (pointer) => {
       if (!this._resizing || !this.open) return;
       const base = this.origin();
-      this.setSize(pointer.x - base.x, pointer.y - base.y);
+      const bottom = scene.scale.height - this.margin;
+      this.setSize(pointer.x - base.x, bottom - pointer.y);
     };
     const onUp = () => { this._resizing = false; };
     handle.on('pointerdown', () => { this._resizing = true; });
@@ -311,24 +322,31 @@ export class ChatBox {
 
   // --- Gunluk cizimi ------------------------------------------------------
 
-  // En son mesajlar ekranin altindadir; havuzdaki satirlar tersten doldurulur.
+  // En son mesajlar ekranin altindadir; satirlarin gercek (sarilmis) yuksekligi
+  // olculur ve yukari dogru yigilir. Boylece uzun/sarilmis mesajlar diger
+  // satirlarin ustune binmez. Sigmayan eski mesajlar gizlenir.
   _renderLog() {
     if (!this.lines.length) return;
     const log = this._logRect();
     const origin = this.origin();
-    const visible = Math.max(1, Math.floor((log.h - 8) / ROW_H));
+    const left = origin.x + log.x + 6;
+    const top = origin.y + log.y + 4;
+    const bottom = origin.y + log.y + log.h - 4;
+    const rowGap = 2;
     const entries = this.model.journal.slice(-Math.min(this.lines.length, MAX_ROWS));
+    let cursorBottom = bottom;
     let shown = 0;
     for (let i = entries.length - 1; i >= 0 && shown < this.lines.length; i--) {
       const entry = entries[i];
       const line = this.lines[shown];
       line.setText(this._lineText(entry));
       line.setColor(this._lineColor(entry));
-      line.setVisible(shown < visible);
-      line.setPosition(
-        origin.x + log.x + 6,
-        origin.y + log.y + 4 + (visible - 1 - shown) * ROW_H
-      );
+      const textHeight = Math.max(1, line.height);
+      const y = cursorBottom - textHeight;
+      if (y < top) break;
+      line.setPosition(left, y);
+      line.setVisible(true);
+      cursorBottom = y - rowGap;
       shown++;
     }
     for (let i = shown; i < this.lines.length; i++) this.lines[i].setVisible(false);

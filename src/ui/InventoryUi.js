@@ -40,6 +40,10 @@ export class InventoryUi {
       count: entry.slot.count
     })));
     scene.inventoryView.refreshHotbar(items);
+    // Seçili hotbar slottaki eşya ele alınır (envanter değişince de güncel kalır).
+    if (scene.player && scene.inventoryView.selectedHotbarItem !== undefined) {
+      scene.player.setHeldItem(scene.inventoryView.selectedHotbarItem);
+    }
     if (!scene.inventoryView.isOpen) return;
     scene.inventoryView.refresh(items, this.summaryText());
   }

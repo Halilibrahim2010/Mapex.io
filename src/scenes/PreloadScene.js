@@ -27,7 +27,7 @@ export class PreloadScene extends Phaser.Scene {
   // Karakter spritesheet'leri JSON'daki characters ayarından yüklenir.
   loadCharacters() {
     const characters = getCharacters();
-    for (let i = 1; i <= characters.count; i++) {
+    for (let i = 1; i <= characters.files.length; i++) {
       const file = characters.files[(i - 1) % characters.files.length];
       this.load.spritesheet(`char${i}`, `assets/Characters/Char ${i}/${file}`, {
         frameWidth: characters.frameWidth,

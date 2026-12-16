@@ -1,0 +1,22 @@
+{
+  "player": {
+    "attack": {
+      "range": 95,
+      "damage": 25,
+      "cooldownMs": 420,
+      "animation": "punch",
+      "animationDurationMs": 500,
+      "hitRadius": 64
+    },
+    "holdItem": {
+      "offsetX": 24,
+      "offsetY": 25,
+      "scale": 1,
+      "depthOffset": 2
+    }
+  },
+  "effects": {
+    "hitFlashColor": 16724787,
+    "hitFlashDurationMs": 120
+  }
+}

@@ -8,6 +8,10 @@ export const LIGHT_RADIUS = 28;       // oyuncunun kendi ışığı: fenerle ayn
 export const LIGHT_FALLOFF = 2.0;     // dış yarıçap 56px (fener 160px); fenerin anlamı kalsın diye küçük tutuldu
 // Fener ışığının sıcak turuncu parıltısı (karanlık delmenin üstüne eklenir).
 export const LAMP_GLOW_COLOR = 'rgba(255, 170, 80, 0.14)';
+// Gece katmanı canvas'ı ekran çözünürlüğünden bağımsız sınırlı boyutta çizilir;
+// büyük ekranlarda her karede tam çözünürlük doku güncellemesini önler.
+const MAX_NIGHT_CANVAS_DIM = 960;
+const NIGHT_DRAW_INTERVAL_MS = 33; // en fazla ~30 fps yeniden çizim
 
 import { getSettings, onSettingsChange, keyCodeName } from '../core/GameSettings.js';
 
@@ -26,6 +30,9 @@ export class DayNightCycle {
     this._skipAccumulator = 0;
     this._skipSendTimer = 0;
     this._unbindSettings = null;
+    this._lastDrawKey = null;
+    this._lastDrawAt = -Infinity;
+    this._lastClockText = '';
   }
 
   // Zaman hızlandırma tuşu Ayarlar'dan gelir; atama değişince yeniden bağlanır.
@@ -76,9 +83,22 @@ export class DayNightCycle {
     this._unbindSettings = onSettingsChange(() => this._bindTimeSkipKey());
     this.refreshSize();
   }
+  _canvasSize(w, h) {
+    const safeW = Math.max(2, Number(w) || 2);
+    const safeH = Math.max(2, Number(h) || 2);
+    const factor = Math.min(1, MAX_NIGHT_CANVAS_DIM / Math.max(safeW, safeH));
+    return {
+      width: Math.max(2, Math.round(safeW * factor)),
+      height: Math.max(2, Math.round(safeH * factor))
+    };
+  }
+
   _createNightCanvas(w, h) {
     if (this.scene.textures.exists('night_canvas')) this.scene.textures.remove('night_canvas');
-    this.nightTex = this.scene.textures.createCanvas('night_canvas', Math.max(2, w), Math.max(2, h));
+    const size = this._canvasSize(w, h);
+    this._canvasW = size.width;
+    this._canvasH = size.height;
+    this.nightTex = this.scene.textures.createCanvas('night_canvas', size.width, size.height);
   }
 
   // Keep the overlay covering the screen on resize.
@@ -88,7 +108,16 @@ export class DayNightCycle {
     const h = height !== undefined ? height : this.scene.scale.height;
     this._createNightCanvas(w, h);
     this.overlay.setTexture('night_canvas');
+    this.overlay.setDisplaySize(w, h);
+    this._lastDrawKey = null;
     if (this.clockText) this.clockText.setPosition(w - 12, 12);
+  }
+
+  _setClockText() {
+    const text = this.formatClock();
+    if (text === this._lastClockText) return;
+    this._lastClockText = text;
+    if (this.clockText) this.clockText.setText(text);
   }
 
   // 0 = full day, 1 = full night.
@@ -128,7 +157,8 @@ export class DayNightCycle {
     const nightness = this.nightness;
     if (nightness <= 0.01) {
       this.overlay.setVisible(false);
-      this.clockText.setText(this.formatClock());
+      this._lastDrawKey = null;
+      this._setClockText();
       return;
     }
     this.overlay.setVisible(true);
@@ -137,42 +167,77 @@ export class DayNightCycle {
     const w = this.scene.scale.width;
     const h = this.scene.scale.height;
     const cam = this.scene.cameras.main;
+    const player = this.scene.player;
+    // Canvas ekrandan küçük olabilir: tüm koordinatlar bu oranla ölçeklenir.
+    const canvasW = Math.max(2, this._canvasW || 2);
+    const canvasH = Math.max(2, this._canvasH || 2);
+    const scaleX = canvasW / Math.max(2, w);
+    const scaleY = canvasH / Math.max(2, h);
+    const scale = (scaleX + scaleY) * 0.5;
+
+    // Aynı görüntü için gereksiz yeniden çizimi atla ve ~30 fps'e sınırla.
+    const playerScreenX = player ? Math.round(player.x - cam.scrollX) : 0;
+    const playerScreenY = player ? Math.round(player.y - cam.scrollY) : 0;
+    const drawKey = [
+      Math.round(nightness * 500),
+      Math.round(cam.scrollX),
+      Math.round(cam.scrollY),
+      playerScreenX,
+      playerScreenY
+    ].join('|');
+    const nowPerf = performance.now();
+    if (
+      drawKey === this._lastDrawKey ||
+      nowPerf - this._lastDrawAt < NIGHT_DRAW_INTERVAL_MS
+    ) {
+      this._setClockText();
+      return;
+    }
+    this._lastDrawKey = drawKey;
+    this._lastDrawAt = nowPerf;
+
     const ctx = this.nightTex.context;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
-    ctx.clearRect(0, 0, w, h);
+    ctx.clearRect(0, 0, canvasW, canvasH);
     // Nötr koyu renk: sarı/turuncu bir ton yok.
     ctx.globalAlpha = nightness * NIGHT_MAX_ALPHA;
     ctx.fillStyle = 'rgb(2, 3, 10)';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, canvasW, canvasH);
 
-    if (this.scene.player) {
-      const sx = this.scene.player.x - cam.scrollX;
-      const sy = this.scene.player.y - cam.scrollY;
+    if (player) {
+      const sx = playerScreenX * scaleX;
+      const sy = playerScreenY * scaleY;
       const R = LIGHT_RADIUS;          // dar, gerçekçi çekirdek
       const R_OUTER = R * LIGHT_FALLOFF;
+      const R_OUTER_PX = R_OUTER * scale;
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'destination-out';
       // Fenerle aynı çizim ailesi: iç yarıçap çok küçük (R*0.15), duraklar
       // fenerin delme gradientiyle aynı oranda. Böylece oyuncu fenerin
       // içine girince iki ışığın sınırı sert halka gibi görünmez.
-      const grad = ctx.createRadialGradient(sx, sy, R * 0.15, sx, sy, R_OUTER);
+      const grad = ctx.createRadialGradient(
+        sx, sy, R * 0.15 * scale, sx, sy, R_OUTER_PX
+      );
       grad.addColorStop(0, 'rgba(0,0,0,0.9)');
       grad.addColorStop(0.55, 'rgba(0,0,0,0.5)');
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(sx, sy, R_OUTER, 0, Math.PI * 2);
+      ctx.arc(sx, sy, R_OUTER_PX, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
       // Delik açıldıktan sonra hafif sıcak parıltı: fenerin tonu, çok daha
       // zayıf; küçük ışık büyük ışığın içine pürüzsüz erisin diye.
-      const glow = ctx.createRadialGradient(sx, sy, 2, sx, sy, R_OUTER * 0.7);
+      const glow = ctx.createRadialGradient(
+        sx, sy, 2, sx, sy, R_OUTER_PX * 0.7
+      );
       glow.addColorStop(0, 'rgba(255,170,80,0.06)');
       glow.addColorStop(1, 'rgba(255,170,80,0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(sx, sy, R_OUTER * 0.7, 0, Math.PI * 2);
+      ctx.arc(sx, sy, R_OUTER_PX * 0.7, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -181,14 +246,19 @@ export class DayNightCycle {
     const lights = this.scene.layer ? this.scene.layer.lights : null;
     if (lights) {
       for (const light of lights.values()) {
-        const sx = light.x - cam.scrollX;
-        const sy = light.y - cam.scrollY;
-        const radius = light.radius;
-        if (sx < -radius * 2 || sy < -radius * 2 || sx > w + radius * 2 || sy > h + radius * 2) continue;
+        const sx = (light.x - cam.scrollX) * scaleX;
+        const sy = (light.y - cam.scrollY) * scaleY;
+        const radius = light.radius * scale;
+        if (
+          sx < -radius * 2 || sy < -radius * 2 ||
+          sx > canvasW + radius * 2 || sy > canvasH + radius * 2
+        ) continue;
         // 1) Karanlığı delme (şeffaflaştırma).
         ctx.globalCompositeOperation = 'destination-out';
         ctx.globalAlpha = 1;
-        const grad = ctx.createRadialGradient(sx, sy, radius * 0.15, sx, sy, radius);
+        const grad = ctx.createRadialGradient(
+          sx, sy, radius * 0.15, sx, sy, radius
+        );
         grad.addColorStop(0, `rgba(0,0,0,${light.strength})`);
         grad.addColorStop(0.55, `rgba(0,0,0,${light.strength * 0.55})`);
         grad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -210,7 +280,7 @@ export class DayNightCycle {
       ctx.globalAlpha = nightness * NIGHT_MAX_ALPHA;
     }
     this.nightTex.refresh();
-    this.clockText.setText(this.formatClock());
+    this._setClockText();
   }
 
   formatClock() {

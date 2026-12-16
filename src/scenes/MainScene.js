@@ -1,6 +1,6 @@
 // Oyun sahnesi: yalnızca sistemleri kurar ve her frame onları çalıştırır.
 // Oyun mantığı sistemlerde (world/, systems/, ui/) yaşar; sahne ince kalır.
-import { getGameData, statsList, getCharacters } from '../core/ObjectDefs.js';
+import { getGameData, statsList, getCharacters, getCombatDefs } from '../core/ObjectDefs.js';
 import { consumeStartRequest } from '../core/StartRequest.js';
 import { WorldGenerator } from '../core/WorldGenerator.js';
 import { safeSpawnPoint } from '../world/SpawnPoint.js';
@@ -8,6 +8,7 @@ import { TerrainSystem } from '../systems/TerrainSystem.js';
 import { InteractionSystem } from '../systems/InteractionSystem.js';
 import { DropSystem } from '../systems/DropSystem.js';
 import { AmbienceSystem } from '../systems/AmbienceSystem.js';
+import { EnemySystem } from '../systems/EnemySystem.js';
 import { NetworkManager } from '../network/NetworkManager.js';
 import { MovementSync } from '../network/MovementSync.js';
 import { GroundLayer, GROUND_KIND } from '../world/GroundLayer.js';
@@ -18,6 +19,7 @@ import { Player } from '../entities/Player.js';
 import { SoundFX } from '../core/SoundFX.js';
 import { Hud } from '../ui/Hud.js';
 import { PauseMenu } from '../ui/PauseMenu.js';
+import { DeathScreen } from '../ui/DeathScreen.js';
 import { InventoryView } from '../ui/InventoryView.js';
 import { CraftingView } from '../ui/CraftingView.js';
 import { Inventory } from '../core/Inventory.js';
@@ -50,6 +52,9 @@ export class MainScene extends Phaser.Scene {
     this.clickEffects = [];
     this.chopCursor = null;
     this.isStarted = false;
+    this.lastAttackAt = -Infinity;
+    this.dead = false;
+    this.deathScreen = null;
   }
 
   create() {
@@ -79,6 +84,7 @@ export class MainScene extends Phaser.Scene {
     this.layer = new ObjectLayer(this, this.generator, this.terrain, this.removedByKind);
     this.drops = new DropSystem(this);
     this.interactions = new InteractionSystem(this, this.layer);
+    this.enemySystem = new EnemySystem(this);
     this.inventory = new Inventory();
     this.inventoryView = new InventoryView(this);
     this.inventoryView.createHotbar(5);
@@ -92,6 +98,10 @@ export class MainScene extends Phaser.Scene {
     this.pauseMenu = new PauseMenu(this, {
       onOpenInventory: () => this.toggleInventory(),
       onStateChange: (open) => { this.menuOpen = open; }
+    });
+    this.deathScreen = new DeathScreen(this, {
+      onMainMenu: () => window.location.reload(),
+      onRespawn: () => this.respawnPlayer()
     });
     this.dayNight = new DayNightCycle(this);
     this.dayNight.create();
@@ -108,6 +118,8 @@ export class MainScene extends Phaser.Scene {
       if (this.dayNight) this.dayNight.refreshSize(w, h);
       if (this.inventoryView) this.inventoryView.layoutHotbar(w, h);
       if (this._layoutChatUi) this._layoutChatUi();
+      // Ekran ölçüsü değişti: sunucuya yeni görünür alanı bildir.
+      this.sendViewport();
     });
 
     // Menü, oyun sahnesi hazır olmadan tıklandıysa bekleyen isteği şimdi uygula;
@@ -142,8 +154,18 @@ export class MainScene extends Phaser.Scene {
   // Odak sirasi: sohbet > envanter > sohbet kisayolu. Sohbet acikken oyun
   // tuslari (hareket, envanter, kesme) calismaz; yazi yazma onceliklidir.
   _handleKeydown(event) {
+    if (this.dead) return;
     if (this.chatBox && this.chatBox.handleKeydown(event)) return;
     if (this._handleInventoryKeys(event)) return;
+    if (!this.chatOpen && !this.menuOpen && !this.settingsOpen) {
+      if (event.key >= '1' && event.key <= '5') {
+        const index = parseInt(event.key, 10) - 1;
+        if (this.inventoryView && this.inventoryView.hotbar) {
+          this.inventoryView.selectHotbar(index);
+          if (this.player) this.player.setHeldItem(this.inventoryView.selectedHotbarItem);
+        }
+      }
+    }
     this._handleChatToggle(event);
   }
 
@@ -164,11 +186,110 @@ export class MainScene extends Phaser.Scene {
   }
 
   _pointerDown(pointer) {
-    if (this.menuOpen || this.inventoryOpen || this.settingsOpen || this.chatOpen) return;
+    if (this.dead || this.menuOpen || this.inventoryOpen || this.settingsOpen || this.chatOpen) return;
     const point = this._worldPoint(pointer);
-    this.chopCursor = { x: point.x + CURSOR_TIP_OFFSET_X, y: point.y + CURSOR_TIP_OFFSET_Y };
-    this.spawnClickEffect(this.chopCursor.x, this.chopCursor.y);
-    this.interactions.pointerDown(point.x + CURSOR_TIP_OFFSET_X, point.y + CURSOR_TIP_OFFSET_Y);
+    const cursorX = point.x + CURSOR_TIP_OFFSET_X;
+    const cursorY = point.y + CURSOR_TIP_OFFSET_Y;
+    this.chopCursor = { x: cursorX, y: cursorY };
+    // Düşmana tıklandıysa kesme başlatma: yakınsa yumruk at.
+    const enemy = this.enemySystem ? this.enemySystem.pickAt(point.x, point.y) : null;
+    if (enemy) {
+      if (this.interactions.holdTarget) this.interactions.cancel();
+      this.spawnClickEffect(cursorX, cursorY);
+      this._attackEnemy(enemy);
+      return;
+    }
+    this.spawnClickEffect(cursorX, cursorY);
+    this.interactions.pointerDown(cursorX, cursorY);
+  }
+
+  // Tıklanan düşmana yakın mesafedeyse yumruk animasyonu + sunucu isteği.
+  _attackEnemy(enemy) {
+    if (!enemy || !this.player) return false;
+    const attack = (getCombatDefs().player || {}).attack || {};
+    const range = Number(attack.range) || 95;
+    const cooldown = Number(attack.cooldownMs) || 420;
+    const now = this.time.now;
+    this.player.faceToward(enemy.x);
+    const distance = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
+    if (distance > range) return false;
+    if (now - this.lastAttackAt < cooldown) return false;
+    this.lastAttackAt = now;
+    this.player.triggerAttack(attack.animationDurationMs);
+    if (this.network && this.network.sendAttack) {
+      this.network.sendAttack(enemy.id);
+    }
+    return true;
+  }
+
+  // Yerel oyuncunun canı değiştiğinde (sunucu hasarı veya yerel güncelleme):
+  // can sıfıra düşerse ölüm ekranını açar.
+  onLocalHealthChanged(health) {
+    if (!this.isStarted) return;
+    if (Number(health) <= 0) {
+      this._triggerDeath();
+      return;
+    }
+    // Sunucu canı yeniden yükselttiyse (örn. debug komutu) ölüm ekranını kapat.
+    if (this.dead && this.deathScreen && this.deathScreen.isOpen) {
+      this.dead = false;
+      this.deathScreen.destroy();
+      this.sendViewport();
+    }
+  }
+
+  _triggerDeath() {
+    if (this.dead) return;
+    this.dead = true;
+    if (this.player) this.player.chopAnim = false;
+    if (this.interactions && this.interactions.holdTarget) this.interactions.cancel();
+    if (this.chatBox && this.chatBox.isOpen) this.chatBox.close();
+    if (this.inventoryView && this.inventoryView.isOpen) {
+      this.inventoryView.close();
+      if (this.craftingView) this.craftingView.close();
+      this.inventoryOpen = false;
+    }
+    if (this.settingsPanel && this.settingsPanel.open) {
+      // Ayarlar pause menüsünden açıldıysa geri dönüş pause menüyü tekrar
+      // açmasın: önce geri çağrıyı kaldır, sonra kapat.
+      this.settingsPanel.onBack = null;
+      this.settingsPanel.closePanel();
+    }
+    if (this.pauseMenu && this.pauseMenu.isOpen) this.pauseMenu.close();
+    if (this.cameras && this.cameras.main && this.cameras.main.flash) {
+      this.cameras.main.flash(320, 150, 0, 0);
+    }
+    if (!this.deathScreen) {
+      this.deathScreen = new DeathScreen(this, {
+        onMainMenu: () => window.location.reload(),
+        onRespawn: () => this.respawnPlayer()
+      });
+    }
+    this.deathScreen.show();
+  }
+
+  // Ölüm ekranındaki "Tekrar Doğma": canı doldur, sunucuya bildir, ekranı kapat.
+  respawnPlayer() {
+    if (!this.dead) return;
+    this.dead = false;
+    if (this.deathScreen) this.deathScreen.destroy();
+    if (this.player) {
+      const max = this.player.maxHealth > 0 ? this.player.maxHealth : 100;
+      this.player.setHealth(max, max);
+    }
+    this.lastAttackAt = -Infinity;
+    this.sendViewport();
+  }
+
+  // Görünür dünya alanını (kamera viewport) sunucuya bildirir.
+  sendViewport() {
+    if (!this.network || !this.network.sendViewport) return;
+    const cam = this.cameras.main;
+    const zoom = cam.zoom > 0 ? cam.zoom : 1;
+    const view = cam.worldView;
+    const width = view && view.width > 0 ? view.width : cam.width / zoom;
+    const height = view && view.height > 0 ? view.height : cam.height / zoom;
+    this.network.sendViewport(width, height);
   }
 
   _pointerMove(pointer) {
@@ -206,16 +327,17 @@ export class MainScene extends Phaser.Scene {
       .setShadow(1, 1, 'rgba(0, 0, 0, 0.6)', 2)
       .setDepth(10);
 
+    // Debug katmani agdan once hazir olmali: sunucunun gonderdigi ilk
+    // debugState (hitbox/grid/ray/ai) kacirilmaz.
+    this.debugOverlay = new DebugOverlay(this);
     this.network = new NetworkManager(this, this.playerName, charId, this.session);
+    this.sendViewport();
     // Ağ senkronu için gönderilen son değerler (gereksiz paket göndermemek için).
     this.inventoryUi = new InventoryUi(this);
     this.movementSync = new MovementSync(this);
     this.pauseMenu.bindEscapeKey();
     this._bindKeyActions();
     this._startChat();
-    // Debug: hitbox cizimi (sunucudan gelen debugCollider olayi NetworkManager
-    // uzerinden bu katmani acar/kapatir).
-    this.debugOverlay = new DebugOverlay(this);
   }
 
   // Sohbet: servis (ag), pencere (sol altta) ve bildirimler (ustte) birlikte kurulur.
@@ -399,6 +521,18 @@ export class MainScene extends Phaser.Scene {
     if (!state) return;
     for (const item of state.removed || []) this.handleRemoteObjectRemoved(item.kind, item.id);
     if (state.drops) this.drops.applyState(state.drops);
+    if (state.enemies && this.enemySystem) {
+      this.enemySystem.sync({
+        t: state.serverTime,
+        enemies: state.enemies,
+        projectiles: state.projectiles || []
+      });
+    }
+  }
+
+  // Sunucudan gelen snapshot: { t, enemies, projectiles } (eski dizi de olabilir).
+  applyEnemiesUpdate(payload) {
+    if (this.enemySystem) this.enemySystem.sync(payload || { enemies: [] });
   }
 
   refreshUi() {
@@ -431,7 +565,7 @@ export class MainScene extends Phaser.Scene {
   // --- Frame döngüsü ---
 
   update(time, delta) {
-    if (this.player && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen) {
+    if (this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen) {
       // Katmanlar önce tazelenir: çarpışma çözümü güncel collider'larla yapılmalı.
       this._updateLayers();
       this.player.update();
@@ -440,6 +574,7 @@ export class MainScene extends Phaser.Scene {
       this._syncNetwork();
       this._updateDepth();
     }
+    if (this.enemySystem) this.enemySystem.update(delta);
     this.interactions.updateHover(this.drops);
     this.updateClickEffects();
     this.ground.updateWater(time);
@@ -447,6 +582,7 @@ export class MainScene extends Phaser.Scene {
     this.ambience.update(delta);
     if (this.inventoryView.isOpen) this.refreshUi();
     this._updateChat();
+    if (this.deathScreen) this.deathScreen.update(delta);
     if (this.debugOverlay) this.debugOverlay.update();
   }
 

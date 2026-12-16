@@ -1,4 +1,5 @@
 {
   "port": 12090,
-  "corsOrigin": "*"
+  "corsOrigin": "*",
+  "enableEnemies": true
 }

@@ -116,6 +116,16 @@ export class ChatModel {
   // boylece yerel mod veya hatali bir paket gunluge sizamaz.
   applyIncoming(message) {
     if (!message || !message.text) return null;
+    if (message.kind === 'system') {
+      return this.add({
+        kind: 'system',
+        fromId: message.fromId,
+        from: message.from || 'Sistem',
+        to: message.to || null,
+        text: message.text,
+        at: message.at
+      });
+    }
     if (message.kind === 'private') {
       if (!message.to) return null;
       if (!this.isSelf(message.to)) return null;

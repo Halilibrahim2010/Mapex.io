@@ -4,14 +4,17 @@
 export const ANIM_STATE = {
   IDLE: 0,
   WALK: 1,
-  CHOP: 2
+  CHOP: 2,
+  THROW: 3
 };
 
 // Sayısal durumdan animasyon anahtarını üretir (charKey: 'char3' gibi).
+// Anahtarlar shared/animationsDefs.json'daki animasyon adlarıyla eşleşir.
 const SUFFIX = {
   [ANIM_STATE.IDLE]: 'idle',
   [ANIM_STATE.WALK]: 'walk',
-  [ANIM_STATE.CHOP]: 'punch'
+  [ANIM_STATE.CHOP]: 'punch',
+  [ANIM_STATE.THROW]: 'throw'
 };
 
 export function animKeyOf(charKey, state) {

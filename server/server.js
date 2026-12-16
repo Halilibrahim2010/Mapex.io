@@ -5,6 +5,7 @@ const path = require("path");
 const { Server } = require("socket.io");
 
 const { GameWorld } = require("./game/GameWorld");
+const GameData = require("./game/GameData");
 const { GameClock, PlayerRegistry } = require("./game/GameClock");
 const { InventoryStore } = require("./game/InventoryStore");
 const { attachSocketHandlers } = require("./game/SocketHandlers");
@@ -17,8 +18,8 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 
 // MIN ve MAX sürüm limitlerin
-const MIN_VERSION = "1.1.1";
-const MAX_VERSION = "1.1.1";
+const MIN_VERSION = "1.2.0";
+const MAX_VERSION = "1.2.0";
 
 // Semver mantığı veya basit string/float kıyaslaması için yardımcı fonksiyon
 function isVersionAllowed(v) {
@@ -74,6 +75,7 @@ const players = new PlayerRegistry();
 const clock = new GameClock(io);
 
 clock.start();
+
 const gameHandlers = attachSocketHandlers(
   io,
   world,
@@ -85,27 +87,44 @@ const gameHandlers = attachSocketHandlers(
 
 function startTerminal() {
   // Terminal REPL: client sohbetinde yazılan /komutlar buradan da çalıştırılabilir
-  // (aynı DebugCommands havuzu). Yayın (io.emit) tüm istemcilere gider.
+  // (aynı shared/commands.js ayristiricisi, "server" baglami). Yayın (io.emit)
+  // tüm istemcilere gider.
   const readline = require("readline");
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
     prompt: "mapex> ",
   });
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try { rl.close(); } catch (error) { /* yoksay */ }
+    let exited = false;
+    const done = () => {
+      if (exited) return;
+      exited = true;
+      process.exit(0);
+    };
+    try { io.close(); } catch (error) { /* yoksay */ }
+    try { server.close(done); } catch (error) { done(); }
+    const timer = setTimeout(done, 1500);
+    if (timer.unref) timer.unref();
+  };
   console.log(
-    "[Terminal] /komut yazabilirsin (örn. /collider show, /tile show, /help). Kapat: /exit",
+    "[Terminal] /komut yazabilirsin (örn. /help, /hitbox on, /grid on). Kapat: /exit",
   );
   rl.prompt();
   rl.on("line", async (line) => {
     const text = String(line || "").trim();
     if (text) {
-      if (text === "/exit" || text === "exit") {
-        console.log("[Terminal] Sunucu kapatılıyor...");
-        process.exit(0);
-      }
       try {
         const result = await gameHandlers.runCommand(text);
         if (result && result.reply) console.log(result.reply);
+        if (result && result.exit) {
+          shutdown();
+          return;
+        }
       } catch (error) {
         console.error("[Terminal] Komut hatası:", error.message);
       }
@@ -134,6 +153,13 @@ try {
     error.message,
   );
 }
+
+// Oyun döngüsü: düşman simülasyonu shared/enemiesDefs.json'daki tickRateMs ile döner.
+// serverSettings.json yüklendikten sonra başlatılır.
+const enemyTickMs = Math.max(20, Number(GameData.enemiesGlobal().tickRateMs) || 50);
+setInterval(() => {
+  world.update(io, clock, players, serverSettings);
+}, enemyTickMs);
 
 const PORT = process.env.PORT || serverSettings.port;
 server.listen(PORT, () => {

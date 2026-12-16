@@ -31,6 +31,7 @@ export class InventoryView {
     this.window = null;
     this.isOpen = false;
     this.selectedIndex = null;
+    this.selectedHotbarIndex = null;
     this.dropBuffer = "";
     this._hoverText = null;
     this._byIndex = new Map();
@@ -133,8 +134,14 @@ export class InventoryView {
         .setDepth(depth)
         .setScrollFactor(0);
       group.add(countText);
-      bg.on("pointerover", () => bg.setTint(0x9fe8a8));
-      bg.on("pointerout", () => bg.clearTint());
+      bg.on("pointerover", () => { if (this.selectedHotbarIndex !== i) bg.setTint(0x9fe8a8); });
+      bg.on("pointerout", () => { if (this.selectedHotbarIndex !== i) bg.clearTint(); });
+      bg.on("pointerdown", () => {
+        this.selectHotbar(i);
+        if (this.scene.player) {
+          this.scene.player.setHeldItem(this.selectedHotbarItem);
+        }
+      });
       slots.push({ bg, icon, countText });
     }
 
@@ -218,22 +225,42 @@ export class InventoryView {
   refreshHotbar(items) {
     if (!this.hotbar) return;
     const { slots, startX, startY, slot, gap } = this.hotbar;
+    // Önce tüm slotları temizle
     for (let i = 0; i < slots.length; i++) {
-      // items öğeleri { slot: { itemId, count }, index } biçimindedir.
-      const slotData = items[i] ? items[i].slot : null;
-      const icon = slotData ? this.iconOf(slotData.itemId) : null;
+      slots[i].icon.setVisible(false);
+      slots[i].countText.setVisible(false);
+    }
+    // Dolu slotları yerleştir
+    for (const entry of items) {
+      const i = entry.index;
+      if (i >= slots.length) continue;
+      const slotData = entry.slot;
+      const icon = this.iconOf(slotData.itemId);
+      if (!icon) continue;
       const s = slots[i];
-      if (!slotData || !icon) {
-        s.icon.setVisible(false);
-        s.countText.setVisible(false);
-        continue;
-      }
       s.icon.setTexture(icon);
       this._fitIcon(s.icon, slot * 0.7);
       s.icon.setVisible(true);
       s.countText.setText(String(slotData.count)).setVisible(true);
       s.icon.setPosition(startX + i * (slot + gap), startY - 4);
     }
+  }
+
+  selectHotbar(index) {
+    if (!this.hotbar) return;
+    if (this.selectedHotbarIndex !== null) {
+      const prev = this.hotbar.slots[this.selectedHotbarIndex];
+      if (prev && prev.bg) prev.bg.clearTint();
+    }
+    this.selectedHotbarIndex = index;
+    const curr = this.hotbar.slots[index];
+    if (curr && curr.bg) curr.bg.setTint(0xffd700);
+  }
+
+  get selectedHotbarItem() {
+    if (!this.hotbar || this.selectedHotbarIndex === null) return null;
+    const slot = this.scene.inventory ? this.scene.inventory.slots[this.selectedHotbarIndex] : null;
+    return slot ? slot.itemId : null;
   }
 
   // --- Tam envanter penceresi (I tuşu) ---

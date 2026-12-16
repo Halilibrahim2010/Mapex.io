@@ -1,5 +1,6 @@
 import { createCharAnims } from "../animations/CharAnims.js";
 import { ANIM_STATE, animKeyOf } from "./AnimState.js";
+import { getObjectDef, getCombatDefs } from "../core/ObjectDefs.js";
 
 // Uzak oyuncunun kesme barı: kendi barımız yeşil, başkasınınki sarı.
 const HOLD_BAR_WIDTH = 52;
@@ -37,11 +38,34 @@ export class RemotePlayer {
     this.animState = ANIM_STATE.IDLE; // Sunucudan gelen animasyon durumu
     this.health = 100;
     this.maxHealth = 100;
+    this.invincible = false;
 
     // Kesme barı (yalnızca karşı oyuncu ağaç keserken görünür).
     this.holdBar = scene.add.graphics();
     this.holdBar.setVisible(false);
     this.hold = { id: null, progress: 0, x: 0, y: 0 };
+
+    this.heldItemId = null;
+    this.heldItemSprite = scene.add.sprite(x, y, this.charKey).setVisible(false);
+  }
+
+  setHeldItem(itemId) {
+    if (this.heldItemId === itemId) return;
+    this.heldItemId = itemId;
+    if (!itemId) {
+      this.heldItemSprite.setVisible(false);
+      return;
+    }
+    const def = getObjectDef(itemId);
+    const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+    const scale = Number.isFinite(Number(holdCfg.scale)) ? Number(holdCfg.scale) : 1.5;
+    if (def && def.textures.length > 0) {
+      this.heldItemSprite.setTexture(def.textures[0]);
+      this.heldItemSprite.setVisible(true);
+      this.heldItemSprite.setScale(scale);
+    } else {
+      this.heldItemSprite.setVisible(false);
+    }
   }
 
   setHealth(health, maxHealth) {
@@ -55,14 +79,35 @@ export class RemotePlayer {
     this.nameText.setText(this.name);
   }
 
+  // /tp komutu: isinlanan oyuncu kayarak degil aninda yeni konumda gorunur.
+  teleport(x, y) {
+    const nextX = Number.isFinite(Number(x)) ? Number(x) : this.sprite.x;
+    const nextY = Number.isFinite(Number(y)) ? Number(y) : this.sprite.y;
+    this.targetX = nextX;
+    this.targetY = nextY;
+    this.sprite.setPosition(nextX, nextY);
+    this.nameText.setPosition(nextX, nextY - 44);
+    if (this.holdBar) this.holdBar.clear();
+    if (this.heldItemSprite && this.heldItemSprite.visible) {
+      const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+      const offX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
+      const offY = Number.isFinite(Number(holdCfg.offsetY)) ? Number(holdCfg.offsetY) : 10;
+      this.heldItemSprite.setPosition(
+        Math.round(nextX + (this.facingLeft ? -offX : offX)),
+        Math.round(nextY + offY)
+      );
+    }
+  }
+
   // Sunucudan yeni pozisyon/durum geldiğinde çağrılır. Animasyon artık
   // tahmin edilmez; sunucudan gelen "anim" alanı doğrudan uygulanır.
-  setServerPosition(x, y, facingLeft, anim, hold) {
+  setServerPosition(x, y, facingLeft, anim, hold, heldItem) {
     this.targetX = x;
     this.targetY = y;
     this.facingLeft = facingLeft;
     if (Number.isInteger(anim)) this.animState = anim;
     if (hold) this.hold = hold;
+    if (heldItem !== undefined) this.setHeldItem(heldItem);
 
     this.sprite.setFlipX(this.facingLeft);
   }
@@ -150,11 +195,26 @@ export class RemotePlayer {
     // Karşı oyuncunun kesme barı (sarı) hedef nesnenin üstünde çizilir.
     this._drawHoldBar();
     if (this.holdBar.visible) this.holdBar.setDepth(feetY + 1);
+
+    if (this.heldItemSprite && this.heldItemSprite.visible) {
+      const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+      const offX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
+      const offY = Number.isFinite(Number(holdCfg.offsetY)) ? Number(holdCfg.offsetY) : 10;
+      const depthOffset = Number.isFinite(Number(holdCfg.depthOffset)) ? Number(holdCfg.depthOffset) : 1;
+      const offsetX = this.facingLeft ? -offX : offX;
+      this.heldItemSprite.setPosition(
+        Math.round(this.sprite.x + offsetX),
+        Math.round(this.sprite.y + offY)
+      );
+      this.heldItemSprite.setFlipX(this.facingLeft);
+      this.heldItemSprite.setDepth(feetY + depthOffset);
+    }
   }
 
   destroy() {
     this.sprite.destroy();
     this.nameText.destroy();
     if (this.holdBar) this.holdBar.destroy();
+    if (this.heldItemSprite) this.heldItemSprite.destroy();
   }
 }

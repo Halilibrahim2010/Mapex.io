@@ -1,142 +1,299 @@
-// Debug komutlari: sohbet uzerinden "/komut ..." yazilir, sunucu calistirir.
-// Sunucu yetkili: tum dogrulama burada, istemciye guvenilmez.
-// Yeni komut eklemek icin COMMANDS'e fonksiyon ekle:
-//   async (ctx, args) => ({ ok, reply, broadcast })
-function findPlayerByName(players, name) {
-  const wanted = String(name || '').trim().toLowerCase();
-  if (!wanted) return null;
-  const all = players.all();
-  for (const [id, player] of Object.entries(all)) {
-    if (String(player.name || '').toLowerCase() === wanted) return { id, player };
+// Ortak komut yurutucusu: ayristirma ve kullanim metinleri shared/commands.js
+// icindedir; burada yalnizca sunucu yetkili islemler yapilir.
+// Istemci sohbeti "client" baglamiyla (varsayilanlar komut sahibine gore),
+// sunucu terminali "server" baglamiyla (hedef ismi zorunlu) calisir.
+const path = require('path');
+const { pathToFileURL } = require('url');
+const GameData = require('./GameData');
+
+let sharedPromise = null;
+function loadShared() {
+  if (!sharedPromise) {
+    const file = path.join(__dirname, '..', '..', 'shared', 'commands.js');
+    sharedPromise = import(pathToFileURL(file).href);
   }
-  for (const [id, player] of Object.entries(all)) {
-    if (String(player.name || '').toLowerCase().startsWith(wanted)) return { id, player };
-  }
-  return null;
+  return sharedPromise;
 }
-
-function parseClockArg(arg) {
-  const match = /^(\d{1,2}):(\d{1,2})$/.exec(String(arg || '').trim());
-  if (!match) return null;
-  const hour = Number(match[1]);
-  const minute = Number(match[2]);
-  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-  return { hour, minute };
-}
-
-const DAY_LENGTH_MS = 15 * 60 * 1000;
-
-function currentClock(clock) {
-  const ms = ((clock.now() % DAY_LENGTH_MS) + DAY_LENGTH_MS) % DAY_LENGTH_MS;
-  const hour = Math.floor((ms / DAY_LENGTH_MS) * 24);
-  const minute = Math.floor((((ms / DAY_LENGTH_MS) * 24) % 1) * 60);
-  return { hour, minute, text: String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0') };
-}
-
-
-const COMMANDS = {
-  collider: async (ctx, args) => {
-    const mode = String(args[0] || '').toLowerCase();
-    if (mode !== 'show' && mode !== 'hide') {
-      return { ok: false, reply: 'Kullanim: /collider show|hide', broadcast: null };
-    }
-    // Durum sunucuda saklanir: sonradan katilan oyuncular da gorur.
-    const visible = mode === 'show';
-    if (ctx.debugState) ctx.debugState.colliderVisible = visible;
-    return {
-      ok: true,
-      reply: visible ? 'Hitboxlar acildi.' : 'Hitboxlar kapatildi.',
-      broadcast: { event: 'debugCollider', data: { visible } }
-    };
-  },
-  tile: async (ctx, args) => {
-    const mode = String(args[0] || '').toLowerCase();
-    if (mode !== 'show' && mode !== 'hide') {
-      return { ok: false, reply: 'Kullanim: /tile show|hide', broadcast: null };
-    }
-    const visible = mode === 'show';
-    if (ctx.debugState) ctx.debugState.tileVisible = visible;
-    return {
-      ok: true,
-      reply: visible ? 'Tile izgarasi acildi.' : 'Tile izgarasi kapatildi.',
-      broadcast: { event: 'debugTile', data: { visible } }
-    };
-  },
-  time: async (ctx, args) => {
-    const sub = String(args[0] || '').toLowerCase();
-    if (sub === 'get') {
-      const clock = currentClock(ctx.clock);
-      return { ok: true, reply: 'Saat: ' + clock.text, broadcast: null };
-    }
-    if (sub === 'set') {
-      const parsed = parseClockArg(args[1]);
-      if (!parsed) {
-        return { ok: false, reply: 'Kullanim: /time set SS:DD', broadcast: null };
-      }
-      const targetMs = ((parsed.hour * 60 + parsed.minute) / (24 * 60)) * DAY_LENGTH_MS;
-      const now = currentClock(ctx.clock);
-      const nowMs = ((now.hour * 60 + now.minute) / (24 * 60)) * DAY_LENGTH_MS;
-      let delta = targetMs - nowMs;
-      if (delta < 0) delta += DAY_LENGTH_MS;
-      ctx.clock.skip(delta);
-      const text = String(parsed.hour).padStart(2, '0') + ':' + String(parsed.minute).padStart(2, '0');
-      return { ok: true, reply: 'Saat ' + text + ' olarak ayarlandi.', broadcast: null };
-    }
-    return { ok: false, reply: 'Kullanim: /time set 5:40 | /time get', broadcast: null };
-  },
-  player: async (ctx, args) => {
-    const sub = String(args[0] || '').toLowerCase();
-    const field = String(args[1] || '').toLowerCase();
-    if (sub !== 'set' || field !== 'health') {
-      return { ok: false, reply: 'Kullanim: /player set health <isim> <can>', broadcast: null };
-    }
-    const value = Number(args[3]);
-    if (!args[2] || !Number.isFinite(value)) {
-      return { ok: false, reply: 'Kullanim: /player set health <isim> <can>', broadcast: null };
-    }
-    const found = findPlayerByName(ctx.players, args[2]);
-    if (!found) {
-      return { ok: false, reply: '"' + args[2] + '" adli oyuncu bulunamadi.', broadcast: null };
-    }
-    const clamped = Math.max(0, Math.min(found.player.maxHealth || 100, Math.floor(value)));
-    ctx.players.setHealth(found.id, clamped, found.player.maxHealth);
-    return {
-      ok: true,
-      reply: found.player.name + ' cani ' + clamped + ' yapildi.',
-      broadcast: {
-        event: 'playerHealthUpdate',
-        data: { id: found.id, health: clamped, maxHealth: found.player.maxHealth }
-      }
-    };
-  },
-  help: async () => ({
-    ok: true,
-    reply: 'Komutlar: /collider show|hide, /tile show|hide, /time set SS:DD, /time get, /player set health <isim> <can>',
-    broadcast: null
-  })
-};
 
 function isCommand(text) {
   return String(text || '').trim().startsWith('/');
 }
 
-function parse(text) {
-  const parts = String(text || '').trim().slice(1).split(/\s+/).filter(Boolean);
-  if (!parts.length) return null;
-  return { name: parts[0].toLowerCase(), args: parts.slice(1) };
+function normalizeName(value) {
+  let text = String(value || '').trim();
+  try {
+    text = text.toLocaleLowerCase('tr-TR');
+  } catch (error) {
+    text = text.toLowerCase();
+  }
+  return text;
+}
+
+function findPlayerByName(players, name) {
+  if (!players) return null;
+  const wanted = normalizeName(name);
+  if (!wanted) return null;
+  const all = players.all ? players.all() : players;
+  const list = Object.entries(all || {});
+  for (const [id, player] of list) {
+    if (normalizeName(player.name) === wanted) return { id, player };
+  }
+  for (const [id, player] of list) {
+    if (normalizeName(player.name).startsWith(wanted)) return { id, player };
+  }
+  return null;
+}
+
+function issuerOf(ctx) {
+  if (!ctx || !ctx.socket || !ctx.players) return null;
+  const player = ctx.players.get(ctx.socket.id);
+  return player ? { id: ctx.socket.id, player } : null;
+}
+
+function resolveTarget(ctx, targetName) {
+  if (targetName) {
+    const found = findPlayerByName(ctx.players, targetName);
+    if (!found) return { error: `"${targetName}" adli oyuncu bulunamadi.` };
+    return found;
+  }
+  const issuer = issuerOf(ctx);
+  if (!issuer) return { error: 'Oyuncu bulunamadi.' };
+  return issuer;
+}
+
+function fail(reply) {
+  return { ok: false, reply, broadcast: null };
+}
+
+const DEBUG_LABELS = {
+  hitbox: 'Hitboxlar',
+  grid: 'Chunk izgarasi',
+  ray: 'Isin cizgileri',
+  ai: 'AI durum etiketleri'
+};
+
+function debugStateData(ctx) {
+  const state = ctx.debugState || {};
+  return {
+    hitbox: Boolean(state.hitbox),
+    grid: Boolean(state.grid),
+    ray: Boolean(state.ray),
+    ai: Boolean(state.ai)
+  };
+}
+
+const HANDLERS = {
+  help: async (ctx, parsed, shared) => ({
+    ok: true,
+    reply: shared.helpText(parsed.context),
+    broadcast: null
+  }),
+
+  exit: async (ctx, parsed) => {
+    if (parsed.context !== 'server') return fail('Bilinmeyen komut: /exit');
+    return { ok: true, exit: true, reply: 'Sunucu kapatiliyor...', broadcast: null };
+  },
+
+  hitbox: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+  grid: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+  ray: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+  ai: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+
+  time: async (ctx, parsed, shared) => {
+    const clock = ctx.clock;
+    if (!clock) return fail('Oyun saati bulunamadi.');
+    const state = clock.state ? clock.state() : {};
+    const dayLength = Number(state.dayLength) || 15 * 60 * 1000;
+    if (parsed.action === 'get') {
+      const parts = shared.clockPartsFromMs(clock.now(), dayLength);
+      return {
+        ok: true,
+        reply: `Saat: ${parts.text} (${shared.timePeriod(parts.hour)}).`,
+        broadcast: null
+      };
+    }
+    clock.setTime(parsed.hour, parsed.minute);
+    const text = shared.formatClock(parsed.hour, parsed.minute);
+    return {
+      ok: true,
+      reply: `Saat ${text} (${shared.timePeriod(parsed.hour)}) olarak ayarlandi.`,
+      broadcast: null
+    };
+  },
+
+  hp: async (ctx, parsed, shared) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const player = resolved.player;
+    if (parsed.amount === null) {
+      const health = Math.ceil(Number(player.health) || 0);
+      return {
+        ok: true,
+        reply: `${player.name} cani: ${health}/${player.maxHealth}.`,
+        broadcast: null
+      };
+    }
+    const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+    const clamped = Math.max(0, Math.min(max, Math.floor(parsed.amount)));
+    ctx.players.setHealth(resolved.id, clamped, max);
+    return {
+      ok: true,
+      reply: `${player.name} cani ${clamped} yapildi.`,
+      broadcast: {
+        event: 'playerHealthUpdate',
+        data: { id: resolved.id, health: clamped, maxHealth: max }
+      }
+    };
+  },
+
+  heal: async (ctx, parsed) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const player = resolved.player;
+    const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+    ctx.players.setHealth(resolved.id, max, max);
+    return {
+      ok: true,
+      reply: `${player.name} cani dolduruldu (${max}/${max}).`,
+      broadcast: {
+        event: 'playerHealthUpdate',
+        data: { id: resolved.id, health: max, maxHealth: max }
+      }
+    };
+  },
+
+  invincible: async (ctx, parsed) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const player = resolved.player;
+    const current = Boolean(player.invincible);
+    const next = parsed.mode === null ? !current : Boolean(parsed.mode);
+    ctx.players.setInvincible(resolved.id, next);
+    return {
+      ok: true,
+      reply: `${player.name} dokunulmazligi ${next ? 'acildi' : 'kapatildi'}.`,
+      broadcast: {
+        event: 'playerInvincibleUpdate',
+        data: { id: resolved.id, invincible: next }
+      }
+    };
+  },
+
+  give: async (ctx, parsed, shared) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const itemId = String(parsed.itemId || '').trim();
+    if (!GameData.isDefinedItem(itemId)) {
+      return fail(shared.usageError('give', parsed.context, `Bilinmeyen esya: ${itemId}.`));
+    }
+    const result = ctx.store.give(resolved.id, itemId, parsed.count);
+    if (!result) return fail(`${resolved.player.name} envanteri bulunamadi.`);
+    if (result.added > 0) {
+      if (typeof ctx.persistGrant === 'function') {
+        void ctx.persistGrant(resolved.id, itemId, result.added);
+      }
+      if (ctx.io && typeof ctx.io.to === 'function') {
+        ctx.io.to(resolved.id).emit('inventoryState', result.snapshot);
+      }
+      const reply = result.added < parsed.count
+        ? `${resolved.player.name} envanterine ${itemId} x${result.added} eklendi (istenen ${parsed.count}, envanter siniri).`
+        : `${resolved.player.name} envanterine ${itemId} x${result.added} eklendi.`;
+      return { ok: true, reply, broadcast: null };
+    }
+    return fail(`${resolved.player.name} envanteri dolu; ${itemId} eklenemedi.`);
+  },
+
+  tp: async (ctx, parsed, shared) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const target = resolved.player;
+    let x;
+    let y;
+    if (parsed.mode === 'coords') {
+      x = Number(parsed.x);
+      y = Number(parsed.y);
+    } else {
+      const dest = findPlayerByName(ctx.players, parsed.destName);
+      if (!dest) return fail(`"${parsed.destName}" adli oyuncu bulunamadi.`);
+      x = (Number(dest.player.x) || 0) + shared.TELEPORT_BESIDE_OFFSET;
+      y = Number(dest.player.y) || 0;
+    }
+    ctx.players.teleport(resolved.id, x, y);
+    return {
+      ok: true,
+      reply: `${target.name} isinlandi: (${Math.round(x)}, ${Math.round(y)}).`,
+      broadcast: {
+        event: 'playerTeleport',
+        data: { id: resolved.id, x, y }
+      }
+    };
+  },
+
+  spawn: async (ctx, parsed, shared) => {
+    const enemyName = parsed.enemyName;
+    if (!GameData.enemyDef(enemyName)) {
+      return fail(shared.usageError('spawn', parsed.context, `Bilinmeyen yaratik tipi: ${enemyName}.`));
+    }
+    const system = ctx.world && ctx.world.enemySystem;
+    if (!system || typeof system.spawnManual !== 'function') {
+      return fail('Dusman sistemi bulunamadi.');
+    }
+    const now = Date.now();
+    const created = system.spawnManual(enemyName, parsed.count, parsed.x, parsed.y, now);
+    if (typeof system.emitState === 'function' && ctx.io) {
+      system.emitState(ctx.io, now);
+    }
+    const baseReply = `${enemyName} x${created.length} doguruldu (${Math.round(parsed.x)}, ${Math.round(parsed.y)}).`;
+    return {
+      ok: true,
+      reply: parsed.warning ? `${parsed.warning} ${baseReply}` : baseReply,
+      broadcast: null
+    };
+  }
+};
+
+function toggleDebug(ctx, parsed, name) {
+  if (!ctx.debugState) ctx.debugState = {};
+  const current = Boolean(ctx.debugState[name]);
+  const next = parsed.mode === null ? !current : Boolean(parsed.mode);
+  ctx.debugState[name] = next;
+  return {
+    ok: true,
+    reply: `${DEBUG_LABELS[name]} ${next ? 'acildi' : 'kapatildi'}.`,
+    broadcast: { event: 'debugState', data: debugStateData(ctx) }
+  };
 }
 
 async function run(ctx, text) {
   if (!isCommand(text)) return null;
-  const parsed = parse(text);
-  if (!parsed) return { ok: false, reply: 'Bos komut. /help yaz.', broadcast: null };
-  const handler = COMMANDS[parsed.name];
-  if (!handler) return { ok: false, reply: 'Bilinmeyen komut: /' + parsed.name, broadcast: null };
+  const shared = await loadShared();
+  const context = ctx && ctx.context
+    ? ctx.context
+    : (ctx && ctx.socket ? 'client' : 'server');
+  const issuer = issuerOf(ctx);
+  const parsed = shared.parseCommand(text, {
+    context,
+    enemyNames: GameData.enemyNames(),
+    issuer: issuer ? issuer.player : null
+  });
+  if (!parsed.isCommand) return null;
+  if (!parsed.ok) {
+    return { ok: false, reply: parsed.error, broadcast: null };
+  }
+  const handler = HANDLERS[parsed.name];
+  if (!handler) {
+    return fail(shared.usageError('help', context));
+  }
   try {
-    return await handler(ctx, parsed.args);
+    return await handler(ctx, parsed, shared, parsed.name);
   } catch (error) {
-    return { ok: false, reply: 'Komut hatasi: ' + error.message, broadcast: null };
+    return fail('Komut hatasi: ' + error.message);
   }
 }
 
-module.exports = { COMMANDS, isCommand, parse, run, findPlayerByName, parseClockArg };
+module.exports = {
+  isCommand,
+  run,
+  findPlayerByName,
+  loadShared
+};

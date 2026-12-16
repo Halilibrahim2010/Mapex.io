@@ -18,9 +18,9 @@ const { SessionFactory } = require('../auth/SessionFactory');
 function attachSocketHandlers(io, world, store, clock, players, authLayer) {
   // Sohbet tek bir depoda tutulur: sunucu geçmişin ve doğrulamanın sahibidir.
   const chat = new ChatStore();
-  // Debug komutlarinin durumu sunucuda yasanir (orn. hitbox/tile gorunurlugu):
+  // Debug komutlarinin durumu sunucuda yasanir (hitbox/grid/ray/ai):
   // boylece sonradan katilan oyuncular da mevcut durumu alir.
-  const debugState = { colliderVisible: false, tileVisible: false };
+  const debugState = { hitbox: false, grid: false, ray: false, ai: false };
   // Auth katmanı verilmediyse (eski testler) misafir oturumlarıyla devam et.
   const sessions = (authLayer && authLayer.sessions)
     || new SessionFactory({ auth: null, repository: null }).useDefaults();
@@ -70,18 +70,28 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer) {
     await queueWrite(socket, () => session.grantItem(itemId, GameData.typeOfItem(itemId), 1));
   }
 
+  // /give komutuyla verilen esya kayitli oyuncunun veritabanina da yazilir.
+  async function persistGrant(socketId, itemId, count) {
+    const session = sessionOf.get(socketId);
+    if (!session || !session.grantItem || session.isGuest) return;
+    if (!Number.isFinite(Number(count)) || Number(count) <= 0) return;
+    await queueWrite({ id: socketId }, () =>
+      session.grantItem(itemId, GameData.typeOfItem(itemId), Number(count))
+    );
+  }
+
   io.on('connection', (socket) => {
     players.create(socket.id);
     socket.emit('currentPlayers', players.all());
     socket.emit('worldState', world.snapshot());
     socket.emit('timeState', clock.state());
-    // Debug durumu yeni katilana da gonderilir (orn. acik hitbox/tile gorunurlugu).
-    if (debugState.colliderVisible) {
-      socket.emit('debugCollider', { visible: true });
-    }
-    if (debugState.tileVisible) {
-      socket.emit('debugTile', { visible: true });
-    }
+    // Debug durumu yeni katilana da gonderilir (hitbox/grid/ray/ai).
+    socket.emit('debugState', {
+      hitbox: Boolean(debugState.hitbox),
+      grid: Boolean(debugState.grid),
+      ray: Boolean(debugState.ray),
+      ai: Boolean(debugState.ai)
+    });
     socket.broadcast.emit('playerJoined', players.get(socket.id));
 
     socket.on('hello', (data) => {
@@ -137,6 +147,16 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer) {
     socket.on('playerMove', (data) => {
       const player = players.move(socket.id, data);
       if (player) socket.broadcast.emit('playerMoved', player);
+    });
+
+    // İstemcinin görünür alan ölçüsü: düşmanlar viewport DIŞINDA doğsun diye.
+    socket.on('viewport', (data) => {
+      players.setViewport(socket.id, data);
+    });
+
+    // Oyuncunun düşmana vurma isteği: mesafe/bekleme sunucuda doğrulanır.
+    socket.on('playerAttack', (data) => {
+      world.playerAttack(io, players, socket.id, data);
     });
 
     socket.on('playerHealth', (data) => {
@@ -221,7 +241,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer) {
       const rawText = data && typeof data.text === 'string' ? data.text.trim() : '';
       if (DebugCommands.isCommand(rawText)) {
         const result = await DebugCommands.run(
-          { io, socket, players, store, clock, world, chat, debugState },
+          { io, socket, players, store, clock, world, chat, debugState, context: 'client', persistGrant },
           rawText
         );
         if (result && result.reply) {
@@ -266,7 +286,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer) {
   // yazılır ve broadcast (io.emit) yapılır. socket gerekmez — null geçilir.
   async function runCommand(text) {
     const result = await DebugCommands.run(
-      { io, socket: null, players, store, clock, world, chat, debugState },
+      { io, socket: null, players, store, clock, world, chat, debugState, context: 'server', persistGrant },
       text
     );
     if (result && result.broadcast) {

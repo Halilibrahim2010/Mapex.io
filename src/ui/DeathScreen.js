@@ -1,0 +1,140 @@
+// Ölüm ekranı: kırmızı nabız gibi atan arka plan, "Vefat Ettin" başlığı ve
+// "Tekrar Doğma" / "Ana Menü" seçenekleri. Sahne yalnızca geri çağrı sağlar.
+import { UI_DEPTH } from './uiDepth.js';
+
+const DEATH_DEPTH = UI_DEPTH + 100;
+
+export class DeathScreen {
+  constructor(scene, callbacks = {}) {
+    this.scene = scene;
+    this.onRespawn = callbacks.onRespawn || null;
+    this.onMainMenu = callbacks.onMainMenu || null;
+    this.open = false;
+    this.group = null;
+    this.background = null;
+    this._elapsed = 0;
+  }
+
+  get isOpen() {
+    return this.open;
+  }
+
+  show() {
+    if (this.open) return;
+    this.open = true;
+    this._elapsed = 0;
+
+    const scene = this.scene;
+    const cam = scene.cameras.main;
+    const cw = cam.width;
+    const ch = cam.height;
+    const group = scene.add.group();
+    this.group = group;
+
+    // Kırmızı arka plan efekti (update içinde nabız gibi parlar).
+    const bg = scene.add
+      .rectangle(cw / 2, ch / 2, cw, ch, 0x8f0b0b, 0.68)
+      .setDepth(DEATH_DEPTH)
+      .setScrollFactor(0)
+      .setInteractive();
+    this.background = bg;
+    group.add(bg);
+
+    // Kenarlara doğru koyulaşan ikinci kırmızı katman.
+    const shade = scene.add
+      .rectangle(cw / 2, ch / 2, cw, ch, 0x250000, 0.35)
+      .setDepth(DEATH_DEPTH + 1)
+      .setScrollFactor(0);
+    group.add(shade);
+
+    const title = scene.add
+      .text(cw / 2, ch * 0.3, 'Vefat Ettin', {
+        fontFamily: 'Monocraft',
+        fontSize: '64px',
+        fontStyle: 'bold',
+        color: '#ffe9e9',
+        stroke: '#3d0000',
+        strokeThickness: 10
+      })
+      .setOrigin(0.5)
+      .setDepth(DEATH_DEPTH + 3)
+      .setScrollFactor(0)
+      .setShadow(0, 4, 'rgba(0, 0, 0, 0.65)', 8);
+    group.add(title);
+
+    const subtitle = scene.add
+      .text(cw / 2, ch * 0.3 + 70, 'Karanlık seni yuttu…', {
+        fontFamily: 'Monocraft',
+        fontSize: '18px',
+        color: '#ffc4c4',
+        stroke: '#2a0000',
+        strokeThickness: 3
+      })
+      .setOrigin(0.5)
+      .setDepth(DEATH_DEPTH + 3)
+      .setScrollFactor(0);
+    group.add(subtitle);
+
+    const bw = 300;
+    const bh = 52;
+    const gap = 70;
+    const firstY = Math.round(ch * 0.54);
+    this._addButton(group, cw / 2, firstY, bw, bh, 'Tekrar Doğma', () => {
+      if (this.onRespawn) this.onRespawn();
+    });
+    this._addButton(group, cw / 2, firstY + gap, bw, bh, 'Ana Menü', () => {
+      if (this.onMainMenu) this.onMainMenu();
+    });
+  }
+
+  _addButton(group, x, y, w, h, label, onClick) {
+    const scene = this.scene;
+    const baseColor = 0x3a1010;
+    const hoverColor = 0xa01f1f;
+    const bg = scene.add
+      .rectangle(x, y, w, h, baseColor)
+      .setDepth(DEATH_DEPTH + 4)
+      .setScrollFactor(0)
+      .setInteractive()
+      .setStrokeStyle(2, 0xffb3b3, 0.85);
+    group.add(bg);
+
+    const text = scene.add
+      .text(x, y, label, {
+        fontFamily: 'Monocraft',
+        fontSize: '24px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+        stroke: '#000000',
+        strokeThickness: 2
+      })
+      .setOrigin(0.5)
+      .setDepth(DEATH_DEPTH + 5)
+      .setScrollFactor(0);
+    group.add(text);
+
+    bg.on('pointerover', () => bg.setFillStyle(hoverColor));
+    bg.on('pointerout', () => bg.setFillStyle(baseColor));
+    bg.on('pointerup', () => {
+      if (!this.open) return;
+      onClick();
+    });
+  }
+
+  update(deltaMs = 16) {
+    if (!this.open || !this.background) return;
+    this._elapsed += deltaMs;
+    const pulse = 0.5 + 0.5 * Math.sin(this._elapsed / 260);
+    this.background.setAlpha(0.55 + pulse * 0.25);
+  }
+
+  destroy() {
+    if (!this.open) return;
+    this.open = false;
+    if (this.group) {
+      this.group.destroy(true);
+      this.group = null;
+    }
+    this.background = null;
+  }
+}

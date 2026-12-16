@@ -1,0 +1,26 @@
+{
+  "idle": {
+    "start": 0,
+    "end": 3,
+    "frameRate": 6,
+    "repeat": -1
+  },
+  "walk": {
+    "start": 24,
+    "end": 29,
+    "frameRate": 10,
+    "repeat": -1
+  },
+  "punch": {
+    "start": 132,
+    "end": 137,
+    "frameRate": 11,
+    "repeat": 0
+  },
+  "throw": {
+    "start": 120,
+    "end": 127,
+    "frameRate": 11,
+    "repeat": 0
+  }
+}

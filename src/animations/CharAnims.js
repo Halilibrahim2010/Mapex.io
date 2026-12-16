@@ -1,19 +1,20 @@
-export function createCharAnims(scene, charKey) {
-  const anims = [
-    { key: 'idle', start: 0, end: 3, frameRate: 6, repeat: -1 },
-    { key: 'walk', start: 24, end: 29, frameRate: 10, repeat: -1 },
-    { key: 'punch', start: 156, end: 161, frameRate: 11, repeat: 0 }
-  ];
+import { getAnimationsDefs } from '../core/ObjectDefs.js';
 
-  anims.forEach(({ key, start, end, frameRate, repeat }) => {
-    const fullKey = `${charKey}_${key}`;
-    if (!scene.anims.exists(fullKey)) {
-      scene.anims.create({
-        key: fullKey,
-        frames: scene.anims.generateFrameNumbers(charKey, { start, end }),
-        frameRate,
-        repeat
-      });
-    }
-  });
+// Tüm karakter animasyonları shared/animationsDefs.json'dan üretilir.
+// Örn. 12. sprite dizisi yumruk, 11. sprite dizisi fırlatma (throw) animasyonudur.
+export function createCharAnims(scene, charKey) {
+  const defs = getAnimationsDefs();
+  for (const [name, cfg] of Object.entries(defs)) {
+    const fullKey = `${charKey}_${name}`;
+    if (scene.anims.exists(fullKey)) continue;
+    scene.anims.create({
+      key: fullKey,
+      frames: scene.anims.generateFrameNumbers(charKey, {
+        start: cfg.start,
+        end: cfg.end
+      }),
+      frameRate: cfg.frameRate,
+      repeat: cfg.repeat === undefined ? 0 : cfg.repeat
+    });
+  }
 }

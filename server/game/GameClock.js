@@ -23,6 +23,15 @@ class GameClock {
     return (Date.now() - this.startedAt) + (START_HOUR / 24) * DAY_LENGTH_MS + this.skipMs;
   }
 
+  // Oyun içi saati HH:MM formatında döndürür.
+  getTimeString() {
+    const dayProgress = (this.now() % DAY_LENGTH_MS) / DAY_LENGTH_MS;
+    const totalMinutes = Math.floor(dayProgress * 24 * 60);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0');
+  }
+
   state() {
     return { serverNow: Math.floor(this.now()), dayLength: DAY_LENGTH_MS };
   }
@@ -38,9 +47,44 @@ class GameClock {
     this.skipMs += Math.min(value, MAX_SKIP_MS);
     this.broadcast();
   }
+
+  // Komutla mutlak saat ayari: gun icindeki hedefe ileri dogru gider,
+  // Shift hizlandirma siniri burada uygulanmaz.
+  setTime(hour, minute) {
+    const h = Math.max(0, Math.min(23, Math.floor(Number(hour) || 0)));
+    const m = Math.max(0, Math.min(59, Math.floor(Number(minute) || 0)));
+    const current = this.now();
+    const inDay = ((current % DAY_LENGTH_MS) + DAY_LENGTH_MS) % DAY_LENGTH_MS;
+    const target = ((h * 60 + m) / (24 * 60)) * DAY_LENGTH_MS;
+    let delta = target - inDay;
+    if (delta < 0) delta += DAY_LENGTH_MS;
+    this.skipMs += delta;
+    this.broadcast();
+    return this.getTimeString();
+  }
 }
 
-const PLAYER_DEFAULTS = { x: 0, y: 0, facingLeft: false, name: 'Oyuncu', char: 1, anim: 0, hold: null, health: 100, maxHealth: 100 };
+const enemyGlobal = GameData.enemiesGlobal() || {};
+const PLAYER_DEFAULTS = {
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  facingLeft: false,
+  name: 'Oyuncu',
+  char: 1,
+  anim: 0,
+  hold: null,
+  heldItem: null,
+  health: 100,
+  maxHealth: 100,
+  invincible: false,
+  lastAttackAt: 0,
+  viewport: {
+    width: Number(enemyGlobal.defaultViewportWidth) || 960,
+    height: Number(enemyGlobal.defaultViewportHeight) || 540
+  }
+};
 const MAX_CHAR_ID = 18;
 
 class PlayerRegistry {
@@ -49,8 +93,22 @@ class PlayerRegistry {
   }
 
   create(socketId) {
-    this.players[socketId] = { id: socketId, ...PLAYER_DEFAULTS };
+    this.players[socketId] = {
+      id: socketId,
+      ...PLAYER_DEFAULTS,
+      viewport: { ...PLAYER_DEFAULTS.viewport }
+    };
     return this.players[socketId];
+  }
+
+  setViewport(socketId, value) {
+    const player = this.get(socketId);
+    if (!player || !value) return null;
+    const width = Number(value.width);
+    const height = Number(value.height);
+    if (Number.isFinite(width) && width > 0) player.viewport.width = Math.min(8000, Math.max(320, width));
+    if (Number.isFinite(height) && height > 0) player.viewport.height = Math.min(8000, Math.max(240, height));
+    return player;
   }
 
   get(socketId) {
@@ -85,18 +143,52 @@ class PlayerRegistry {
     return player;
   }
 
+  setInvincible(socketId, value) {
+    const player = this.get(socketId);
+    if (!player) return null;
+    player.invincible = Boolean(value);
+    return player;
+  }
+
+  teleport(socketId, x, y) {
+    const player = this.get(socketId);
+    if (!player) return null;
+    const nextX = Number(x);
+    const nextY = Number(y);
+    if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) return null;
+    player.x = nextX;
+    player.y = nextY;
+    player.vx = 0;
+    player.vy = 0;
+    return player;
+  }
+
   move(socketId, data) {
     const player = this.get(socketId);
     if (!player || !data) return null;
-    player.x = Number(data.x) || 0;
-    player.y = Number(data.y) || 0;
+    const now = Date.now();
+    const nextX = Number(data.x) || 0;
+    const nextY = Number(data.y) || 0;
+    // İstemci hareketinden kaba hız tahmini (mermi nişanı / yumuşatma için).
+    const elapsed = Math.max(0.016, Math.min(0.25, (now - (player.lastMoveAt || now)) / 1000));
+    if (player.lastMoveAt) {
+      player.vx = (nextX - player.x) / elapsed;
+      player.vy = (nextY - player.y) / elapsed;
+    }
+    player.lastMoveAt = now;
+    player.x = nextX;
+    player.y = nextY;
     player.facingLeft = Boolean(data.facingLeft);
-    // Animasyon durumu (0 idle, 1 walk, 2 chop): karşı istemci aynı animasyonu
-    // oynatsın diye taşınır; geçersiz değerde eski durum korunur.
+    // Animasyon durumu (0 idle, 1 walk, 2 chop/punch, 3 throw):
+    // karşı istemci aynı animasyonu oynatsın diye taşınır.
     const anim = Number(data.anim);
-    if (Number.isInteger(anim) && anim >= 0 && anim <= 2) player.anim = anim;
+    if (Number.isInteger(anim) && anim >= 0 && anim <= 3) player.anim = anim;
     // Kesme barı bilgisi: { id, progress, x, y }. Uzak tarafta sarı bar çizilir.
     if (data.hold) player.hold = this.sanitizeHold(data.hold);
+    // Elde tutulan eşya (hotbar seçimi).
+    if (data.heldItem !== undefined) {
+      player.heldItem = data.heldItem ? String(data.heldItem).slice(0, 64) : null;
+    }
     return player;
   }
 

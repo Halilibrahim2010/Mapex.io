@@ -1,8 +1,17 @@
 // Sunucu yoksa devreye giren yerel (offline) mod. Aynı olay sözleşmesini
 // taklit eder: envanter, düşen eşya ve dünya durumu bellekte tutulur.
 // Böylece oyun backend olmadan da tek kişilik oynanabilir.
-import { getObjectDef, getGameData, emptyStats, statsList } from '../core/ObjectDefs.js';
+import { getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs } from '../core/ObjectDefs.js';
 import { getRecipe } from '../core/Crafting.js';
+import {
+  parseCommand,
+  helpText,
+  usageError,
+  clockPartsFromMs,
+  formatClock,
+  timePeriod,
+  TELEPORT_BESIDE_OFFSET
+} from '../../shared/commands.js';
 
 export class LocalServer {
   constructor(scene) {
@@ -18,6 +27,15 @@ export class LocalServer {
     this.startedAt = Date.now();
     // Tek kişilik modda sohbet: mesajlar yalnızca bu istemcide tutulur.
     this.chatLog = [];
+    this._skipMs = 0;
+    this.debugState = { hitbox: false, grid: false, ray: false, ai: false };
+    this.localEnemies = [];
+    this.localEnemySeq = 0;
+  }
+
+  _playerName() {
+    const name = this.scene && this.scene.playerName;
+    return (name && String(name).trim()) || 'Oyuncu';
   }
 
   // NetworkManager ile aynı arayüz: olay dinleyicileri burada tutulur.
@@ -38,8 +56,14 @@ export class LocalServer {
     switch (event) {
       case 'hello':
         this._fire('currentPlayers', {});
-        this._fire('worldState', { removed: [], drops: this.drops });
+        this._fire('worldState', {
+          removed: [],
+          drops: this.drops,
+          enemies: this.localEnemies.map((enemy) => ({ ...enemy })),
+          projectiles: []
+        });
         this._fire('timeState', this._timeState());
+        this._fire('debugState', { ...this.debugState });
         this._fire('inventoryState', this._snapshot());
         break;
       case 'pick':
@@ -72,19 +96,21 @@ export class LocalServer {
   }
 
   // Yerel modda sunucu yok: kendi mesajımızı yalnizca kendimize yayınlarız.
-  // "/" ile baslayan metin debug komutudur: sohbete dusmez, yerelde calisir.
+  // "/" ile baslayan metin komuttur: sohbete dusmez, ortak ayristiriciyla
+  // yerelde calisir (sunucu terminaliyle ayni kurallar, "client" baglami).
   _chatSend(data) {
     if (!data || !data.text) return;
     const text = String(data.text).trim();
     if (text.startsWith('/')) {
-      this._debugCommand(text);
+      this._runCommand(text);
       return;
     }
+    const ownName = this._playerName();
     const entry = {
       id: this.chatLog.length + 1,
       kind: data.kind === 'private' ? 'private' : 'chat',
       fromId: null,
-      from: data.kind === 'private' ? (data.to || 'Oyuncu') : 'Oyuncu',
+      from: ownName,
       to: data.kind === 'private' ? (data.to || null) : null,
       text: String(data.text).slice(0, 140),
       at: Date.now()
@@ -94,121 +120,242 @@ export class LocalServer {
     this._fire('chatMessage', entry);
   }
 
+  _dayLength() {
+    return 15 * 60 * 1000;
+  }
+
+  _localNowMs() {
+    const dayLength = this._dayLength();
+    return Date.now() - this.startedAt + (10 / 24) * dayLength + (this._skipMs || 0);
+  }
+
   _timeState() {
-    const dayLength = 15 * 60 * 1000;
     return {
-      serverNow: Math.floor(Date.now() - this.startedAt + (10 / 24) * dayLength + (this._skipMs || 0)),
-      dayLength
+      serverNow: Math.floor(this._localNowMs()),
+      dayLength: this._dayLength()
     };
   }
 
-  // Tek oyunculu debug komutlari: /collider, /time, /player, /help.
-  // Cok oyunculuda ayni isi sunucu yapar (server/game/DebugCommands.js).
-  _debugCommand(text) {
-    const parts = text.slice(1).split(/\s+/).filter(Boolean);
-    const name = (parts[0] || '').toLowerCase();
-    const args = parts.slice(1);
-    const say = (message) => {
-      const entry = {
-        id: this.chatLog.length + 1, kind: 'system', fromId: null,
-        from: 'Sistem', to: null, text: message, at: Date.now()
-      };
-      this.chatLog.push(entry);
-      if (this.chatLog.length > 50) this.chatLog.shift();
-      this._fire('chatMessage', entry);
+  _say(message) {
+    const entry = {
+      id: this.chatLog.length + 1, kind: 'system', fromId: null,
+      from: 'Sistem', to: null, text: message, at: Date.now()
     };
-    if (name === 'collider') {
-      const mode = String(args[0] || '').toLowerCase();
-      if (mode !== 'show' && mode !== 'hide') {
-        say('Kullanim: /collider show|hide');
-        return;
+    this.chatLog.push(entry);
+    if (this.chatLog.length > 50) this.chatLog.shift();
+    this._fire('chatMessage', entry);
+  }
+
+  _localPlayerTarget(targetName) {
+    const player = this.scene && this.scene.player;
+    if (!player) return { error: 'Oyuncu bulunamadi.' };
+    if (!targetName) return { id: 'local', player, self: true };
+    const wanted = String(targetName).trim().toLocaleLowerCase('tr-TR');
+    const own = this._playerName().toLocaleLowerCase('tr-TR');
+    if (wanted && own.startsWith(wanted)) return { id: 'local', player, self: true };
+    return { error: `"${targetName}" adli oyuncu bulunamadi.` };
+  }
+
+  _setLocalTime(hour, minute) {
+    const dayLength = this._dayLength();
+    const current = this._localNowMs();
+    const inDay = ((current % dayLength) + dayLength) % dayLength;
+    const target = ((hour * 60 + minute) / (24 * 60)) * dayLength;
+    let delta = target - inDay;
+    if (delta < 0) delta += dayLength;
+    this._skipMs = (this._skipMs || 0) + delta;
+    this._fire('timeState', this._timeState());
+  }
+
+  _spawnLocalEnemy(enemyName, count, x, y) {
+    const defs = getEnemyDefs() || {};
+    const config = defs[enemyName];
+    if (!config) return [];
+    const total = Math.max(1, Math.min(100, Math.floor(Number(count) || 1)));
+    const baseX = Number(x) || 0;
+    const baseY = Number(y) || 0;
+    const health = Number(config.stats && config.stats.health) || 100;
+    const created = [];
+    for (let i = 0; i < total; i++) {
+      let px = baseX;
+      let py = baseY;
+      if (total > 1) {
+        const angle = (i / total) * Math.PI * 2;
+        const radius = Math.min(96, 28 + total * 4);
+        px += Math.cos(angle) * radius;
+        py += Math.sin(angle) * radius;
       }
-      this._fire('debugCollider', { visible: mode === 'show' });
-      say(mode === 'show' ? 'Hitboxlar acildi.' : 'Hitboxlar kapatildi.');
+      const enemy = {
+        id: `local_e${++this.localEnemySeq}`,
+        name: enemyName,
+        charKey: config.charKey || 'char1',
+        x: px,
+        y: py,
+        vx: 0,
+        vy: 0,
+        facingLeft: false,
+        anim: 'idle',
+        attackSeq: 0,
+        health,
+        maxHealth: health,
+        leaving: false,
+        aiState: 'IDLE',
+        targetId: null,
+        targetName: null
+      };
+      this.localEnemies.push(enemy);
+      created.push(enemy);
+    }
+    this._fire('enemiesUpdate', {
+      t: Date.now(),
+      enemies: this.localEnemies.map((enemy) => ({ ...enemy })),
+      projectiles: []
+    });
+    return created;
+  }
+
+  // Tek oyunculu komutlar: ortak shared/commands.js ayristiricisi + yerel
+  // durum isleyicileri. Cok oyunculuda ayni isi sunucu yapar
+  // (server/game/DebugCommands.js).
+  _runCommand(text) {
+    const enemyNames = Object.keys(getEnemyDefs() || {});
+    const player = this.scene && this.scene.player;
+    const parsed = parseCommand(text, {
+      context: 'client',
+      enemyNames,
+      issuer: player ? { x: player.x, y: player.y } : { x: 0, y: 0 }
+    });
+    if (!parsed.isCommand) return;
+    if (!parsed.ok) {
+      this._say(parsed.error);
       return;
     }
-    if (name === 'tile') {
-      const mode = String(args[0] || '').toLowerCase();
-      if (mode !== 'show' && mode !== 'hide') {
-        say('Kullanim: /tile show|hide');
-        return;
-      }
-      this._fire('debugTile', { visible: mode === 'show' });
-      say(mode === 'show' ? 'Tile izgarasi acildi.' : 'Tile izgarasi kapatildi.');
+    const name = parsed.name;
+    if (name === 'help') {
+      this._say(helpText('client'));
+      return;
+    }
+    if (name === 'hitbox' || name === 'grid' || name === 'ray' || name === 'ai') {
+      const current = Boolean(this.debugState[name]);
+      const next = parsed.mode === null ? !current : Boolean(parsed.mode);
+      this.debugState[name] = next;
+      this._fire('debugState', { ...this.debugState });
+      const labels = {
+        hitbox: 'Hitboxlar',
+        grid: 'Chunk izgarasi',
+        ray: 'Isin cizgileri',
+        ai: 'AI durum etiketleri'
+      };
+      this._say(`${labels[name]} ${next ? 'acildi' : 'kapatildi'}.`);
       return;
     }
     if (name === 'time') {
-      const sub = String(args[0] || '').toLowerCase();
-      if (sub === 'get') {
-        say('Saat: ' + this._localClock());
+      if (parsed.action === 'get') {
+        const parts = clockPartsFromMs(this._localNowMs(), this._dayLength());
+        this._say(`Saat: ${parts.text} (${timePeriod(parts.hour)}).`);
         return;
       }
-      if (sub === 'set') {
-        const match = /^(\d{1,2}):(\d{1,2})$/.exec(String(args[1] || ''));
-        if (!match) {
-          say('Kullanim: /time set SS:DD');
-          return;
-        }
-        const hour = Number(match[1]);
-        const minute = Number(match[2]);
-        if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-          say('Kullanim: /time set SS:DD');
-          return;
-        }
-        const dayLength = 15 * 60 * 1000;
-        const targetMs = ((hour * 60 + minute) / (24 * 60)) * dayLength;
-        const cur = this._localClockParts();
-        const nowMs = ((cur.hour * 60 + cur.minute) / (24 * 60)) * dayLength;
-        let delta = targetMs - nowMs;
-        if (delta < 0) delta += dayLength;
-        this._skipMs = (this._skipMs || 0) + delta;
-        this._fire('timeState', this._timeState());
-        say('Saat ' + String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0') + ' olarak ayarlandi.');
-        return;
-      }
-      say('Kullanim: /time set 5:40 | /time get');
+      this._setLocalTime(parsed.hour, parsed.minute);
+      const textOut = formatClock(parsed.hour, parsed.minute);
+      this._say(`Saat ${textOut} (${timePeriod(parsed.hour)}) olarak ayarlandi.`);
       return;
     }
-    if (name === 'player') {
-      if (String(args[0] || '').toLowerCase() !== 'set' || String(args[1] || '').toLowerCase() !== 'health') {
-        say('Kullanim: /player set health <isim> <can>');
+    if (name === 'hp') {
+      const target = this._localPlayerTarget(parsed.targetName);
+      if (target.error) { this._say(target.error); return; }
+      const p = target.player;
+      const targetName = this._playerName();
+      if (parsed.amount === null) {
+        this._say(`${targetName} cani: ${Math.ceil(Number(p.health) || 0)}/${p.maxHealth}.`);
         return;
       }
-      const value = Number(args[3]);
-      if (!args[2] || !Number.isFinite(value)) {
-        say('Kullanim: /player set health <isim> <can>');
-        return;
-      }
-      // Tek oyunculu: sadece kendi cani ayarlanabilir.
-      const player = this.scene.player;
-      if (!player || !player.setHealth) {
-        say('Oyuncu bulunamadi.');
-        return;
-      }
-      const clamped = Math.max(0, Math.min(player.maxHealth || 100, Math.floor(value)));
-      player.setHealth(clamped, player.maxHealth);
-      say('Canin ' + clamped + ' yapildi.');
+      const max = Number(p.maxHealth) > 0 ? Number(p.maxHealth) : 100;
+      const clamped = Math.max(0, Math.min(max, Math.floor(parsed.amount)));
+      if (p.setHealth) p.setHealth(clamped, max);
+      this._say(`${targetName} cani ${clamped} yapildi.`);
       return;
     }
-    if (name === 'help') {
-      say('Komutlar: /collider show|hide, /tile show|hide, /time set SS:DD, /time get, /player set health <isim> <can>');
+    if (name === 'heal') {
+      const target = this._localPlayerTarget(parsed.targetName);
+      if (target.error) { this._say(target.error); return; }
+      const p = target.player;
+      const max = Number(p.maxHealth) > 0 ? Number(p.maxHealth) : 100;
+      if (p.setHealth) p.setHealth(max, max);
+      this._say(`${this._playerName()} cani dolduruldu (${max}/${max}).`);
       return;
     }
-    say('Bilinmeyen komut: /' + name);
+    if (name === 'invincible') {
+      const target = this._localPlayerTarget(parsed.targetName);
+      if (target.error) { this._say(target.error); return; }
+      const p = target.player;
+      const current = Boolean(p.invincible);
+      const next = parsed.mode === null ? !current : Boolean(parsed.mode);
+      p.invincible = next;
+      this._fire('playerInvincibleUpdate', { id: 'local', invincible: next });
+      this._say(`${this._playerName()} dokunulmazligi ${next ? 'acildi' : 'kapatildi'}.`);
+      return;
+    }
+    if (name === 'give') {
+      const target = this._localPlayerTarget(parsed.targetName);
+      if (target.error) { this._say(target.error); return; }
+      const itemId = String(parsed.itemId || '').trim();
+      if (!getObjectDef(itemId)) {
+        this._say(usageError('give', 'client', `Bilinmeyen esya: ${itemId}.`));
+        return;
+      }
+      const added = this._add(itemId, parsed.count);
+      if (!(added > 0)) {
+        this._say(`Envanter dolu; ${itemId} eklenemedi.`);
+        return;
+      }
+      const extra = added < parsed.count
+        ? ` (istenen ${parsed.count}, envanter siniri)`
+        : '';
+      this._say(`${this._playerName()} envanterine ${itemId} x${added} eklendi${extra}.`);
+      return;
+    }
+    if (name === 'tp') {
+      const target = this._localPlayerTarget(parsed.targetName);
+      if (target.error) { this._say(target.error); return; }
+      let x;
+      let y;
+      if (parsed.mode === 'coords') {
+        x = Number(parsed.x);
+        y = Number(parsed.y);
+      } else {
+        const dest = this._localPlayerTarget(parsed.destName);
+        if (dest.error) { this._say(dest.error); return; }
+        x = (Number(dest.player.x) || 0) + TELEPORT_BESIDE_OFFSET;
+        y = Number(dest.player.y) || 0;
+      }
+      const p = target.player;
+      if (p.setPosition) p.setPosition(x, y);
+      if (this.scene && this.scene.playerNameText) {
+        this.scene.playerNameText.setPosition(x, y - 44);
+      }
+      if (this.scene && this.scene.movementSync) this.scene.movementSync.reset();
+      this._say(`${this._playerName()} isinlandi: (${Math.round(x)}, ${Math.round(y)}).`);
+      return;
+    }
+    if (name === 'spawn') {
+      const defs = getEnemyDefs() || {};
+      if (!defs[parsed.enemyName]) {
+        this._say(usageError('spawn', 'client', `Bilinmeyen yaratik tipi: ${parsed.enemyName}.`));
+        return;
+      }
+      const created = this._spawnLocalEnemy(parsed.enemyName, parsed.count, parsed.x, parsed.y);
+      this._say(`${parsed.enemyName} x${created.length} doguruldu (${Math.round(parsed.x)}, ${Math.round(parsed.y)}).`);
+      return;
+    }
+    this._say(usageError('help', 'client'));
   }
 
   _localClockParts() {
-    const dayLength = 15 * 60 * 1000;
-    const ms = ((Date.now() - this.startedAt + (10 / 24) * dayLength + (this._skipMs || 0)) % dayLength + dayLength) % dayLength;
-    return {
-      hour: Math.floor((ms / dayLength) * 24),
-      minute: Math.floor((((ms / dayLength) * 24) % 1) * 60)
-    };
+    return clockPartsFromMs(this._localNowMs(), this._dayLength());
   }
 
   _localClock() {
-    const parts = this._localClockParts();
-    return String(parts.hour).padStart(2, '0') + ':' + String(parts.minute).padStart(2, '0');
+    return this._localClockParts().text;
   }
 
   _snapshot() {
@@ -234,7 +381,7 @@ export class LocalServer {
 
   _add(itemId, count) {
     const def = getObjectDef(itemId);
-    if (!def) return;
+    if (!def) return 0;
     const limit = def.maxStack || getGameData().inventoryMaxStack;
     let remaining = count;
     for (const slot of this.inventory) {
@@ -251,8 +398,10 @@ export class LocalServer {
       this.inventory[i] = { itemId, count: take };
       remaining -= take;
     }
-    this._creditResource(itemId, count - remaining);
+    const added = count - remaining;
+    this._creditResource(itemId, added);
     this._fire('inventoryState', this._snapshot());
+    return added;
   }
 
   _remove(itemId, count) {

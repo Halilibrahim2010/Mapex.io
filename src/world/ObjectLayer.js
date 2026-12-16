@@ -144,12 +144,23 @@ export class ObjectLayer {
   }
 
   refreshDepths() {
+    // Derinlik yalnızca dikey kamera kaydırmasına bağlı: değişmediyse boşuna
+    // tüm nesnelerin depth'ini güncellemeyiz.
+    const scrollY = this.scene.cameras.main.scrollY;
+    if (this._lastDepthScrollY === scrollY) return;
+    this._lastDepthScrollY = scrollY;
     for (const record of this.records.values()) {
       if (!record || !record.sprite) continue;
       const depth = this._resolveDepth(record.def, record.groundY);
-      record.sprite.setDepth(depth);
+      if (record._lastDepth !== depth) {
+        record._lastDepth = depth;
+        record.sprite.setDepth(depth);
+      }
       // Gölge her zaman genel gölge katmanında kalmalı; hiçbir gölge başka bir nesneyi kapatmasın.
-      if (record.shadow) record.shadow.setDepth(SHADOW_DEPTH);
+      if (record.shadow && record._shadowDepth !== SHADOW_DEPTH) {
+        record._shadowDepth = SHADOW_DEPTH;
+        record.shadow.setDepth(SHADOW_DEPTH);
+      }
     }
   }
 

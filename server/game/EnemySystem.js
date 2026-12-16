@@ -1,0 +1,1437 @@
+// Sunucu tarafı düşman simülasyonu:
+//  - JSON tanımlarından zaman aralığına göre, oyuncunun viewport'u DIŞINDA
+//    rastgele doğma (sürü halinde doğabilen Kırmızı Beyin dahil)
+//  - Context Steering (yön ilgi/tehlike haritası) ile akıcı hareket
+//  - Sürü koordinasyonu (cohesion / alignment / separation)
+//  - Hafif evrimsel sinir ağı politikası (TinyNet + gen havuzu)
+//  - Melee / menzilli saldırılar ve görünür mermi (alev topu) simülasyonu
+//  - Viewport dışında kalınca / ömür dolunca doğal despawn
+const GameData = require('./GameData');
+
+const TWO_PI = Math.PI * 2;
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function randRange(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function randInt(min, max) {
+  return Math.floor(randRange(min, max + 1));
+}
+
+function round2(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function normalize(x, y) {
+  const len = Math.hypot(x, y);
+  if (len < 1e-6) return { x: 0, y: 0, len: 0 };
+  return { x: x / len, y: y / len, len };
+}
+
+function timeToMinutes(value) {
+  if (!value || typeof value !== 'string') return 0;
+  const parts = value.split(':');
+  const hours = parseInt(parts[0], 10);
+  const minutes = parseInt(parts[1], 10);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return 0;
+  return hours * 60 + minutes;
+}
+
+function isInTimeRange(current, start, end) {
+  if (start === end) return true;
+  if (start < end) return current >= start && current < end;
+  // Gece yarısını aşan aralık (örn. 18:30 -> 04:20)
+  return current >= start || current < end;
+}
+
+// Küçük, bağımlılıksız ileri beslemeli sinir ağı.
+// Girdiler -> tanh gizli katman -> sigmoid çıktılar (davranış ağırlık modülasyonu).
+class TinyNet {
+  constructor(inputSize, hiddenSize, outputSize, initScale = 0.45) {
+    this.inputSize = inputSize;
+    this.hiddenSize = hiddenSize;
+    this.outputSize = outputSize;
+    const rng = () => (Math.random() * 2 - 1) * initScale;
+    this.w1 = Array.from({ length: hiddenSize }, () =>
+      Array.from({ length: inputSize }, rng)
+    );
+    this.b1 = Array.from({ length: hiddenSize }, () => rng() * 0.5);
+    this.w2 = Array.from({ length: outputSize }, () =>
+      Array.from({ length: hiddenSize }, rng)
+    );
+    this.b2 = Array.from({ length: outputSize }, () => rng() * 0.5);
+  }
+
+  clone() {
+    const copy = new TinyNet(this.inputSize, this.hiddenSize, this.outputSize, 0);
+    copy.w1 = this.w1.map((row) => row.slice());
+    copy.b1 = this.b1.slice();
+    copy.w2 = this.w2.map((row) => row.slice());
+    copy.b2 = this.b2.slice();
+    return copy;
+  }
+
+  mutate(scale) {
+    const jitter = () => (Math.random() * 2 - 1) * scale;
+    for (let h = 0; h < this.hiddenSize; h++) {
+      for (let i = 0; i < this.inputSize; i++) {
+        this.w1[h][i] = clamp(this.w1[h][i] + jitter(), -4, 4);
+      }
+      this.b1[h] = clamp(this.b1[h] + jitter() * 0.5, -4, 4);
+    }
+    for (let o = 0; o < this.outputSize; o++) {
+      for (let h = 0; h < this.hiddenSize; h++) {
+        this.w2[o][h] = clamp(this.w2[o][h] + jitter(), -4, 4);
+      }
+      this.b2[o] = clamp(this.b2[o] + jitter() * 0.5, -4, 4);
+    }
+    return this;
+  }
+
+  forward(inputs) {
+    const hidden = new Array(this.hiddenSize);
+    for (let h = 0; h < this.hiddenSize; h++) {
+      let sum = this.b1[h];
+      const row = this.w1[h];
+      for (let i = 0; i < this.inputSize; i++) {
+        sum += row[i] * (inputs[i] || 0);
+      }
+      hidden[h] = Math.tanh(sum);
+    }
+    const out = new Array(this.outputSize);
+    for (let o = 0; o < this.outputSize; o++) {
+      let sum = this.b2[o];
+      const row = this.w2[o];
+      for (let h = 0; h < this.hiddenSize; h++) {
+        sum += row[h] * hidden[h];
+      }
+      out[o] = 1 / (1 + Math.exp(-clamp(sum, -12, 12)));
+    }
+    return { hidden, out };
+  }
+
+  // Başarılı hasar veren aktif çıktıları çok küçük bir adımla pekiştirir.
+  reinforce(hidden, out, reward, lr) {
+    if (!hidden || !out || !Number.isFinite(lr) || lr <= 0 || reward <= 0) return;
+    const step = lr * clamp(reward, 0, 30) * 0.05;
+    for (let o = 0; o < this.outputSize; o++) {
+      const dir = (out[o] - 0.5) * 2;
+      const row = this.w2[o];
+      for (let h = 0; h < this.hiddenSize; h++) {
+        row[h] = clamp(row[h] + step * dir * hidden[h], -4, 4);
+      }
+      this.b2[o] = clamp(this.b2[o] + step * dir * 0.5, -4, 4);
+    }
+  }
+}
+
+class EnemySystem {
+  constructor() {
+    this.enemies = new Map();
+    this.projectiles = new Map();
+    this.packs = new Map();
+    this.spawnAcc = new Map();
+    this.genePools = new Map();
+    this.windowActive = new Map();
+    this.enemySeq = 0;
+    this.projectileSeq = 0;
+    this.groupSeq = 0;
+    this.lastServerTime = 0;
+    this.dirCache = { rays: 0, dirs: [] };
+  }
+
+  globalConfig() {
+    return GameData.enemiesGlobal() || {};
+  }
+
+  // --- Zaman penceresi ----------------------------------------------------
+  updateWindowState(minutes) {
+    const next = new Map();
+    for (const name of GameData.enemyNames()) {
+      const config = GameData.enemyDef(name);
+      const spawn = config && config.spawn;
+      if (!spawn) {
+        next.set(name, false);
+        continue;
+      }
+      const start = timeToMinutes(spawn.startTime);
+      const end = timeToMinutes(spawn.endTime);
+      next.set(name, isInTimeRange(minutes, start, end));
+    }
+    this.windowActive = next;
+  }
+
+  isWindowActive(name) {
+    return Boolean(this.windowActive.get(name));
+  }
+
+  // --- Doğma --------------------------------------------------------------
+  viewportOf(player) {
+    const g = this.globalConfig();
+    const fallbackW = Number(g.defaultViewportWidth) || 960;
+    const fallbackH = Number(g.defaultViewportHeight) || 540;
+    const vp = (player && player.viewport) || {};
+    return {
+      width: Number(vp.width) > 0 ? Number(vp.width) : fallbackW,
+      height: Number(vp.height) > 0 ? Number(vp.height) : fallbackH
+    };
+  }
+
+  countAlive(name) {
+    let count = 0;
+    for (const enemy of this.enemies.values()) {
+      if (enemy.name === name) count++;
+    }
+    return count;
+  }
+
+  isInsideViewport(x, y, player, margin = 0) {
+    const vp = this.viewportOf(player);
+    return (
+      Math.abs(x - player.x) <= vp.width / 2 + margin &&
+      Math.abs(y - player.y) <= vp.height / 2 + margin
+    );
+  }
+
+  // Oyuncunun görüş alanının dışında, kenarlardan birinin hemen ötesinde
+  // rastgele bir nokta seçer.
+  pickSpawnPoint(player, config) {
+    const g = this.globalConfig();
+    const vp = this.viewportOf(player);
+    const buffer = g.spawnBuffer || {};
+    const margin = Number(buffer.margin) >= 0 ? Number(buffer.margin) : 80;
+    const extraRange = Number(buffer.extraRange) >= 0 ? Number(buffer.extraRange) : 140;
+    const minDistance = Number(buffer.minDistance) || 240;
+    const maxDistance = Number(buffer.maxDistance) || 0;
+    const halfW = vp.width / 2;
+    const halfH = vp.height / 2;
+
+    const side = Math.floor(Math.random() * 4);
+    const out = margin + Math.random() * extraRange;
+    let x;
+    let y;
+    if (side === 0) {
+      x = player.x + halfW + out;
+      y = player.y + randRange(-halfH, halfH);
+    } else if (side === 1) {
+      x = player.x - halfW - out;
+      y = player.y + randRange(-halfH, halfH);
+    } else if (side === 2) {
+      x = player.x + randRange(-halfW, halfW);
+      y = player.y + halfH + out;
+    } else {
+      x = player.x + randRange(-halfW, halfW);
+      y = player.y - halfH - out;
+    }
+
+    let dx = x - player.x;
+    let dy = y - player.y;
+    let dist = Math.hypot(dx, dy) || 1;
+    if (dist < minDistance) {
+      const scale = minDistance / dist;
+      x = player.x + dx * scale;
+      y = player.y + dy * scale;
+      dx = x - player.x;
+      dy = y - player.y;
+      dist = Math.hypot(dx, dy) || 1;
+    }
+    // Üst sınır yalnızca görüş alanının dışında kalıyorsa uygulanır; aksi
+    // halde büyük ekranlarda düşman viewport içine çekilebilirdi.
+    if (maxDistance > 0 && dist > maxDistance) {
+      const scale = maxDistance / dist;
+      const cappedX = player.x + dx * scale;
+      const cappedY = player.y + dy * scale;
+      if (!this.isInsideViewport(cappedX, cappedY, player, margin * 0.25)) {
+        x = cappedX;
+        y = cappedY;
+      }
+    }
+    const edgeAngle = Math.atan2(y - player.y, x - player.x);
+    return { x, y, player, angle: edgeAngle, margin };
+  }
+
+  pushOutsideViewport(x, y, player, margin) {
+    const vp = this.viewportOf(player);
+    const halfW = vp.width / 2 + margin;
+    const halfH = vp.height / 2 + margin;
+    const dx = x - player.x;
+    const dy = y - player.y;
+    if (Math.abs(dx) > halfW || Math.abs(dy) > halfH) return { x, y };
+    const angle = Math.atan2(dy, dx);
+    const c = Math.abs(Math.cos(angle));
+    const s = Math.abs(Math.sin(angle));
+    const tx = c > 1e-4 ? halfW / c : Infinity;
+    const ty = s > 1e-4 ? halfH / s : Infinity;
+    const dist = Math.min(tx, ty) + 4;
+    return {
+      x: player.x + Math.cos(angle) * dist,
+      y: player.y + Math.sin(angle) * dist
+    };
+  }
+
+  updateSpawning(playersArr, dtSec, now) {
+    const alivePlayers = playersArr.filter(
+      (p) => p.health === undefined || p.health > 0
+    );
+    if (!alivePlayers.length) return;
+
+    for (const name of GameData.enemyNames()) {
+      const config = GameData.enemyDef(name);
+      if (!config || !config.spawn) continue;
+      if (!this.isWindowActive(name)) {
+        this.spawnAcc.set(name, 0);
+        continue;
+      }
+      const spawn = config.spawn;
+      const rate = Math.max(0, Number(spawn.ratePerSecond) || 0);
+      if (rate <= 0) continue;
+
+      const maxAlive = Math.max(1, Number(spawn.maxAlive) || 1);
+      let acc = (this.spawnAcc.get(name) || 0) + rate * dtSec;
+      if (this.countAlive(name) >= maxAlive) {
+        this.spawnAcc.set(name, Math.min(acc, 1));
+        continue;
+      }
+      while (acc >= 1) {
+        if (this.countAlive(name) >= maxAlive) break;
+        acc -= 1;
+        const spawned = this.spawnForConfig(name, config, alivePlayers, now);
+        if (spawned <= 0) {
+          acc = Math.min(acc + 0.1, 1);
+          break;
+        }
+      }
+      this.spawnAcc.set(name, Math.min(acc, 1));
+    }
+  }
+
+  spawnForConfig(name, config, playersArr, now) {
+    const group = (config.spawn && config.spawn.group) || {};
+    if (group.enabled) return this.spawnGroup(name, config, playersArr, now);
+    const base = this.pickSpawnPoint(
+      playersArr[Math.floor(Math.random() * playersArr.length)],
+      config
+    );
+    const enemy = this.createEnemy(name, config, base.x, base.y, now);
+    this.enemies.set(enemy.id, enemy);
+    return 1;
+  }
+
+  // /spawn komutu icin elle dogurma: zaman penceresinden ve dogal dogum
+  // hizindan bagimsizdir; manuel isaretlenir ve despawn zamanlamasiyla
+  // pencere disi sayilmaz.
+  spawnManual(name, count, x, y, now) {
+    const config = GameData.enemyDef(name);
+    if (!config) return [];
+    const total = Math.max(1, Math.min(100, Math.floor(Number(count) || 1)));
+    const baseX = Number.isFinite(Number(x)) ? Number(x) : 0;
+    const baseY = Number.isFinite(Number(y)) ? Number(y) : 0;
+    const created = [];
+    for (let i = 0; i < total; i++) {
+      let px = baseX;
+      let py = baseY;
+      if (total > 1) {
+        const angle = (i / total) * TWO_PI;
+        const radius = Math.min(96, 28 + total * 4);
+        px += Math.cos(angle) * radius;
+        py += Math.sin(angle) * radius;
+      }
+      const enemy = this.createEnemy(name, config, px, py, now, { manual: true });
+      this.enemies.set(enemy.id, enemy);
+      created.push(enemy);
+    }
+    return created;
+  }
+
+  spawnGroup(name, config, playersArr, now) {
+    const group = config.spawn.group || {};
+    const minSize = Math.max(1, Number(group.minSize) || 2);
+    const maxSize = Math.max(minSize, Number(group.maxSize) || minSize);
+    const alive = this.countAlive(name);
+    const maxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
+    const capacity = Math.max(0, maxAlive - alive);
+    // Sürü küçük parçalara bölünmesin: kalan yer en küçük sürü boyundan azsa
+    // tek başına düşman doğurma, bir sonraki uygun anda tam sürü doğur.
+    if (capacity < minSize) return 0;
+
+    const size = Math.min(randInt(minSize, maxSize), capacity);
+    if (size <= 0) return 0;
+
+    const player = playersArr[Math.floor(Math.random() * playersArr.length)];
+    const base = this.pickSpawnPoint(player, config);
+    const spread = Number(group.spread) || 70;
+    const groupId = `g${++this.groupSeq}`;
+    const pack = {
+      id: groupId,
+      name,
+      anchorX: base.x,
+      anchorY: base.y,
+      targetX: base.x,
+      targetY: base.y,
+      nextWanderAt: 0,
+      orbitDir: Math.random() < 0.5 ? 1 : -1,
+      phase: Math.random() * TWO_PI
+    };
+    this.packs.set(groupId, pack);
+    this.assignPackWander(pack, config, now);
+
+    const cos = Math.cos(base.angle);
+    const sin = Math.sin(base.angle);
+    const tangentX = -sin;
+    const tangentY = cos;
+    for (let i = 0; i < size; i++) {
+      const lateral =
+        (i - (size - 1) / 2) * spread * 0.75 + randRange(-spread * 0.15, spread * 0.15);
+      const radial = randRange(0, spread * 0.35);
+      let x = base.x + tangentX * lateral + cos * radial;
+      let y = base.y + tangentY * lateral + sin * radial;
+      const outside = this.pushOutsideViewport(x, y, player, base.margin * 0.6);
+      x = outside.x;
+      y = outside.y;
+      const enemy = this.createEnemy(name, config, x, y, now, {
+        groupId,
+        groupIndex: i,
+        groupSize: size
+      });
+      this.enemies.set(enemy.id, enemy);
+    }
+    return size;
+  }
+
+  createEnemy(name, config, x, y, now, opts = {}) {
+    const g = this.globalConfig();
+    const aiGlobal = g.ai || {};
+    const ai = config.ai || {};
+    const personality = ai.personality || {};
+    const steering = ai.steering || {};
+    const stats = config.stats || {};
+    const speedJitter = Number(personality.speedJitter) || 0;
+    const speedMul = 1 + (Math.random() * 2 - 1) * speedJitter;
+    const health = Number(stats.health) || 100;
+    const speed = (Number(stats.speed) || 80) * speedMul;
+    const sepRadius =
+      Number(steering.separationRadius) ||
+      Number(aiGlobal.separationRadius) ||
+      64;
+
+    const enemy = {
+      id: `e${++this.enemySeq}_${Math.random().toString(36).slice(2, 8)}`,
+      name,
+      config,
+      charKey: config.charKey || 'char1',
+      x,
+      y,
+      homeX: x,
+      homeY: y,
+      vx: 0,
+      vy: 0,
+      speed,
+      facingLeft: Math.random() < 0.5,
+      health,
+      maxHealth: health,
+      damage: Number(stats.damage) || 0,
+      sepRadius,
+      groupId: opts.groupId || null,
+      groupIndex: opts.groupIndex || 0,
+      groupSize: opts.groupSize || 1,
+      seed: Math.random(),
+      noisePhase: Math.random() * TWO_PI,
+      orbitDir: Math.random() < 0.5 ? 1 : -1,
+      wanderTargetX: x,
+      wanderTargetY: y,
+      nextWanderAt: 0,
+      steerX: 0,
+      steerY: 0,
+      hasSteer: false,
+      anim: 'idle',
+      attackSeq: 0,
+      attackUntil: 0,
+      pendingAttack: null,
+      nextAttackAt: 0,
+      aggro: false,
+      leashCooldownUntil: 0,
+      createdAt: now,
+      outsideSince: null,
+      seenInside: false,
+      leaving: false,
+      manual: Boolean(opts.manual),
+      aiState: 'IDLE',
+      targetId: null,
+      targetName: null,
+      fitness: 0,
+      genome: this.createGenome(name),
+      lastInputs: null,
+      lastHidden: null,
+      lastOutputs: null
+    };
+
+    if (!enemy.groupId) this.assignOwnWander(enemy, now);
+    else {
+      const pack = this.packs.get(enemy.groupId);
+      if (pack) {
+        enemy.wanderTargetX = pack.targetX;
+        enemy.wanderTargetY = pack.targetY;
+      }
+    }
+    return enemy;
+  }
+
+  assignOwnWander(enemy, now) {
+    const ai = enemy.config.ai || {};
+    const radius = Math.max(1, Number(ai.wanderRadius) || 200);
+    const interval = Math.max(200, Number(ai.wanderIntervalMs) || 3000);
+    const angle = Math.random() * TWO_PI;
+    const r = Math.random() * radius;
+    enemy.wanderTargetX = enemy.homeX + Math.cos(angle) * r;
+    enemy.wanderTargetY = enemy.homeY + Math.sin(angle) * r;
+    enemy.nextWanderAt = now + interval * randRange(0.7, 1.3);
+  }
+
+  assignPackWander(pack, config, now) {
+    if (!config) return;
+    const ai = config.ai || {};
+    const radius = Math.max(1, Number(ai.wanderRadius) || 300);
+    const interval = Math.max(200, Number(ai.wanderIntervalMs) || 3200);
+    const angle = Math.random() * TWO_PI;
+    const r = Math.random() * radius;
+    pack.targetX = pack.anchorX + Math.cos(angle) * r;
+    pack.targetY = pack.anchorY + Math.sin(angle) * r;
+    pack.nextWanderAt = now + interval * randRange(0.7, 1.3);
+  }
+
+  // --- Sinir ağı gen havuzu ------------------------------------------------
+  createGenome(name) {
+    const neural = ((this.globalConfig().ai || {}).neural) || {};
+    if (!neural.enabled) return null;
+    const inputSize = Math.max(1, Number(neural.inputSize) || 5);
+    const hiddenSize = Math.max(1, Number(neural.hiddenSize) || 6);
+    const outputSize = Math.max(1, Number(neural.outputSize) || 4);
+    const pool = this.genePools.get(name) || [];
+
+    const cloneChance = Number(neural.cloneChance) || 0;
+    if (pool.length > 0 && Math.random() < cloneChance) {
+      const parent = pool[Math.floor(Math.random() * pool.length)];
+      const genome = parent.genome.clone();
+      const mutationChance =
+        neural.mutationChance === undefined ? 0.7 : Number(neural.mutationChance);
+      if (Math.random() < mutationChance) {
+        const jitter = 0.5 + Math.random();
+        const scale = (Number(neural.mutationScale) || 0.12) * jitter * (Number(neural.weightJitter) || 1);
+        genome.mutate(scale);
+      }
+      return genome;
+    }
+    return new TinyNet(
+      inputSize,
+      hiddenSize,
+      outputSize,
+      Number(neural.weightInitScale) || 0.45
+    );
+  }
+
+  recordGenome(enemy) {
+    if (!enemy || !enemy.genome) return;
+    const neural = ((this.globalConfig().ai || {}).neural) || {};
+    if (!neural.enabled) return;
+    const key = enemy.name;
+    const pool = this.genePools.get(key) || [];
+    pool.push({ genome: enemy.genome.clone(), fitness: enemy.fitness || 0 });
+    pool.sort((a, b) => b.fitness - a.fitness);
+    const maxElite = Math.max(1, Number(neural.eliteCount) || 5);
+    if (pool.length > maxElite) pool.length = maxElite;
+    this.genePools.set(key, pool);
+  }
+
+  // --- Ana güncelleme ------------------------------------------------------
+  update(io, clock, players, dtMs, now, settings) {
+    const dt = Math.max(0, Math.min(Number(dtMs) || 0, 250)) / 1000;
+    const playersArr = players && players.all ? Object.values(players.all()) : [];
+    this.lastServerTime = now;
+
+    if (playersArr.length === 0) {
+      // Dogal dusmanlar oyuncu yokken temizlenir; /spawn ile olusturulan
+      // manuel dusmanlar terminalden doguruldugunda bir sonraki tickte
+      // silinmesin diye korunur.
+      for (const [id, enemy] of Array.from(this.enemies)) {
+        if (!enemy.manual) this.enemies.delete(id);
+      }
+      this.projectiles.clear();
+      this.packs.clear();
+      this.emitState(io, now);
+      return;
+    }
+
+    const minutes = timeToMinutes(clock.getTimeString());
+    this.updateWindowState(minutes);
+    if (dt > 0) {
+      this.updateSpawning(playersArr, dt, now);
+      this.updatePackTargets(now);
+      this.updateEnemies(io, playersArr, dt, now);
+      this.updateProjectiles(io, playersArr, dt, now);
+      this.resolveEnemySeparation();
+      this.cleanupPacks();
+    }
+    this.emitState(io, now);
+  }
+
+  emitState(io, now) {
+    if (!io || typeof io.emit !== 'function') return;
+    const snapshot = this.snapshot();
+    io.emit('enemiesUpdate', {
+      t: now,
+      enemies: snapshot.enemies,
+      projectiles: snapshot.projectiles
+    });
+  }
+
+  updatePackTargets(now) {
+    for (const pack of this.packs.values()) {
+      if (now >= pack.nextWanderAt) {
+        this.assignPackWander(pack, GameData.enemyDef(pack.name), now);
+      }
+    }
+  }
+
+  getDirections(rays) {
+    if (this.dirCache.rays === rays) return this.dirCache.dirs;
+    const dirs = [];
+    for (let i = 0; i < rays; i++) {
+      const angle = (i / rays) * TWO_PI;
+      dirs.push({ x: Math.cos(angle), y: Math.sin(angle), angle });
+    }
+    this.dirCache = { rays, dirs };
+    return dirs;
+  }
+
+  addInterest(interest, dirs, vx, vy, weight) {
+    if (!Number.isFinite(weight) || weight <= 0) return;
+    const n = normalize(vx, vy);
+    if (n.len === 0) return;
+    for (let i = 0; i < dirs.length; i++) {
+      const dot = dirs[i].x * n.x + dirs[i].y * n.y;
+      if (dot > 0) interest[i] += dot * dot * weight * Math.min(1, n.len);
+    }
+  }
+
+  updateEnemies(io, playersArr, dt, now) {
+    const g = this.globalConfig();
+    const aiGlobal = g.ai || {};
+    const steeringGlobal = aiGlobal.steering || {};
+    const neuralCfg = aiGlobal.neural || {};
+    const rays = Math.max(4, Math.floor(Number(steeringGlobal.rays) || 16));
+    const dirs = this.getDirections(rays);
+    const alivePlayers = playersArr.filter(
+      (p) => p.health === undefined || p.health > 0
+    );
+    const nowSec = now / 1000;
+    const despawnGlobal = g.despawn || {};
+
+    for (const enemy of Array.from(this.enemies.values())) {
+      if (!this.enemies.has(enemy.id)) continue;
+      const config = enemy.config;
+      const ai = config.ai || {};
+      const personality = ai.personality || {};
+      const steering = ai.steering || {};
+      const attackCfg = config.attack || {};
+      const style = ai.style || 'stalker';
+      const detection = Number(ai.detectionRange) || 500;
+
+      enemy.leaving = !enemy.manual && !this.isWindowActive(enemy.name);
+
+      // En yakın canlı oyuncu.
+      let nearest = null;
+      let minDist = Infinity;
+      for (const player of alivePlayers) {
+        const d = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+        if (d < minDist) {
+          minDist = d;
+          nearest = player;
+        }
+      }
+      // Leash / pes etme: hedefe kilitlenmek için engageRange, takibi
+      // bırakmak için breakRange kullanılır. breakRange dışına çıkınca düşman
+      // kovalamayı bırakır, bekleyen saldırısını iptal eder ve bir süre
+      // yeniden kilitlenmez.
+      const leash = ai.leash || {};
+      const engageRange =
+        Number(leash.engageRange) > 0 ? Number(leash.engageRange) : detection;
+      const breakRangeRaw = Number(leash.breakRange);
+      const breakRange =
+        breakRangeRaw > 0 ? Math.max(engageRange, breakRangeRaw) : detection;
+      const leashCooldownMs = Math.max(0, Number(leash.cooldownMs) || 0);
+      if (enemy.leaving) {
+        enemy.aggro = false;
+      } else if (nearest) {
+        if (enemy.aggro) {
+          if (minDist > breakRange) {
+            enemy.aggro = false;
+            enemy.leashCooldownUntil = now + leashCooldownMs;
+            enemy.pendingAttack = null;
+            enemy.attackUntil = 0;
+          }
+        } else if (minDist <= engageRange && now >= (enemy.leashCooldownUntil || 0)) {
+          enemy.aggro = true;
+        }
+      } else {
+        enemy.aggro = false;
+      }
+      const inCombat = Boolean(
+        enemy.aggro && nearest && minDist <= breakRange && !enemy.leaving
+      );
+
+      // Bekleyen saldırıyı vurma/zamanı gelince çöz.
+      if (enemy.pendingAttack && now >= enemy.pendingAttack.deliverAt) {
+        this.resolveEnemyAttack(io, enemy, playersArr, now);
+      }
+
+      // Gezinme hedefleri.
+      if (!enemy.groupId && now >= enemy.nextWanderAt) {
+        this.assignOwnWander(enemy, now);
+      }
+
+      const targetWeightBase = Number(steering.targetWeight) || 1;
+      const orbitWeightBase = Number(steering.orbitWeight) || 0;
+      const wanderWeightBase = Number(steering.wanderWeight) || 0.4;
+      const cohesionWeightBase = Number(steering.cohesionWeight) || 0;
+      const alignmentWeightBase = Number(steering.alignmentWeight) || 0;
+      const sepRadius = enemy.sepRadius;
+
+      // Komşular: tehlike (danger) haritası, ayrışma vektörü, sürü istatistikleri.
+      let sepVecX = 0;
+      let sepVecY = 0;
+      let neighborDensity = 0;
+      let groupX = 0;
+      let groupY = 0;
+      let groupVX = 0;
+      let groupVY = 0;
+      let groupCount = 0;
+      const danger = new Array(rays).fill(0);
+
+      for (const other of this.enemies.values()) {
+        if (other === enemy) continue;
+        const dx = other.x - enemy.x;
+        const dy = other.y - enemy.y;
+        const d = Math.hypot(dx, dy) || 0.001;
+        if (d < sepRadius) {
+          const nx = dx / d;
+          const ny = dy / d;
+          const strength = 1 - d / sepRadius;
+          for (let i = 0; i < rays; i++) {
+            const dot = dirs[i].x * nx + dirs[i].y * ny;
+            if (dot > 0.2) {
+              const val = strength * dot;
+              if (val > danger[i]) danger[i] = val;
+            }
+          }
+          sepVecX -= nx * strength;
+          sepVecY -= ny * strength;
+          neighborDensity += strength;
+        }
+        if (enemy.groupId && other.groupId === enemy.groupId) {
+          groupX += other.x;
+          groupY += other.y;
+          groupVX += other.vx || 0;
+          groupVY += other.vy || 0;
+          groupCount++;
+        }
+      }
+
+      // İlgi vektörleri ve ağırlıkları.
+      let targetVecX = 0;
+      let targetVecY = 0;
+      let targetWeight = 0;
+      let orbitVecX = 0;
+      let orbitVecY = 0;
+      let orbitWeight = 0;
+      let wanderVecX = 0;
+      let wanderVecY = 0;
+      let wanderWeight = 0;
+      let cohesionWeight = 0;
+      let alignmentWeight = 0;
+
+      if (enemy.leaving) {
+        if (nearest) {
+          const away = normalize(enemy.x - nearest.x, enemy.y - nearest.y);
+          if (away.len > 0) {
+            targetVecX = away.x;
+            targetVecY = away.y;
+          } else {
+            targetVecX = Math.cos(enemy.seed * TWO_PI);
+            targetVecY = Math.sin(enemy.seed * TWO_PI);
+          }
+          targetWeight = 1.5;
+        } else {
+          wanderVecX = Math.cos(enemy.noisePhase);
+          wanderVecY = Math.sin(enemy.noisePhase);
+          wanderWeight = 1;
+        }
+      } else if (inCombat && nearest) {
+        const toPlayer = normalize(nearest.x - enemy.x, nearest.y - enemy.y);
+        if (style === 'pack-hunter') {
+          const pack = enemy.groupId ? this.packs.get(enemy.groupId) : null;
+          const surround = Number(ai.surroundRadius) || 60;
+          const orbitSpeed = Number(ai.orbitSpeed) || 0.3;
+          const dir = pack ? pack.orbitDir : enemy.orbitDir;
+          const phase = pack
+            ? pack.phase + nowSec * orbitSpeed * pack.orbitDir
+            : enemy.seed * TWO_PI + nowSec * orbitSpeed * dir;
+          const slot = phase + (enemy.groupIndex / Math.max(1, enemy.groupSize)) * TWO_PI;
+          const pointX = nearest.x + Math.cos(slot) * surround;
+          const pointY = nearest.y + Math.sin(slot) * surround;
+          const toPoint = normalize(pointX - enemy.x, pointY - enemy.y);
+          const distToPoint = Math.hypot(pointX - enemy.x, pointY - enemy.y);
+          const approach = clamp(distToPoint / 70, 0.25, 1);
+          targetVecX = toPoint.x * approach;
+          targetVecY = toPoint.y * approach;
+          targetWeight = targetWeightBase;
+          if (toPlayer.len > 0) {
+            orbitVecX = -toPlayer.y * dir;
+            orbitVecY = toPlayer.x * dir;
+          }
+          orbitWeight =
+            orbitWeightBase * (0.5 + (Number(personality.orbitBias) || 0) + (Number(personality.aggression) || 0.5) * 0.3);
+          if (groupCount > 0) {
+            cohesionWeight = cohesionWeightBase * 0.25;
+            alignmentWeight = alignmentWeightBase * 0.15;
+          }
+        } else if (style === 'kiter') {
+          const range = Number(attackCfg.range) || 280;
+          const minRange = Number(attackCfg.minRange) || 120;
+          const mid = (minRange + range) / 2;
+          const tangentX = -toPlayer.y * enemy.orbitDir;
+          const tangentY = toPlayer.x * enemy.orbitDir;
+          if (minDist > range * 0.92) {
+            targetVecX = toPlayer.x;
+            targetVecY = toPlayer.y;
+            targetWeight = targetWeightBase;
+          } else if (minDist < minRange) {
+            targetVecX = -toPlayer.x;
+            targetVecY = -toPlayer.y;
+            targetWeight = targetWeightBase * 1.15;
+            orbitVecX = tangentX;
+            orbitVecY = tangentY;
+            orbitWeight = orbitWeightBase * 0.45;
+          } else {
+            const radial = clamp(
+              (minDist - mid) / Math.max(1, (range - minRange) / 2),
+              -1,
+              1
+            );
+            targetVecX = toPlayer.x * radial * 0.8;
+            targetVecY = toPlayer.y * radial * 0.8;
+            targetWeight = targetWeightBase;
+            orbitVecX = tangentX;
+            orbitVecY = tangentY;
+            orbitWeight =
+              orbitWeightBase *
+              (0.6 + (Number(personality.orbitBias) || 0) * 0.8);
+          }
+        } else {
+          // stalker: yaklaş, etrafında dön, menzile girince vur
+          const tangentX = -toPlayer.y * enemy.orbitDir;
+          const tangentY = toPlayer.x * enemy.orbitDir;
+          const orbitBand = Number(ai.surroundRadius) || 54;
+          const aggression = Number(personality.aggression) || 0.5;
+          if (minDist > orbitBand * 1.5) {
+            targetVecX = toPlayer.x;
+            targetVecY = toPlayer.y;
+            targetWeight = targetWeightBase * (0.6 + aggression * 0.6);
+            orbitVecX = tangentX * 0.45;
+            orbitVecY = tangentY * 0.45;
+            orbitWeight = orbitWeightBase * 0.5;
+          } else if (minDist > (Number(attackCfg.range) || 56) * 0.85) {
+            targetVecX = toPlayer.x * 0.65;
+            targetVecY = toPlayer.y * 0.65;
+            targetWeight = targetWeightBase;
+            orbitVecX = tangentX;
+            orbitVecY = tangentY;
+            orbitWeight =
+              orbitWeightBase *
+              (0.8 + (Number(personality.orbitBias) || 0) * 1.2);
+          } else {
+            targetVecX = toPlayer.x * 0.18;
+            targetVecY = toPlayer.y * 0.18;
+            targetWeight = targetWeightBase * 0.35;
+            orbitVecX = tangentX;
+            orbitVecY = tangentY;
+            orbitWeight =
+              orbitWeightBase *
+              (0.5 + (Number(personality.orbitBias) || 0));
+          }
+        }
+      } else {
+        // Savaş yok: sürü/kişisel gezinme
+        let wtx = enemy.wanderTargetX;
+        let wty = enemy.wanderTargetY;
+        if (enemy.groupId) {
+          const pack = this.packs.get(enemy.groupId);
+          if (pack) {
+            wtx = pack.targetX;
+            wty = pack.targetY;
+          }
+        }
+        const toWander = normalize(wtx - enemy.x, wty - enemy.y);
+        if (toWander.len < 26) {
+          if (enemy.groupId) {
+            const pack = this.packs.get(enemy.groupId);
+            if (pack) pack.nextWanderAt = 0;
+          } else {
+            enemy.nextWanderAt = 0;
+          }
+        }
+        const speedScale = clamp(toWander.len / 60, 0.3, 1);
+        wanderVecX = toWander.x * speedScale;
+        wanderVecY = toWander.y * speedScale;
+        wanderWeight = wanderWeightBase;
+        if (enemy.groupId && groupCount > 0) {
+          cohesionWeight = cohesionWeightBase;
+          alignmentWeight = alignmentWeightBase;
+        }
+      }
+
+      // Hafif sinir ağı politikası: davranış ağırlıklarını kişiselleştirir.
+      let pursueMod = 1;
+      let orbitMod = 1;
+      let separationMod = 1;
+      let wanderMod = 1;
+      if (neuralCfg.enabled && enemy.genome) {
+        const detectionSafe = detection || 1;
+        const attackRange = Number(attackCfg.range) || 60;
+        const attackReady =
+          nearest && minDist <= attackRange && now >= enemy.nextAttackAt ? 1 : 0;
+        const rawInputs = [
+          nearest ? clamp(minDist / detectionSafe, 0, 1.5) / 1.5 : 1,
+          inCombat ? 1 : 0,
+          Math.sin(
+            nowSec * (Number(personality.noiseSpeed) || 1) +
+              enemy.seed * TWO_PI
+          ),
+          clamp(neighborDensity / 3, 0, 1),
+          attackReady
+        ];
+        const inputs = new Array(enemy.genome.inputSize).fill(0);
+        for (let i = 0; i < inputs.length; i++) {
+          inputs[i] = rawInputs[i] === undefined ? 0 : rawInputs[i];
+        }
+        const result = enemy.genome.forward(inputs);
+        enemy.lastInputs = inputs;
+        enemy.lastHidden = result.hidden;
+        enemy.lastOutputs = result.out;
+        const out = result.out;
+        pursueMod = 0.65 + (out[0] === undefined ? 0.5 : out[0]) * 0.7;
+        orbitMod = 0.5 + (out[1] === undefined ? 0.5 : out[1]) * 1.0;
+        separationMod = 0.7 + (out[2] === undefined ? 0.5 : out[2]) * 0.6;
+        wanderMod = 0.5 + (out[3] === undefined ? 0.5 : out[3]) * 1.0;
+      }
+
+      // Context steering ilgi haritası.
+      const interest = new Array(rays).fill(0);
+      const interestWeight = Number(steeringGlobal.interestWeight) || 1;
+      const sepInterestWeight = Number(steeringGlobal.separationInterestWeight) || 1.2;
+      this.addInterest(interest, dirs, targetVecX, targetVecY, targetWeight * pursueMod * interestWeight);
+      this.addInterest(interest, dirs, orbitVecX, orbitVecY, orbitWeight * orbitMod * interestWeight);
+      this.addInterest(interest, dirs, wanderVecX, wanderVecY, wanderWeight * wanderMod * interestWeight);
+      this.addInterest(
+        interest,
+        dirs,
+        sepVecX,
+        sepVecY,
+        sepInterestWeight * separationMod * interestWeight
+      );
+
+      if (groupCount > 0) {
+        const centerX = groupX / groupCount;
+        const centerY = groupY / groupCount;
+        if (cohesionWeight > 0) {
+          const toCenter = normalize(centerX - enemy.x, centerY - enemy.y);
+          if (toCenter.len > 0) {
+            const pull = clamp(toCenter.len / 100, 0, 1);
+            this.addInterest(
+              interest,
+              dirs,
+              toCenter.x,
+              toCenter.y,
+              cohesionWeight * pull * wanderMod * interestWeight
+            );
+          }
+        }
+        if (alignmentWeight > 0) {
+          const avg = normalize(groupVX / groupCount, groupVY / groupCount);
+          if (avg.len > 0) {
+            this.addInterest(
+              interest,
+              dirs,
+              avg.x,
+              avg.y,
+              alignmentWeight * 0.8 * wanderMod * interestWeight
+            );
+          }
+        }
+      }
+
+      // Tehlike maskeleme ve en iyi yön.
+      const dangerWeight = Number(steeringGlobal.dangerWeight) || 1;
+      let bestScore = -Infinity;
+      let bestIndex = 0;
+      for (let i = 0; i < rays; i++) {
+        const mask = Math.max(0, 1 - danger[i] * dangerWeight);
+        const score = interest[i] * mask;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIndex = i;
+        }
+      }
+      let chosenX = dirs[bestIndex].x;
+      let chosenY = dirs[bestIndex].y;
+      if (bestScore <= 1e-5) {
+        if (enemy.hasSteer) {
+          chosenX = enemy.steerX;
+          chosenY = enemy.steerY;
+        } else {
+          const a = enemy.seed * TWO_PI + nowSec * 0.4 * enemy.orbitDir;
+          chosenX = Math.cos(a);
+          chosenY = Math.sin(a);
+        }
+      }
+
+      // Doğal, robotik olmayan küçük yön gürültüsü.
+      const noiseAmt =
+        (Number(steeringGlobal.noise) || 0) +
+        (Number(personality.noise) || 0) * 0.45;
+      if (noiseAmt > 0) {
+        const noiseSpeed = Number(personality.noiseSpeed) || 1;
+        const angle =
+          Math.sin(nowSec * noiseSpeed + enemy.seed * TWO_PI) * noiseAmt;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const nx = chosenX * cos - chosenY * sin;
+        const ny = chosenX * sin + chosenY * cos;
+        chosenX = nx;
+        chosenY = ny;
+      }
+
+      // Yön yumuşatma (smoothing).
+      const smooth = clamp(Number(steeringGlobal.smoothing ?? 0.3), 0, 0.95);
+      if (enemy.hasSteer) {
+        const blend = normalize(
+          enemy.steerX * smooth + chosenX * (1 - smooth),
+          enemy.steerY * smooth + chosenY * (1 - smooth)
+        );
+        if (blend.len > 0) {
+          enemy.steerX = blend.x;
+          enemy.steerY = blend.y;
+        } else {
+          enemy.steerX = chosenX;
+          enemy.steerY = chosenY;
+        }
+      } else {
+        enemy.steerX = chosenX;
+        enemy.steerY = chosenY;
+        enemy.hasSteer = true;
+      }
+
+      // Hız çarpanı.
+      let speedFactor = 1;
+      if (enemy.leaving) {
+        speedFactor = Number(despawnGlobal.leaveSpeedFactor) || 1.15;
+      } else if (!inCombat) {
+        speedFactor = Number(ai.wanderSpeedFactor) || 0.4;
+      } else {
+        speedFactor = Number(ai.combatSpeedFactor) || 1;
+      }
+      if (now < enemy.attackUntil) {
+        const factor =
+          attackCfg.moveSpeedFactorDuringAttack === undefined
+            ? 0
+            : Number(attackCfg.moveSpeedFactorDuringAttack);
+        speedFactor *= Number.isFinite(factor) ? factor : 0;
+      }
+
+      enemy.vx = enemy.steerX * enemy.speed * speedFactor;
+      enemy.vy = enemy.steerY * enemy.speed * speedFactor;
+      enemy.x += enemy.vx * dt;
+      enemy.y += enemy.vy * dt;
+
+      if (Math.abs(enemy.vx) > 4) {
+        enemy.facingLeft = enemy.vx < 0;
+      } else if (inCombat && nearest) {
+        enemy.facingLeft = nearest.x < enemy.x;
+      }
+
+      // Saldırı başlatma.
+      if (
+        !enemy.leaving &&
+        inCombat &&
+        nearest &&
+        now >= enemy.nextAttackAt &&
+        !enemy.pendingAttack &&
+        now >= enemy.attackUntil
+      ) {
+        const range = Number(attackCfg.range) || 48;
+        if (minDist <= range) {
+          this.startEnemyAttack(enemy, nearest, now);
+        }
+      }
+
+      // Animasyon durumu (istemci aynı anahtarı oynatır).
+      if (now < enemy.attackUntil) {
+        enemy.anim = attackCfg.animation || 'punch';
+      } else if (Math.hypot(enemy.vx, enemy.vy) > 8) {
+        enemy.anim = 'walk';
+      } else {
+        enemy.anim = 'idle';
+      }
+
+      // Debug overlay (/ai) icin durum ve hedef bilgisi.
+      if (enemy.leaving) {
+        enemy.aiState = 'LEAVING';
+      } else if (!inCombat) {
+        enemy.aiState = 'IDLE';
+      } else if (enemy.pendingAttack) {
+        enemy.aiState = 'WINDUP';
+      } else if (now < enemy.attackUntil) {
+        enemy.aiState = 'ATTACK';
+      } else if (now < enemy.nextAttackAt) {
+        enemy.aiState = 'COOLDOWN';
+      } else {
+        enemy.aiState = 'CHASE';
+      }
+      enemy.targetId = inCombat && nearest ? nearest.id : null;
+      enemy.targetName = inCombat && nearest ? nearest.name : null;
+
+      // Despawn: önce görüş alanına girmiş ve sonra dışarıda kalmışsa ya da
+      // ömrü dolmuşsa kaybol. Doğma zamanı bitmesi anında SİLİNMEZ.
+      const despawn = { ...despawnGlobal, ...(config.despawn || {}) };
+      const outsideMs =
+        Number(despawn.outsideViewportMs) >= 0
+          ? Number(despawn.outsideViewportMs)
+          : 3500;
+      const maxLifetime = Number(despawn.maxLifetimeMs) || 0;
+      const unseenGraceMs = Number(despawn.unseenGraceMs) || 12000;
+      const inside = this.isInsideAnyViewport(enemy, playersArr, 0);
+      if (inside) {
+        enemy.seenInside = true;
+        enemy.outsideSince = null;
+      } else {
+        const graceExpired = enemy.seenInside || now - enemy.createdAt >= unseenGraceMs;
+        if (graceExpired) {
+          if (enemy.outsideSince === null) enemy.outsideSince = now;
+          if (now - enemy.outsideSince >= outsideMs) {
+            this.removeEnemy(enemy);
+            continue;
+          }
+        }
+      }
+      if (maxLifetime > 0 && now - enemy.createdAt >= maxLifetime) {
+        this.removeEnemy(enemy);
+      }
+    }
+  }
+
+  startEnemyAttack(enemy, target, now) {
+    const cfg = enemy.config.attack || {};
+    const duration = Number(cfg.animationDurationMs) || 400;
+    const hitDelay = Math.max(0, Number(cfg.hitDelayMs) || 0);
+    const cooldown = Number(cfg.cooldownMs) || 1000;
+    enemy.attackUntil = now + duration;
+    enemy.nextAttackAt = now + cooldown;
+    enemy.attackSeq = (enemy.attackSeq || 0) + 1;
+    enemy.anim = cfg.animation || (cfg.type === 'ranged' ? 'throw' : 'punch');
+    enemy.facingLeft = target.x < enemy.x;
+    enemy.pendingAttack = {
+      deliverAt: now + hitDelay,
+      targetId: target.id,
+      type: cfg.type || 'melee'
+    };
+  }
+
+  resolveEnemyAttack(io, enemy, playersArr, now) {
+    const pending = enemy.pendingAttack;
+    enemy.pendingAttack = null;
+    if (!pending) return;
+    const cfg = enemy.config.attack || {};
+    const target = playersArr.find((p) => p.id === pending.targetId);
+    if (!target || (target.health !== undefined && target.health <= 0)) return;
+
+    if (pending.type === 'ranged') {
+      const projCfg = cfg.projectile || {};
+      const speed = Math.max(1, Number(projCfg.speed) || 240);
+      const dx = target.x - enemy.x;
+      const dy = target.y - enemy.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const travel = dist / speed;
+      const leadFactor =
+        projCfg.leadFactor === undefined ? 0.5 : Number(projCfg.leadFactor);
+      const aimX = target.x + (Number(target.vx) || 0) * travel * leadFactor;
+      const aimY = target.y + (Number(target.vy) || 0) * travel * leadFactor;
+      const dir = normalize(aimX - enemy.x, aimY - enemy.y);
+      if (dir.len === 0) return;
+      const originOffset = Number(projCfg.originOffset) || 20;
+      const id = `p${++this.projectileSeq}`;
+      const projectile = {
+        id,
+        ownerId: enemy.id,
+        enemyName: enemy.name,
+        x: enemy.x + dir.x * originOffset,
+        y: enemy.y + dir.y * originOffset,
+        vx: dir.x * speed,
+        vy: dir.y * speed,
+        radius: Number(projCfg.radius) || 8,
+        color: Number(projCfg.color) || 0xff5a1f,
+        outlineColor: Number(projCfg.outlineColor) || 0xffd166,
+        hitRadius: Number(projCfg.hitRadius) || 16,
+        damage: Number(enemy.damage) || Number(cfg.damage) || 10,
+        createdAt: now,
+        expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
+      };
+      this.projectiles.set(id, projectile);
+      return;
+    }
+
+    // Melee: vuruş anında hedef hâlâ erişimde mi?
+    const hitRange =
+      Number(cfg.hitRange) || (Number(cfg.range) || 48) * 1.4;
+    const dist = Math.hypot(target.x - enemy.x, target.y - enemy.y);
+    if (dist <= hitRange) {
+      this.damagePlayer(io, target, enemy.damage, enemy, now);
+    }
+  }
+
+  damagePlayer(io, player, amount, sourceEnemy, now) {
+    if (!player) return;
+    if (player.invincible) return;
+    const damage = Math.max(0, Number(amount) || 0);
+    if (damage <= 0) return;
+    const current = Number.isFinite(Number(player.health)) ? Number(player.health) : 100;
+    if (current <= 0) return;
+    player.health = Math.max(0, current - damage);
+
+    if (sourceEnemy) {
+      const neural = ((this.globalConfig().ai || {}).neural) || {};
+      sourceEnemy.fitness =
+        (sourceEnemy.fitness || 0) +
+        damage * (Number(neural.rewardPerDamage) || 0.25);
+      if (
+        sourceEnemy.genome &&
+        sourceEnemy.lastHidden &&
+        sourceEnemy.lastOutputs
+      ) {
+        sourceEnemy.genome.reinforce(
+          sourceEnemy.lastHidden,
+          sourceEnemy.lastOutputs,
+          damage,
+          Number(neural.learningRate) || 0
+        );
+      }
+    }
+    if (io && typeof io.emit === 'function') {
+      io.emit('playerHealthUpdate', {
+        id: player.id,
+        health: player.health,
+        maxHealth: player.maxHealth
+      });
+    }
+  }
+
+  // Mermi oyuncunun gövdesine (merkez noktasına değil) değdiğinde hasar verir.
+  // Gövde kutusu shared/enemiesDefs.json -> global.playerHurtbox'tan gelir.
+  projectileHitsPlayer(projectile, player) {
+    const hurtbox = this.globalConfig().playerHurtbox || {};
+    const halfWidth = Number(hurtbox.halfWidth);
+    const halfHeight = Number(hurtbox.halfHeight);
+    const offsetY = Number(hurtbox.offsetY) || 0;
+    const projectileRadius = Math.max(0, Number(projectile.radius) || 0);
+    if (halfWidth > 0 && halfHeight > 0) {
+      const rx = halfWidth + projectileRadius;
+      const ry = halfHeight + projectileRadius;
+      const dx = (projectile.x - player.x) / rx;
+      const dy = (projectile.y - (player.y + offsetY)) / ry;
+      return dx * dx + dy * dy <= 1;
+    }
+    const hitRadius = Number(projectile.hitRadius) || 16;
+    const dist = Math.hypot(player.x - projectile.x, player.y - projectile.y);
+    return dist <= hitRadius;
+  }
+
+  updateProjectiles(io, playersArr, dt, now) {
+    for (const [id, projectile] of this.projectiles) {
+      projectile.x += projectile.vx * dt;
+      projectile.y += projectile.vy * dt;
+      if (now >= projectile.expiresAt) {
+        this.projectiles.delete(id);
+        continue;
+      }
+      for (const player of playersArr) {
+        if (player.health !== undefined && player.health <= 0) continue;
+        if (!this.projectileHitsPlayer(projectile, player)) continue;
+        const owner = projectile.ownerId
+          ? this.enemies.get(projectile.ownerId)
+          : null;
+        this.damagePlayer(io, player, projectile.damage, owner, now);
+        this.projectiles.delete(id);
+        break;
+      }
+    }
+  }
+
+  resolveEnemySeparation() {
+    const g = this.globalConfig();
+    const aiGlobal = g.ai || {};
+    const hardFactor =
+      Number(aiGlobal.hardSeparationFactor) > 0
+        ? Number(aiGlobal.hardSeparationFactor)
+        : 0.85;
+    const arr = Array.from(this.enemies.values());
+    for (let i = 0; i < arr.length; i++) {
+      const a = arr[i];
+      if (!this.enemies.has(a.id)) continue;
+      for (let j = i + 1; j < arr.length; j++) {
+        const b = arr[j];
+        if (!this.enemies.has(b.id)) continue;
+        const minDist = ((a.sepRadius + b.sepRadius) * 0.5) * hardFactor;
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        if (d >= minDist) continue;
+        if (d < 0.001) {
+          const angle = (a.seed + b.seed) * Math.PI;
+          dx = Math.cos(angle);
+          dy = Math.sin(angle);
+          d = 1;
+        }
+        const nx = dx / d;
+        const ny = dy / d;
+        const push = (minDist - d) * 0.5;
+        a.x -= nx * push;
+        a.y -= ny * push;
+        b.x += nx * push;
+        b.y += ny * push;
+      }
+    }
+  }
+
+  isInsideAnyViewport(enemy, playersArr, margin = 0) {
+    for (const player of playersArr) {
+      const vp = this.viewportOf(player);
+      const dx = Math.abs(enemy.x - player.x);
+      const dy = Math.abs(enemy.y - player.y);
+      if (dx <= vp.width / 2 + margin && dy <= vp.height / 2 + margin) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  cleanupPacks() {
+    const active = new Set();
+    for (const enemy of this.enemies.values()) {
+      if (enemy.groupId) active.add(enemy.groupId);
+    }
+    for (const id of Array.from(this.packs.keys())) {
+      if (!active.has(id)) this.packs.delete(id);
+    }
+  }
+
+  removeEnemy(enemy) {
+    this.recordGenome(enemy);
+    this.enemies.delete(enemy.id);
+  }
+
+  killEnemy(io, enemy, byId) {
+    this.recordGenome(enemy);
+    this.enemies.delete(enemy.id);
+    if (io && typeof io.emit === 'function') {
+      io.emit('enemyKilled', {
+        id: enemy.id,
+        name: enemy.name,
+        x: round2(enemy.x),
+        y: round2(enemy.y),
+        by: byId || null
+      });
+    }
+  }
+
+  // Oyuncunun tıklayarak düşmana vurması (sunucu yetkili doğrulama).
+  handlePlayerAttack(io, players, socketId, data) {
+    if (!players || !data) return false;
+    const player = players.get(socketId);
+    if (!player) return false;
+    if (player.health !== undefined && player.health <= 0) return false;
+    const enemyId = data.enemyId || data.id;
+    const enemy = this.enemies.get(enemyId);
+    if (!enemy) return false;
+
+    const combat = GameData.combatDefs() || {};
+    const attack = (combat.player && combat.player.attack) || {};
+    const range = Number(attack.range) || 90;
+    const cooldown = Number(attack.cooldownMs) || 420;
+    const damage = Number(attack.damage) || 25;
+    const now = Date.now();
+    if (now - (player.lastAttackAt || 0) < cooldown) return false;
+
+    const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+    if (dist > range) return false;
+
+    player.lastAttackAt = now;
+    enemy.health -= damage;
+    enemy.fitness = (enemy.fitness || 0) + 0.05;
+    if (enemy.health <= 0) {
+      this.killEnemy(io, enemy, socketId);
+    }
+    return true;
+  }
+
+  serializeEnemies() {
+    return Array.from(this.enemies.values()).map((enemy) => ({
+      id: enemy.id,
+      name: enemy.name,
+      charKey: enemy.charKey,
+      x: round2(enemy.x),
+      y: round2(enemy.y),
+      vx: round2(enemy.vx),
+      vy: round2(enemy.vy),
+      facingLeft: Boolean(enemy.facingLeft),
+      anim: enemy.anim || 'idle',
+      attackSeq: enemy.attackSeq || 0,
+      health: Math.max(0, Math.ceil(enemy.health)),
+      maxHealth: enemy.maxHealth,
+      leaving: Boolean(enemy.leaving),
+      aiState: enemy.aiState || 'IDLE',
+      targetId: enemy.targetId || null,
+      targetName: enemy.targetName || null
+    }));
+  }
+
+  serializeProjectiles() {
+    return Array.from(this.projectiles.values()).map((projectile) => ({
+      id: projectile.id,
+      x: round2(projectile.x),
+      y: round2(projectile.y),
+      vx: round2(projectile.vx),
+      vy: round2(projectile.vy),
+      radius: projectile.radius,
+      color: projectile.color,
+      outlineColor: projectile.outlineColor
+    }));
+  }
+
+  snapshot() {
+    return {
+      enemies: this.serializeEnemies(),
+      projectiles: this.serializeProjectiles()
+    };
+  }
+
+  clear() {
+    this.enemies.clear();
+    this.projectiles.clear();
+    this.packs.clear();
+    this.spawnAcc.clear();
+  }
+}
+
+module.exports = { EnemySystem, TinyNet };

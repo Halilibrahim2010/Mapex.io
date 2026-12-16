@@ -116,6 +116,9 @@ export function defineObjectDefs(source) {
 
 // Tek kaynaklı oyun verisi: hem istemci hem sunucu bunu kullanır.
 let gameData = null;
+let animationsData = null;
+let combatData = null;
+let enemiesData = null;
 
 function buildGameData(source) {
   const stats = source.stats || [];
@@ -146,13 +149,51 @@ export function loadGameData(source) {
   throw new Error('loadGameData(): veri kaynağı yok (objectDefs.json yüklenmeli)');
 }
 
+async function fetchSharedJson(file) {
+  const response = await fetch('shared/' + file);
+  if (!response.ok) throw new Error(file + ' yüklenemedi: ' + response.status);
+  return response.json();
+}
+
 // Veri henüz yüklenmediyse dosyadan çeker (menü gibi Phaser dışı yerler için).
+// Oyun verisiyle birlikte animasyon, savaş ve düşman tanımları da yüklenir;
+// böylece tüm ayarlar JSON dosyalarından düzenlenebilir.
 export async function ensureGameData() {
   if (gameData) return gameData;
-  const response = await fetch('shared/objectDefs.json');
-  if (!response.ok) throw new Error('objectDefs.json yüklenemedi: ' + response.status);
-  gameData = buildGameData(await response.json());
+  const [objectSource, animations, combat, enemies] = await Promise.all([
+    fetchSharedJson('objectDefs.json'),
+    fetchSharedJson('animationsDefs.json').catch(() => ({})),
+    fetchSharedJson('combatDefs.json').catch(() => ({ player: { attack: {}, holdItem: {} }, effects: {} })),
+    fetchSharedJson('enemiesDefs.json').catch(() => ({ global: {}, enemies: {} }))
+  ]);
+  gameData = buildGameData(objectSource);
+  animationsData = animations || {};
+  combatData = combat || { player: { attack: {}, holdItem: {} }, effects: {} };
+  enemiesData = enemies || { global: {}, enemies: {} };
   return gameData;
+}
+
+export function getAnimationsDefs() {
+  if (!animationsData) throw new Error('animationsDefs.json yüklenmedi (ensureGameData)');
+  return animationsData;
+}
+
+export function getCombatDefs() {
+  if (!combatData) throw new Error('combatDefs.json yüklenmedi (ensureGameData)');
+  return combatData;
+}
+
+export function getEnemiesDefs() {
+  if (!enemiesData) throw new Error('enemiesDefs.json yüklenmedi (ensureGameData)');
+  return enemiesData;
+}
+
+export function getEnemiesGlobal() {
+  return getEnemiesDefs().global || {};
+}
+
+export function getEnemyDefs() {
+  return getEnemiesDefs().enemies || {};
 }
 
 export function getGameData() {

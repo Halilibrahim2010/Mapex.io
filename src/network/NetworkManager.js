@@ -2,7 +2,7 @@ import { RemotePlayer } from "../entities/RemotePlayer.js";
 import { LocalServer } from "./LocalServer.js";
 import { ANIM_STATE } from "../entities/AnimState.js";
 
-const CLIENT_VERSION = "1.1.1";
+const CLIENT_VERSION = "1.2.0";
 
 const SERVER_URL =
   "http://" +
@@ -95,7 +95,7 @@ export class NetworkManager {
   }
 
   emit(event, data) {
-    this.socket.emit(event, data);
+    if (this.socket) this.socket.emit(event, data);
   }
 
   _bindEvents() {
@@ -107,6 +107,8 @@ export class NetworkManager {
         char: this.char,
         sessionToken: this.sessionToken,
       });
+      // Düşman doğum alanı için görünür dünya ölçüsünü gönder.
+      if (this.scene && this.scene.sendViewport) this.scene.sendViewport();
     });
 
     // Sunucu oturumu (misafir mi, kayıtlı mı) bu olayla bildirir. Oyun kodu
@@ -133,6 +135,7 @@ export class NetworkManager {
           info.facingLeft,
           info.anim,
           info.hold,
+          info.heldItem,
         );
     });
 
@@ -152,6 +155,11 @@ export class NetworkManager {
 
     this.on("worldState", (state) => {
       if (this.scene.applyWorldState) this.scene.applyWorldState(state);
+    });
+
+    // Sunucu düşman + mermi snapshot'ı yollar: { t, enemies, projectiles }.
+    this.on("enemiesUpdate", (payload) => {
+      if (this.scene.applyEnemiesUpdate) this.scene.applyEnemiesUpdate(payload);
     });
 
     this.on("objectRemoved", (data) => {
@@ -179,21 +187,65 @@ export class NetworkManager {
         if (this.scene.hud && this.scene.hud.setHealth) {
           this.scene.hud.setHealth(player.health, player.maxHealth);
         }
+        if (this.scene.onLocalHealthChanged) {
+          this.scene.onLocalHealthChanged(player.health, player.maxHealth);
+        }
       }
     });
 
-    // Debug: hitboxlar tum istemcilerde ayni anda acilir/kapanir
-    // (/collider show|hide komutunun yayini).
+    // Oyuncu isinlama (/tp): kendimiz veya uzak oyuncu icin konum aninda uygulanir.
+    this.on("playerTeleport", (info) => {
+      if (!info) return;
+      const x = Number(info.x) || 0;
+      const y = Number(info.y) || 0;
+      const selfId = this.socket && this.socket.id;
+      if (info.id === selfId) {
+        const player = this.scene.player;
+        if (player) {
+          player.setPosition(x, y);
+          if (this.scene.movementSync) this.scene.movementSync.reset();
+          if (this.scene.playerNameText) this.scene.playerNameText.setPosition(x, y - 44);
+        }
+        return;
+      }
+      const remote = this.remotePlayers.get(info.id);
+      if (!remote) return;
+      if (remote.teleport) remote.teleport(x, y);
+      else {
+        remote.targetX = x;
+        remote.targetY = y;
+      }
+    });
+
+    // Dokunulmazlik (/invincible): sunucu durumunu istemciye yansitir.
+    this.on("playerInvincibleUpdate", (info) => {
+      if (!info) return;
+      const invincible = Boolean(info.invincible);
+      const selfId = this.socket && this.socket.id;
+      if (info.id === selfId) {
+        if (this.scene.player) this.scene.player.invincible = invincible;
+        return;
+      }
+      const remote = this.remotePlayers.get(info.id);
+      if (remote) remote.invincible = invincible;
+    });
+
+    // Debug durumu (hitbox/grid/ray/ai) sunucudan gelen tek olayla senkronlanir.
+    this.on("debugState", (state) => {
+      if (this.scene.debugOverlay) {
+        this.scene.debugOverlay.setDebugState(state || {});
+      }
+    });
+
+    // Eski olaylar (geriye donuk uyumluluk): tek bayragi gunceller.
     this.on("debugCollider", (data) => {
       if (this.scene.debugOverlay) {
-        this.scene.debugOverlay.setVisible(Boolean(data && data.visible));
+        this.scene.debugOverlay.setHitboxVisible(Boolean(data && data.visible));
       }
     });
-
-    // Debug: tile/chunk izgarasi (/tile show|hide komutunun yayini).
     this.on("debugTile", (data) => {
       if (this.scene.debugOverlay) {
-        this.scene.debugOverlay.setTileVisible(Boolean(data && data.visible));
+        this.scene.debugOverlay.setGridVisible(Boolean(data && data.visible));
       }
     });
 
@@ -228,15 +280,27 @@ export class NetworkManager {
     if (info.health !== undefined && remote.setHealth) {
       remote.setHealth(info.health, info.maxHealth);
     }
+    if (info.heldItem) remote.setHeldItem(info.heldItem);
+    if (info.invincible !== undefined) remote.invincible = Boolean(info.invincible);
     this.remotePlayers.set(info.id, remote);
   }
 
-  sendMove(x, y, facingLeft, anim, hold) {
-    this.emit("playerMove", { x, y, facingLeft, anim, hold });
+  sendMove(x, y, facingLeft, anim, hold, heldItem) {
+    this.emit("playerMove", { x, y, facingLeft, anim, hold, heldItem });
   }
 
   sendHealth(health, maxHealth) {
     this.emit("playerHealth", { health, maxHealth });
+  }
+
+  // Düşmana vurma isteği: mesafe/bekleme/hasar sunucuda doğrulanır.
+  sendAttack(enemyId) {
+    this.emit("playerAttack", { enemyId });
+  }
+
+  // Görünür dünya ölçüsü: düşmanlar bu alanın dışında doğar.
+  sendViewport(width, height) {
+    this.emit("viewport", { width, height });
   }
 
   // Dünya nesnesi kaldırıldı (kesilen ağaç, toplanan taş, akan kaya…).

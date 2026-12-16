@@ -12,6 +12,9 @@ export class ChatService {
     this.displayName = '';
     this.network = null;
     this._attached = false;
+    // Sunucudan geri gelen kendi genel mesaj yankilarini tekrar yazmamak
+    // icin bekleyen yerel yankilar: { from, text, at }.
+    this._pendingEchoes = [];
   }
 
   get name() { return this.displayName; }
@@ -53,13 +56,43 @@ export class ChatService {
 
   onIncoming(message) {
     if (!message || !message.text) return;
+    if (message.kind === 'system') {
+      // Cok satirli komut cevaplari (ornek /help) ayri sistem satirlari
+      // olarak yazilir: uzun tek blok gunluk alanina sigmadan kaybolmaz.
+      const lines = String(message.text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      for (const line of lines.length ? lines : [String(message.text)]) {
+        this.model.applyIncoming({ ...message, text: line });
+      }
+      if (this.scene.chatBox) this.scene.chatBox.markDirty();
+      return;
+    }
     // Ozel mesaj bize degilse veya kendi gonderdigimiz yankıysa yok sayilir.
     if (message.kind === CHAT_KIND.PRIVATE) {
       if (!this.isForMe(message.to)) return;
       if (this.isMe(message.from)) return;
+    } else if (this._isOwnEchoMessage(message) && this._consumeOwnEcho(message)) {
+      // Genel mesaj gonderirken yerel olarak hemen eklenmisti; sunucu yankisi
+      // ayni mesaji ikinci kez gunluge yazmamali.
+      return;
     }
     this.model.applyIncoming(message);
     if (this.scene.chatBox) this.scene.chatBox.markDirty();
+  }
+
+  _consumeOwnEcho(message) {
+    const now = Date.now();
+    this._pendingEchoes = this._pendingEchoes.filter((entry) => now - entry.at < 10000);
+    const text = normalizeWhitespace(message.text);
+    const index = this._pendingEchoes.findIndex((entry) => entry.text === text);
+    if (index === -1) return false;
+    this._pendingEchoes.splice(index, 1);
+    return true;
+  }
+
+  _isOwnEchoMessage(message) {
+    if (this.isMe(message.from)) return true;
+    const socket = this.network && this.network.socket;
+    return Boolean(message.fromId && socket && message.fromId === socket.id);
   }
 
   onHistory(messages) {
@@ -104,6 +137,11 @@ export class ChatService {
 
     this.network.emit('chatSend', { kind: CHAT_KIND.MESSAGE, text: value });
     this.model.add({ kind: CHAT_KIND.MESSAGE, from: this.displayName, text: value });
+    this._pendingEchoes.push({
+      from: this.displayName,
+      text: normalizeWhitespace(value),
+      at: Date.now()
+    });
     this.model.remember(value);
     return { ok: true };
   }
@@ -158,4 +196,8 @@ export class ChatService {
     for (const own of this.ownNames()) names.add(own);
     return Array.from(names);
   }
+}
+
+function normalizeWhitespace(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim();
 }

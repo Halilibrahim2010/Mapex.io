@@ -43,6 +43,18 @@ class InventoryStore {
     return this.snapshot(trackerId);
   }
 
+  // Komutla eşya verme: hedefin envanterine ekler ve güncel snapshot döndürür.
+  give(socketId, itemId, count = 1) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !GameData.isDefinedItem(itemId)) return null;
+    const requested = Math.max(1, Math.floor(Number(count) || 1));
+    const result = GameData.addToInventory(this.of(trackerId), itemId, requested);
+    if (result.added > 0) {
+      this._creditResource(trackerId, itemId, result.added);
+    }
+    return { added: result.added, requested, snapshot: this.snapshot(trackerId) };
+  }
+
   // Toplanan kaynağa bağlı sayaçları artırır (tanım yoksa hiçbir şey yapmaz).
   _creditResource(trackerId, itemId, amount) {
     for (const stat of GameData.statsForResource(itemId)) {

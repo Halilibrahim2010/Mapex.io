@@ -1,6 +1,6 @@
 {
     "characters": {
-        "count": 18,
+        "count": 15,
         "files": [
             "1.png",
             "2.png",
@@ -38,9 +38,6 @@
             "Gladyatör",
             "Zırhlı Ninja",
             "Zırhlı Savaşçı 2",
-            "Ateş Canavarı",
-            "Mor Canavar",
-            "Kırmızı Beyin",
             "Böcek"
         ]
     },
@@ -399,12 +396,12 @@
                 "groundOffset": 0,
                 "scale": 3,
                 "textures": [
-                    "assets/Objects/Stone/1.png",
+                    "assets/Objects/Stone/6.png",
                     "assets/Objects/Stone/2.png",
                     "assets/Objects/Stone/3.png",
                     "assets/Objects/Stone/4.png",
                     "assets/Objects/Stone/5.png",
-                    "assets/Objects/Stone/6.png"
+                    "assets/Objects/Stone/1.png"
                 ]
             },
             "stackLabel": "Taş"

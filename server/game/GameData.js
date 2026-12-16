@@ -6,11 +6,48 @@ const path = require('path');
 const jsonPath = path.join(__dirname, '..', '..', 'shared', 'objectDefs.json');
 const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
 
+function readSharedJson(file, fallback) {
+  const filePath = path.join(__dirname, '..', '..', 'shared', file);
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (error) {
+    console.warn(`[GameData] ${file} okunamadı:`, error.message);
+    return fallback;
+  }
+}
+
+const enemies = readSharedJson('enemiesDefs.json', { global: {}, enemies: {} });
+const combat = readSharedJson('combatDefs.json', {
+  player: { attack: {}, holdItem: {} },
+  effects: {}
+});
+const animations = readSharedJson('animationsDefs.json', {});
+
 const objects = data.objects || {};
 const stats = data.stats || [];
 
 function def(id) {
-  return objects[id] || null;
+  return Object.prototype.hasOwnProperty.call(objects, id) ? objects[id] : null;
+}
+
+function enemiesGlobal() {
+  return enemies.global || {};
+}
+
+function enemyDef(name) {
+  return (enemies.enemies || {})[name] || null;
+}
+
+function enemyNames() {
+  return Object.keys(enemies.enemies || {});
+}
+
+function combatDefs() {
+  return combat;
+}
+
+function animationsDefs() {
+  return animations;
 }
 
 // Sayaç tanımları JSON'dan gelir: hangi kaynak hangi sayacı artırır?
@@ -46,6 +83,10 @@ function isKnownItem(id) {
   return Boolean(def(id) && def(id).kind === 'resource');
 }
 
+function isDefinedItem(id) {
+  return Boolean(def(id));
+}
+
 // Envanter kaydındaki item_type alanı için: tanımdaki "kind" (resource,
 // harvestable...) yoksa 'misc'. Veritabanına yazılan tek resmi tür kaynağı.
 function typeOfItem(id) {
@@ -71,7 +112,7 @@ function addToInventory(inv, itemId, count) {
   let remaining = Math.max(0, Math.floor(count));
   let added = 0;
 
-  if (!isKnownItem(itemId)) return { added: 0, remaining };
+  if (!isDefinedItem(itemId)) return { added: 0, remaining };
 
   for (const slot of inv.slots) {
     if (remaining <= 0) break;
@@ -110,9 +151,15 @@ module.exports = {
   data,
   objects,
   def,
+  enemiesGlobal,
+  enemyDef,
+  enemyNames,
+  combatDefs,
+  animationsDefs,
   typeOfItem,
   removableIds,
   isKnownItem,
+  isDefinedItem,
   stackLimit,
   emptyStats,
   statsForResource,
