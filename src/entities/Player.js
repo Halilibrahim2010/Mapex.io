@@ -2,16 +2,35 @@ import { createCharAnims } from "../animations/CharAnims.js";
 import { PixelMovement } from "../utils/Movement.js";
 import { PlayerInput } from "../core/Input.js";
 import { ANIM_STATE, animKeyOf, animStateOf } from "./AnimState.js";
-import { getObjectDef, getCombatDefs } from "../core/ObjectDefs.js";
+import {
+  getObjectDef,
+  getCombatDefs,
+  getHeldItemSettings,
+  getMovementSettings,
+  getEnergySettings
+} from "../core/ObjectDefs.js";
+import { MovementParticles } from "../systems/MovementParticles.js";
 
 export class Player extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, x, y, charKey = "char1") {
     super(scene, x, y, charKey);
 
+    const movement = getMovementSettings();
+    const energy = getEnergySettings();
+
     this.charKey = charKey;
     this.health = 100;
     this.maxHealth = 100;
     this.invincible = false;
+    this.walkSpeed = movement.walkSpeed;
+    this.sprintSpeed = movement.sprintSpeed;
+    this.energyConfig = energy;
+    this.maxEnergy = energy.max;
+    this.energy = energy.max;
+    this.energyRegenAt = 0;
+    this.exhausted = false;
+    this.sprinting = false;
+    this._lastEnergyUpdate = null;
     scene.add.existing(this);
 
     this.setDepth(8);
@@ -26,8 +45,9 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.heldItemId = null;
     this.heldItemSprite = scene.add.sprite(x, y, charKey).setVisible(false);
 
-    this.mover = new PixelMovement(120);
+    this.mover = new PixelMovement(this.walkSpeed);
     this.inputHandler = new PlayerInput(scene);
+    this.movementParticles = new MovementParticles(scene, this);
 
     // Hold visual (e.g. a small bar above player)
     this.holdGraphics = scene.add.graphics().setDepth(9).setScrollFactor(0).setVisible(false);
@@ -43,7 +63,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       return;
     }
     const def = getObjectDef(itemId);
-    const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+    const holdCfg = getHeldItemSettings();
     const scale = Number.isFinite(Number(holdCfg.scale)) ? Number(holdCfg.scale) : 1.5;
     if (def && def.textures.length > 0) {
       this.heldItemSprite.setTexture(def.textures[0]);
@@ -76,6 +96,91 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   heal(amount) {
     this.setHealth(this.health + amount, this.maxHealth);
     return this.health;
+  }
+
+  _now() {
+    if (this.scene && this.scene.time && Number.isFinite(this.scene.time.now)) {
+      return this.scene.time.now;
+    }
+    return typeof performance !== "undefined" ? performance.now() : Date.now();
+  }
+
+  setEnergy(current, max = this.maxEnergy) {
+    this.maxEnergy = max > 0 ? max : this.energyConfig.max;
+    this.energy = Math.max(0, Math.min(this.maxEnergy, Number(current) || 0));
+    if (this.energy > 0) this.exhausted = false;
+    if (this.scene && this.scene.hud && this.scene.hud.setEnergy) {
+      this.scene.hud.setEnergy(this.energy, this.maxEnergy);
+    }
+    return this.energy;
+  }
+
+  canSpendEnergy(cost) {
+    const amount = Math.max(0, Number(cost) || 0);
+    return this.energy >= amount;
+  }
+
+  // Enerji harcar (yumruk vb.) ve 4 saniyelik yenilenme gecikmesini başlatır.
+  spendEnergy(cost) {
+    const amount = Math.max(0, Number(cost) || 0);
+    if (this.energy < amount) return false;
+    this.energy = Math.max(0, this.energy - amount);
+    this.energyRegenAt = this._now() + this.energyConfig.regenDelayMs;
+    if (this.energy <= 0) this.exhausted = true;
+    if (this.scene && this.scene.hud && this.scene.hud.setEnergy) {
+      this.scene.hud.setEnergy(this.energy, this.maxEnergy);
+    }
+    return true;
+  }
+
+  // Enerji kuralları: koşarken saniyede 2 azalır; azaldıktan sonra 4 sn
+  // yenilenmez. Yürürken +2/sn, dururken +4/sn yenilenir. 0'da koşma kapalı.
+  _updateEnergy(deltaMs, moving, wantsSprint) {
+    const now = this._now();
+    const config = this.energyConfig;
+    const dt = deltaMs != null
+      ? Math.max(0, Math.min(1000, Number(deltaMs) || 0))
+      : (this._lastEnergyUpdate != null
+        ? Math.max(0, Math.min(1000, now - this._lastEnergyUpdate))
+        : 16.7);
+    this._lastEnergyUpdate = now;
+
+    if (!wantsSprint) this.exhausted = false;
+
+    let sprinting = Boolean(
+      moving && wantsSprint && !this.exhausted && this.energy > 0
+    );
+
+    if (sprinting) {
+      this.energy = Math.max(
+        0,
+        this.energy - config.sprintDrainPerSecond * (dt / 1000)
+      );
+      this.energyRegenAt = now + config.regenDelayMs;
+      if (this.energy <= 0) {
+        this.energy = 0;
+        this.exhausted = true;
+        sprinting = false;
+      }
+    } else if (this.energy < this.maxEnergy && now >= this.energyRegenAt) {
+      const regen = moving
+        ? config.walkRegenPerSecond
+        : config.idleRegenPerSecond;
+      this.energy = Math.min(
+        this.maxEnergy,
+        this.energy + regen * (dt / 1000)
+      );
+      if (this.energy >= this.maxEnergy) {
+        this.energy = this.maxEnergy;
+        this.exhausted = false;
+      }
+    }
+
+    this.sprinting = sprinting;
+    if (this.scene && this.scene.hud && this.scene.hud.setEnergy) {
+      this.scene.hud.setEnergy(this.energy, this.maxEnergy);
+    }
+    return sprinting;
   }
 
   setCharacter(charKey) {
@@ -122,10 +227,13 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.setFlipX(this.facingLeft);
   }
 
-  update() {
-    const { moveX, moveY } = this.inputHandler.getVector();
+  update(deltaMs) {
+    const { moveX, moveY, sprint } = this.inputHandler.getVector();
+    const moving = moveX !== 0 || moveY !== 0;
+    const sprinting = this._updateEnergy(deltaMs, moving, Boolean(sprint));
 
     // Hareket hesaplama; göl varsa eksen bazında engelle (suya girilemez).
+    this.mover.speed = sprinting ? this.sprintSpeed : this.walkSpeed;
     const { newX, newY } = this.mover.update(this.x, this.y, moveX, moveY);
     const [finalX, finalY] = this._resolveWater(newX, newY);
     this.setPosition(finalX, finalY);
@@ -134,6 +242,15 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     if (moveX !== 0) {
       this.facingLeft = moveX < 0;
       this.setFlipX(this.facingLeft);
+    }
+
+    // Toz parçacıkları: yürürken çok hafif, koşarken belirgin biçimde daha fazla.
+    if (this.movementParticles) {
+      this.movementParticles.update(
+        deltaMs != null ? deltaMs : 16.7,
+        moving,
+        sprinting
+      );
     }
 
     // Animasyon: saldırı/kesme > yürüme > durma. Durum ağ üzerinden de
@@ -150,7 +267,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this._updateHoldVisual();
 
     if (this.heldItemSprite && this.heldItemSprite.visible) {
-      const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+      const holdCfg = getHeldItemSettings();
       const offsetX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
       const offsetY = Number.isFinite(Number(holdCfg.offsetY)) ? Number(holdCfg.offsetY) : 10;
       const depthOffset = Number.isFinite(Number(holdCfg.depthOffset)) ? Number(holdCfg.depthOffset) : 1;

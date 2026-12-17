@@ -26,6 +26,11 @@ const SPECS = {
     usage: { client: '/help', server: '/help' },
     desc: 'Komutlari ve kullanimlarini listeler.'
   },
+  op: {
+    contexts: ['server'],
+    usage: { server: '/op <kullanici_adi>' },
+    desc: 'Kullanicinin yonetici (op) yetkisini acar/kapatir.'
+  },
   exit: {
     contexts: ['server'],
     usage: { server: '/exit' },
@@ -33,21 +38,25 @@ const SPECS = {
   },
   hitbox: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: { client: '/hitbox [on|off|1|0]', server: '/hitbox [on|off|1|0]' },
     desc: 'Hitbox/collider cizimini acar/kapatir.'
   },
   grid: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: { client: '/grid [on|off|1|0]', server: '/grid [on|off|1|0]' },
     desc: 'Dunya chunk sinirlarini acar/kapatir.'
   },
   ray: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: { client: '/ray [on|off|1|0]', server: '/ray [on|off|1|0]' },
     desc: '8 yonlu dusman isin/gorus cizgilerini acar/kapatir.'
   },
   ai: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: { client: '/ai [on|off|1|0]', server: '/ai [on|off|1|0]' },
     desc: 'Dusman AI durum etiketlerini ve hedef cizgilerini acar/kapatir.'
   },
@@ -61,6 +70,7 @@ const SPECS = {
   },
   hp: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: {
       client: '/hp [isim] [miktar]',
       server: '/hp <isim> [miktar]'
@@ -69,6 +79,7 @@ const SPECS = {
   },
   heal: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: {
       client: '/heal [isim]',
       server: '/heal <isim>'
@@ -77,6 +88,7 @@ const SPECS = {
   },
   invincible: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: {
       client: '/invincible [isim] [on|off|1|0]',
       server: '/invincible <isim> [on|off|1|0]'
@@ -85,6 +97,7 @@ const SPECS = {
   },
   give: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: {
       client: '/give [isim] <esya_id> [adet]',
       server: '/give <isim> <esya_id> [adet]'
@@ -93,6 +106,7 @@ const SPECS = {
   },
   tp: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: {
       client: '/tp [isim] <x> <y> | /tp [isim] <hedef_oyuncu>',
       server: '/tp <isim> <x> <y> | /tp <isim> <hedef_oyuncu>'
@@ -101,6 +115,7 @@ const SPECS = {
   },
   spawn: {
     contexts: ['client', 'server'],
+    adminOnly: true,
     usage: {
       client: '/spawn <yaratik_tipi> [adet] [x] [y]',
       server: '/spawn <yaratik_tipi> [adet] [x] [y]'
@@ -499,6 +514,10 @@ export function parseCommand(text, options = {}) {
   if (name === 'help' || name === 'exit') {
     if (args.length) return { ...base, ok: false, error: usageError(name, context) };
     return base;
+  }
+  if (name === 'op') {
+    if (args.length !== 1) return { ...base, ok: false, error: usageError('op', context) };
+    return { ...base, targetName: args[0] };
   }
   if (name === 'hitbox' || name === 'grid' || name === 'ray' || name === 'ai') {
     const parsed = parseToggleCommand(name, args, context);

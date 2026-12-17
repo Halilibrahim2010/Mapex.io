@@ -5,6 +5,7 @@
 const path = require('path');
 const { pathToFileURL } = require('url');
 const GameData = require('./GameData');
+const { AdminStore } = require('./AdminStore');
 
 let sharedPromise = null;
 function loadShared() {
@@ -65,6 +66,24 @@ function fail(reply) {
   return { ok: false, reply, broadcast: null };
 }
 
+const ADMIN_DENIED = 'Yönetici olmayanlar için bu komut engellendi.';
+let defaultAdminStore = null;
+function adminStoreOf(ctx) {
+  if (ctx && ctx.adminStore) return ctx.adminStore;
+  if (!defaultAdminStore) defaultAdminStore = new AdminStore();
+  return defaultAdminStore;
+}
+
+function requiresAdmin(parsed) {
+  if (parsed.context !== 'client') return false;
+  if (parsed.name === 'time' && parsed.action === 'get') return false;
+  if (parsed.name === 'help') return false;
+  if (parsed.name === 'time') return true;
+  return ADMIN_COMMANDS.has(parsed.name);
+}
+
+const ADMIN_COMMANDS = new Set(['hitbox', 'grid', 'ray', 'ai', 'hp', 'heal', 'invincible', 'give', 'tp', 'spawn']);
+
 const DEBUG_LABELS = {
   hitbox: 'Hitboxlar',
   grid: 'Chunk izgarasi',
@@ -88,6 +107,22 @@ const HANDLERS = {
     reply: shared.helpText(parsed.context),
     broadcast: null
   }),
+
+  op: async (ctx, parsed) => {
+    if (parsed.context !== 'server') return fail('Bilinmeyen komut: /op');
+    const name = String(parsed.targetName || '').trim();
+    if (!name) return fail('Kullanici adi gerekli.');
+    const store = adminStoreOf(ctx);
+    if (store.isBlocked(name)) {
+      return fail(`"${name}" engellenmis kullanicilar listesinde; op verilemez.`);
+    }
+    const next = store.toggle(name);
+    return {
+      ok: true,
+      reply: `"${name}" yonetici yetkisi ${next ? 'acildi' : 'kapatildi'}.`,
+      broadcast: null
+    };
+  },
 
   exit: async (ctx, parsed) => {
     if (parsed.context !== 'server') return fail('Bilinmeyen komut: /exit');
@@ -190,7 +225,7 @@ const HANDLERS = {
     if (!result) return fail(`${resolved.player.name} envanteri bulunamadi.`);
     if (result.added > 0) {
       if (typeof ctx.persistGrant === 'function') {
-        void ctx.persistGrant(resolved.id, itemId, result.added);
+        void ctx.persistGrant(resolved.id, itemId, result.added, result.snapshot);
       }
       if (ctx.io && typeof ctx.io.to === 'function') {
         ctx.io.to(resolved.id).emit('inventoryState', result.snapshot);
@@ -279,6 +314,13 @@ async function run(ctx, text) {
   if (!parsed.isCommand) return null;
   if (!parsed.ok) {
     return { ok: false, reply: parsed.error, broadcast: null };
+  }
+  if (requiresAdmin(parsed)) {
+    const store = adminStoreOf(ctx);
+    const name = issuer && issuer.player ? issuer.player.name : null;
+    if (!store.isAdmin(name)) {
+      return fail(ADMIN_DENIED);
+    }
   }
   const handler = HANDLERS[parsed.name];
   if (!handler) {

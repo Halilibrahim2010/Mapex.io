@@ -16,6 +16,8 @@ class MemoryUserRepository {
     this.inventory = new Map(); // userId -> Map(itemId -> { itemId, itemType, count })
     this.sessions = new Map();
     this.transactions = [];
+    // Kayitli oyuncunun son konum/can durumu (sunucuya ozel, misafirler haric).
+    this.playerStates = new Map();
   }
 
   _public(user) { return user ? { ...user } : null; }
@@ -152,6 +154,25 @@ class MemoryUserRepository {
     return Boolean(session && session.revokedAt);
   }
 
+  // --- Oyuncu durumu (konum / can) ---------------------------------------
+  async readPlayerState(userId) {
+    const state = this.playerStates.get(String(userId));
+    return state ? { ...state } : null;
+  }
+
+  async savePlayerState(userId, state) {
+    const user = this.usersById.get(String(userId));
+    if (!user || !state) return false;
+    this.playerStates.set(String(userId), {
+      x: Number(state.x),
+      y: Number(state.y),
+      health: Number(state.health),
+      maxHealth: Number(state.maxHealth),
+      char: Number(state.char) || user.char || 1
+    });
+    return true;
+  }
+
   // --- Envanter -----------------------------------------------------------
   async list(userId) {
     const bag = this.inventory.get(String(userId));
@@ -167,6 +188,29 @@ class MemoryUserRepository {
     entry.count += amount;
     bag.set(itemId, entry);
     return { ...entry };
+  }
+
+  // Bellekteki envanterin tamamini veritabani karsiligiyla esitler.
+  async syncInventory(userId, items) {
+    const user = this.usersById.get(String(userId));
+    if (!user) return false;
+    const bag = new Map();
+    for (const item of items || []) {
+      const itemId = item && (item.itemId || item.id);
+      if (!itemId) continue;
+      const count = Math.max(0, Math.floor(Number(item.count) || 0));
+      if (count <= 0) continue;
+      const existing = bag.get(itemId);
+      if (existing) existing.count += count;
+      else bag.set(itemId, {
+        itemId,
+        itemType: item.itemType || item.item_type || 'misc',
+        count,
+        acquiredAt: item.acquiredAt || new Date()
+      });
+    }
+    this.inventory.set(String(userId), bag);
+    return true;
   }
 
   async take(userId, itemId, count = 1) {

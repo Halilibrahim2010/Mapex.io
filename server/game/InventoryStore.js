@@ -23,6 +23,21 @@ class InventoryStore {
     return inv;
   }
 
+  // Kayitli oyuncunun veritabanindaki esyalarini (yalnizca bu oturumda henuz
+  // envanteri yoksa) bellekteki envantere geri yukler.
+  loadItems(trackerId, items) {
+    if (!trackerId || this.byTracker.has(trackerId)) return false;
+    const inv = this.of(trackerId);
+    let loaded = false;
+    for (const item of items || []) {
+      if (!item || !GameData.isDefinedItem(item.itemId)) continue;
+      const count = Math.max(1, Math.floor(Number(item.count) || 1));
+      const result = GameData.addToInventory(inv, item.itemId, count);
+      if (result.added > 0) loaded = true;
+    }
+    return loaded;
+  }
+
   snapshot(trackerId) {
     const inv = this.of(trackerId);
     return {

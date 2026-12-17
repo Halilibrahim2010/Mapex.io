@@ -14,6 +14,7 @@ import {
   validateEmail,
   validatePassword,
 } from "./AccountRules.js";
+import { setServerAddress } from "../account/ServerAddress.js";
 
 // Panel durumuna göre mesaj gösterir (renk sınıfı dahil).
 function setMessage(el, text, kind = "") {
@@ -59,6 +60,14 @@ export function initAccountPanel({ onChange } = {}) {
   const message = document.getElementById("account-message");
   const nameInput = document.getElementById("name-input");
 
+  // Ana menudeki sunucu adresi kutusu: hesap istekleri secilen sunucuya gider.
+  const syncServerAddress = () => {
+    const serverInput = document.getElementById("server-address");
+    if (!serverInput) return;
+    setServerAddress(serverInput.value);
+  };
+  syncServerAddress();
+
   const remembered = rememberedName();
   if (remembered && nameInput && !nameInput.value) nameInput.value = remembered;
 
@@ -90,6 +99,7 @@ export function initAccountPanel({ onChange } = {}) {
     if (!emailCheck.ok) return setMessage(message, emailCheck.error, "error");
     if (!password) return setMessage(message, "Şifre gerekli.", "error");
 
+    syncServerAddress();
     setMessage(message, "Giriş yapılıyor...");
     loginSubmit.disabled = true;
     const result = await AuthApi.login(emailCheck.value, password);
@@ -119,6 +129,7 @@ export function initAccountPanel({ onChange } = {}) {
     if (!passwordCheck.ok)
       return setMessage(message, passwordCheck.error, "error");
 
+    syncServerAddress();
     setMessage(message, "Hesap oluşturuluyor...");
     registerSubmit.disabled = true;
     const result = await AuthApi.register(

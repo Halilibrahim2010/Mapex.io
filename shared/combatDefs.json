@@ -1,5 +1,42 @@
 {
   "player": {
+    "movement": {
+      "walkSpeed": 120,
+      "sprintSpeed": 190
+    },
+    "energy": {
+      "max": 100,
+      "sprintDrainPerSecond": 5,
+      "regenDelayMs": 3000,
+      "walkRegenPerSecond": 6,
+      "idleRegenPerSecond": 10,
+      "punchCost": 10
+    },
+    "particles": {
+      "enabled": true,
+      "walk": {
+        "intervalMs": 420,
+        "count": 1,
+        "scaleMin": 0.45,
+        "scaleMax": 0.7,
+        "alpha": 0.14,
+        "lifeMs": 320,
+        "speedMin": 2,
+        "speedMax": 7,
+        "tint": 11707274
+      },
+      "sprint": {
+        "intervalMs": 95,
+        "count": 2,
+        "scaleMin": 0.9,
+        "scaleMax": 1.45,
+        "alpha": 0.36,
+        "lifeMs": 440,
+        "speedMin": 12,
+        "speedMax": 30,
+        "tint": 11707274
+      }
+    },
     "attack": {
       "range": 95,
       "damage": 25,

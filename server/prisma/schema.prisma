@@ -62,6 +62,12 @@ model UserProgress {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   level     Int      @default(1)
   xp        BigInt   @default(0)
+  // Kayıtlı oyuncunun son dünya konumu / canı / karakteri (misafirler hariç).
+  posX      Float?   @map("pos_x")
+  posY      Float?   @map("pos_y")
+  health    Int?     @default(100)
+  maxHealth Int?     @default(100) @map("max_health")
+  charId    Int?     @default(1) @map("char_id")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("user_progress")

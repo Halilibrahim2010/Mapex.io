@@ -12,6 +12,7 @@ export class MovementSync {
     this.hold = { id: null, progress: 0, x: 0, y: 0 }; // kesme hedefi + ilerleme
     this.lastHoldKey = null;
     this.lastHeldItem = null;
+    this.lastEnergy = null;
   }
 
   reset() {
@@ -22,6 +23,7 @@ export class MovementSync {
     this.hold = { id: null, progress: 0, x: 0, y: 0 };
     this.lastHoldKey = null;
     this.lastHeldItem = null;
+    this.lastEnergy = null;
   }
 
   // InteractionSystem kesme durumu değiştikçe bunu çağırır.
@@ -43,22 +45,25 @@ export class MovementSync {
     const holdProgress = this.hold.id ? Math.round(this.hold.progress * 20) / 20 : 0;
     const holdKey = `${this.hold.id}|${holdProgress}`;
     const heldItem = player.heldItemId || null;
+    const energy = Math.round((Number(player.energy) || 0) * 10) / 10;
 
     const changed = x !== this.lastX || y !== this.lastY || anim !== this.lastAnim ||
-      facing !== this.lastFacing || holdKey !== this.lastHoldKey || heldItem !== this.lastHeldItem;
+      facing !== this.lastFacing || holdKey !== this.lastHoldKey ||
+      heldItem !== this.lastHeldItem || energy !== this.lastEnergy;
     if (changed) {
       network.sendMove(x, y, facing, anim, {
         id: this.hold.id,
         progress: holdProgress,
         x: this.hold.x,
         y: this.hold.y
-      }, heldItem);
+      }, heldItem, energy);
       this.lastX = x;
       this.lastY = y;
       this.lastAnim = anim;
       this.lastFacing = facing;
       this.lastHoldKey = holdKey;
       this.lastHeldItem = heldItem;
+      this.lastEnergy = energy;
     }
 
     if (scene.playerNameText) {

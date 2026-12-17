@@ -14,6 +14,9 @@ for (const [dir, codes] of Object.entries(MOVE_KEYS)) {
   for (const code of codes) KEY_TO_DIR[code] = dir;
 }
 
+// Koşma tuşu: yalnızca sol Shift. Sağ Shift hareketi kilitlemez.
+const SPRINT_CODE = 'ShiftLeft';
+
 export class PlayerInput {
   constructor(scene) {
     this.scene = scene;
@@ -47,7 +50,8 @@ export class PlayerInput {
     // Eski tarayıcılar için yedek: keyCode -> fiziksel tuş.
     const legacy = {
       87: 'KeyW', 83: 'KeyS', 65: 'KeyA', 68: 'KeyD',
-      38: 'ArrowUp', 40: 'ArrowDown', 37: 'ArrowLeft', 39: 'ArrowRight'
+      38: 'ArrowUp', 40: 'ArrowDown', 37: 'ArrowLeft', 39: 'ArrowRight',
+      16: SPRINT_CODE
     };
     return legacy[event.keyCode] || '';
   }
@@ -55,7 +59,7 @@ export class PlayerInput {
   _handleKeyDown(event) {
     if (this._isTypingTarget(event.target)) return;
     const code = this._codeOf(event);
-    if (KEY_TO_DIR[code]) this.pressed.add(code);
+    if (KEY_TO_DIR[code] || code === SPRINT_CODE) this.pressed.add(code);
   }
 
   _handleKeyUp(event) {
@@ -67,9 +71,13 @@ export class PlayerInput {
     return MOVE_KEYS[dir].some((code) => this.pressed.has(code));
   }
 
+  isSprintDown() {
+    return this.pressed.has(SPRINT_CODE);
+  }
+
   getVector() {
     if (!this.active || this.scene.chatOpen || (this.scene.chatBox && this.scene.chatBox.isOpen) || this.scene.menuOpen || this.scene.inventoryOpen || this.scene.settingsOpen || this.scene.dead) {
-      return { moveX: 0, moveY: 0 };
+      return { moveX: 0, moveY: 0, sprint: false };
     }
 
     let moveX = 0;
@@ -80,6 +88,6 @@ export class PlayerInput {
     if (this._isDown('up')) moveY -= 1;
     if (this._isDown('down')) moveY += 1;
 
-    return { moveX, moveY };
+    return { moveX, moveY, sprint: this.isSprintDown() };
   }
 }

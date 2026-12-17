@@ -165,6 +165,49 @@ class PrismaUserRepository {
     return Boolean(rows[0] && rows[0].revokedAt);
   }
 
+  // --- Oyuncu durumu (konum / can / karakter) -----------------------------
+  // user_progress satirinda tutulur; hesap sunucuya ozel oldugu icin ayni
+  // kullanici adi baska bir sunucuda ayri kayittir.
+  async readPlayerState(userId) {
+    if (!userId) return null;
+    const rows = await this.db.$queryRaw`
+      SELECT pos_x AS "x", pos_y AS "y", health,
+             max_health AS "maxHealth", char_id AS "char"
+      FROM user_progress WHERE user_id = ${userId}::uuid LIMIT 1`;
+    const row = rows[0];
+    if (!row || row.x === null || row.x === undefined || row.y === null || row.y === undefined) {
+      return null;
+    }
+    return {
+      x: Number(row.x),
+      y: Number(row.y),
+      health: row.health === null || row.health === undefined ? 100 : Number(row.health),
+      maxHealth: row.maxHealth === null || row.maxHealth === undefined ? 100 : Number(row.maxHealth),
+      char: row.char === null || row.char === undefined ? 1 : Number(row.char)
+    };
+  }
+
+  async savePlayerState(userId, state) {
+    if (!userId || !state) return false;
+    const x = Number(state.x);
+    const y = Number(state.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const health = Number.isFinite(Number(state.health)) ? Math.max(0, Math.round(Number(state.health))) : 100;
+    const maxHealth = Number(state.maxHealth) > 0 ? Math.round(Number(state.maxHealth)) : 100;
+    const char = Math.max(1, Math.round(Number(state.char) || 1));
+    await this.db.$executeRaw`
+      INSERT INTO user_progress (user_id, level, xp, pos_x, pos_y, health, max_health, char_id, updated_at)
+      VALUES (${userId}::uuid, 1, 0, ${x}, ${y}, ${health}, ${maxHealth}, ${char}, now())
+      ON CONFLICT (user_id) DO UPDATE SET
+        pos_x = EXCLUDED.pos_x,
+        pos_y = EXCLUDED.pos_y,
+        health = EXCLUDED.health,
+        max_health = EXCLUDED.max_health,
+        char_id = EXCLUDED.char_id,
+        updated_at = now()`;
+    return true;
+  }
+
   // --- Envanter (aynı sınıfta toplandı: tek bağlantı, tek işlem sınırı) ---
   async list(userId) {
     const rows = await this.db.$queryRaw`
@@ -184,6 +227,36 @@ class PrismaUserRepository {
       DO UPDATE SET count = user_inventory.count + ${amount}
       RETURNING item_id AS "itemId", item_type AS "itemType", count`;
     return rows[0] ? { ...rows[0], count: Number(rows[0].count) } : null;
+  }
+
+  // Envanterin tamamini tek islemde esitler: oyuncunun anlik envanteri
+  // veritabaniyla birebir ayni kalir (toplama, birakma, uretim, /give).
+  async syncInventory(userId, items) {
+    if (!userId) return false;
+    const merged = new Map();
+    for (const item of items || []) {
+      const itemId = item && (item.itemId || item.id);
+      if (!itemId) continue;
+      const count = Math.max(0, Math.floor(Number(item.count) || 0));
+      if (count <= 0) continue;
+      const existing = merged.get(itemId);
+      if (existing) existing.count += count;
+      else merged.set(itemId, {
+        itemId,
+        itemType: item.itemType || item.item_type || 'misc',
+        count
+      });
+    }
+    return this.db.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        DELETE FROM user_inventory WHERE user_id = ${userId}::uuid`;
+      for (const item of merged.values()) {
+        await tx.$executeRaw`
+          INSERT INTO user_inventory (user_id, item_id, item_type, count)
+          VALUES (${userId}::uuid, ${item.itemId}, ${item.itemType}, ${item.count})`;
+      }
+      return true;
+    });
   }
 
   // Atomik düşme: yeterli adet yoksa hiçbir şey silinmez/azaltılmaz.

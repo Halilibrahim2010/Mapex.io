@@ -80,7 +80,7 @@ export class ObjectLayer {
       const angle = Number.isFinite(box.angle) ? Phaser.Math.DegToRad(box.angle) : 0;
       const cx = data.x + left;
       const cy = groundY + top - h / 2 + offsetY;
-      this.colliders.set(id, {
+      const collider = {
         x: cx - w / 2,
         y: cy - h / 2,
         w,
@@ -88,7 +88,9 @@ export class ObjectLayer {
         cx,
         cy,
         angle
-      });
+      };
+      record.collider = collider;
+      this.colliders.set(id, collider);
     }
     if (def.light) {
       this.lights.set(id, { x: data.x, y: data.y, radius: def.light.radius, strength: def.light.strength });
@@ -253,13 +255,55 @@ export class ObjectLayer {
     return best;
   }
 
+  // Hedefleme alani sprite merkezi degil nesnenin hitbox/ayak izidir:
+  // agacin govdesine (hitbox'a) tiklanir, yapraklarina degil. Collider'i
+  // olmayan nesnelerde eski harvest.hitHalfWidth yedegi kullanilir.
   _hitTest(record, worldX, worldY) {
-    const def = record.def;
-    const harvest = def.harvest;
+    const harvest = record.def.harvest;
     if (!harvest) return false;
+    const padding = Number.isFinite(Number(harvest.hitPadding)) ? Number(harvest.hitPadding) : 4;
+    const collider = record.collider;
+    if (collider) {
+      if (collider.angle) {
+        const cos = Math.cos(collider.angle);
+        const sin = Math.sin(collider.angle);
+        const dx = worldX - collider.cx;
+        const dy = worldY - collider.cy;
+        const lx = dx * cos + dy * sin;
+        const ly = -dx * sin + dy * cos;
+        return Math.abs(lx) <= collider.w / 2 + padding && Math.abs(ly) <= collider.h / 2 + padding;
+      }
+      return (
+        worldX >= collider.x - padding &&
+        worldX <= collider.x + collider.w + padding &&
+        worldY >= collider.y - padding &&
+        worldY <= collider.y + collider.h + padding
+      );
+    }
     const dx = Math.abs(worldX - record.data.x);
     const dy = worldY - record.data.y;
     return dx <= harvest.hitHalfWidth && dy >= -40 && dy <= 40;
+  }
+
+  // Oyuncunun ayak noktasindan nesnenin hitbox'ina en kisa mesafe.
+  distanceToRecord(record, worldX, worldY) {
+    const collider = record.collider;
+    if (!collider) {
+      return Math.hypot(worldX - record.data.x, worldY - record.data.y);
+    }
+    let lx = worldX - collider.cx;
+    let ly = worldY - collider.cy;
+    if (collider.angle) {
+      const cos = Math.cos(collider.angle);
+      const sin = Math.sin(collider.angle);
+      const rx = lx * cos + ly * sin;
+      const ry = -lx * sin + ly * cos;
+      lx = rx;
+      ly = ry;
+    }
+    const dx = Math.max(Math.abs(lx) - collider.w / 2, 0);
+    const dy = Math.max(Math.abs(ly) - collider.h / 2, 0);
+    return Math.hypot(dx, dy);
   }
 
   // Türün etkileşim türüne göre ilk aday (toplanabilir eşya için).

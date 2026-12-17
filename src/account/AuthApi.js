@@ -3,13 +3,14 @@
 // Bağımsızlık kuralı: bu dosya Phaser'ı ve oyunu import etmez. Hesap sistemi
 // kaldırılsa oyun çalışmaya devam eder (ağ yoksa isLoginAvailable() false döner
 // ve menü "misafir olarak oyna" akışını gösterir).
+import { getServerUrl } from './ServerAddress.js';
+
 export const TOKEN_KEY = 'mapex.session.token';
 export const ACCOUNT_KEY = 'mapex.session.name';
 
 export function authBase() {
-  if (typeof window === 'undefined') return 'http://localhost:12090';
-  const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
-  return `${protocol}//${window.location.hostname}:12090`;
+  // Secilen sunucu adresi (ana menu kutusu) hesap isteklerinin de hedefidir.
+  return getServerUrl();
 }
 
 // Jeton her zaman tek anahtarda tutulur (sayfa yenilendiğinde oturum sürer).

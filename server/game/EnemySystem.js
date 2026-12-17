@@ -7,6 +7,7 @@
 //  - Melee / menzilli saldırılar ve görünür mermi (alev topu) simülasyonu
 //  - Viewport dışında kalınca / ömür dolunca doğal despawn
 const GameData = require('./GameData');
+const { WorldCollision } = require('./WorldCollision');
 
 const TWO_PI = Math.PI * 2;
 
@@ -142,6 +143,10 @@ class EnemySystem {
     this.groupSeq = 0;
     this.lastServerTime = 0;
     this.dirCache = { rays: 0, dirs: [] };
+    // Dusmanlar suyu ve tum nesne hitbox'larini oyuncuyla ayni sekilde engel gorur.
+    this.worldCollision = new WorldCollision();
+    // Hasar sonrasi konum/can kaliciligi icin dis kanca (SocketHandlers baglar).
+    this.onPlayerHealthChanged = null;
   }
 
   globalConfig() {
@@ -572,7 +577,13 @@ class EnemySystem {
       this.updatePackTargets(now);
       this.updateEnemies(io, playersArr, dt, now);
       this.updateProjectiles(io, playersArr, dt, now);
+      const beforeSep = new Map();
+      for (const enemy of this.enemies.values()) beforeSep.set(enemy.id, { x: enemy.x, y: enemy.y });
       this.resolveEnemySeparation();
+      for (const enemy of this.enemies.values()) {
+        const prev = beforeSep.get(enemy.id);
+        if (prev) this.worldCollision.resolveEntity(enemy, prev.x, prev.y);
+      }
       this.cleanupPacks();
     }
     this.emitState(io, now);
@@ -1051,10 +1062,13 @@ class EnemySystem {
         speedFactor *= Number.isFinite(factor) ? factor : 0;
       }
 
+      const prevX = enemy.x;
+      const prevY = enemy.y;
       enemy.vx = enemy.steerX * enemy.speed * speedFactor;
       enemy.vy = enemy.steerY * enemy.speed * speedFactor;
       enemy.x += enemy.vx * dt;
       enemy.y += enemy.vy * dt;
+      this.worldCollision.resolveEntity(enemy, prevX, prevY);
 
       if (Math.abs(enemy.vx) > 4) {
         enemy.facingLeft = enemy.vx < 0;
@@ -1235,6 +1249,9 @@ class EnemySystem {
         maxHealth: player.maxHealth
       });
     }
+    if (typeof this.onPlayerHealthChanged === 'function') {
+      try { this.onPlayerHealthChanged(player); } catch (error) { /* kalicilik oyunu durdurmasin */ }
+    }
   }
 
   // Mermi oyuncunun gövdesine (merkez noktasına değil) değdiğinde hasar verir.
@@ -1245,14 +1262,16 @@ class EnemySystem {
     const halfHeight = Number(hurtbox.halfHeight);
     const offsetY = Number(hurtbox.offsetY) || 0;
     const projectileRadius = Math.max(0, Number(projectile.radius) || 0);
+    // Temas hasasiyeti: tam kenar degmesi yerine ~2px ic ice girmeyi ister.
+    const contactInset = Math.max(0, Number(hurtbox.contactInset) || 0);
     if (halfWidth > 0 && halfHeight > 0) {
-      const rx = halfWidth + projectileRadius;
-      const ry = halfHeight + projectileRadius;
+      const rx = Math.max(0, halfWidth + projectileRadius - contactInset);
+      const ry = Math.max(0, halfHeight + projectileRadius - contactInset);
       const dx = (projectile.x - player.x) / rx;
       const dy = (projectile.y - (player.y + offsetY)) / ry;
       return dx * dx + dy * dy <= 1;
     }
-    const hitRadius = Number(projectile.hitRadius) || 16;
+    const hitRadius = Math.max(0, (Number(projectile.hitRadius) || 16) - contactInset);
     const dist = Math.hypot(player.x - projectile.x, player.y - projectile.y);
     return dist <= hitRadius;
   }
@@ -1367,15 +1386,40 @@ class EnemySystem {
 
     const combat = GameData.combatDefs() || {};
     const attack = (combat.player && combat.player.attack) || {};
+    const energyCfg = (combat.player && combat.player.energy) || {};
     const range = Number(attack.range) || 90;
     const cooldown = Number(attack.cooldownMs) || 420;
     const damage = Number(attack.damage) || 25;
+    const punchCost = Number(
+      energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
+    );
+    const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
     const now = Date.now();
     if (now - (player.lastAttackAt || 0) < cooldown) return false;
 
     const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
     if (dist > range) return false;
 
+    // Sunucu enerjiyi de doğrular: yetersizse yumruk atılmaz.
+    const maxEnergy = Number(player.maxEnergy) > 0
+      ? Number(player.maxEnergy)
+      : (Number(energyCfg.max) > 0 ? Number(energyCfg.max) : 100);
+    if (!Number.isFinite(Number(player.energy))) player.energy = maxEnergy;
+    const regenDelay = Number(energyCfg.regenDelayMs ?? energyCfg.regenDelay);
+    const delayMs = Number.isFinite(regenDelay) && regenDelay >= 0 ? regenDelay : 4000;
+    const lastUse = Number(player.lastEnergyUseAt) || 0;
+    if (lastUse > 0 && player.energy < maxEnergy && now - lastUse >= delayMs) {
+      const regen = Number(energyCfg.idleRegenPerSecond ?? energyCfg.idleRegen);
+      const regenPerSecond = Number.isFinite(regen) ? regen : 4;
+      player.energy = Math.min(
+        maxEnergy,
+        player.energy + regenPerSecond * ((now - lastUse - delayMs) / 1000)
+      );
+    }
+    if (player.energy < energyCost) return false;
+
+    player.energy = Math.max(0, player.energy - energyCost);
+    player.lastEnergyUseAt = now;
     player.lastAttackAt = now;
     enemy.health -= damage;
     enemy.fitness = (enemy.fitness || 0) + 0.05;

@@ -170,7 +170,7 @@ export class InteractionSystem {
     const target = this.layer.pick(worldX, worldY, (record) => record.harvestable);
     if (!target) return null;
     const range = target.def.harvest.range;
-    const distance = Math.hypot(player.x - target.data.x, (player.y + FEET_OFFSET) - target.data.y);
+    const distance = this.layer.distanceToRecord(target, player.x, player.y + FEET_OFFSET);
     return distance > range ? null : target;
   }
 
@@ -192,7 +192,7 @@ export class InteractionSystem {
     }
     const player = this.scene.player;
     const harvest = record.def.harvest;
-    const distance = Math.hypot(player.x - record.data.x, (player.y + FEET_OFFSET) - record.data.y);
+    const distance = this.layer.distanceToRecord(record, player.x, player.y + FEET_OFFSET);
     if (distance > harvest.range + 8) {
       this.cancel();
       return;

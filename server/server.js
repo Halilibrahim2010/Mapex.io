@@ -9,6 +9,7 @@ const GameData = require("./game/GameData");
 const { GameClock, PlayerRegistry } = require("./game/GameClock");
 const { InventoryStore } = require("./game/InventoryStore");
 const { attachSocketHandlers } = require("./game/SocketHandlers");
+const { AdminStore } = require("./game/AdminStore");
 const { createAuthLayer, tryCreatePrismaClient } = require("./auth");
 const { PrismaUserRepository } = require("./auth/PrismaUserRepository");
 const { createAuthRouter, limiterResetRoute } = require("./auth/routes");
@@ -18,8 +19,8 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 
 // MIN ve MAX sürüm limitlerin
-const MIN_VERSION = "1.2.0";
-const MAX_VERSION = "1.2.0";
+const MIN_VERSION = "1.3.0";
+const MAX_VERSION = "1.3.0";
 
 // Semver mantığı veya basit string/float kıyaslaması için yardımcı fonksiyon
 function isVersionAllowed(v) {
@@ -76,6 +77,7 @@ const clock = new GameClock(io);
 
 clock.start();
 
+const adminStore = new AdminStore();
 const gameHandlers = attachSocketHandlers(
   io,
   world,
@@ -83,6 +85,7 @@ const gameHandlers = attachSocketHandlers(
   clock,
   players,
   authLayer,
+  adminStore,
 );
 
 function startTerminal() {

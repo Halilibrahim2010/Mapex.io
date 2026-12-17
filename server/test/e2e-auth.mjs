@@ -22,14 +22,20 @@ function check(label, condition, detail) {
 
 // Oyuncu istemcisini taklit eder: hello olayında jetonu gönderir (oyunun
 // NetworkManager'ı ile aynı sözleşme).
-function connect({ name, token } = {}) {
+function connect({ name, token, char = 1 } = {}) {
   return new Promise((resolve) => {
-    const socket = io(URL, { forceNew: true, reconnection: false });
-    const store = { socket, sessionState: null, inventoryState: null };
+    const socket = io(URL, { auth: { version: '1.2.0' }, forceNew: true, reconnection: false });
+    const store = {
+      socket, sessionState: null, inventoryState: null,
+      playerTeleport: [], playerHealthUpdate: [], playerNameSet: []
+    };
     socket.on('sessionState', (state) => { store.sessionState = state; });
     socket.on('inventoryState', (state) => { store.inventoryState = state; });
+    socket.on('playerTeleport', (data) => store.playerTeleport.push(data));
+    socket.on('playerHealthUpdate', (data) => store.playerHealthUpdate.push(data));
+    socket.on('playerNameSet', (data) => store.playerNameSet.push(data));
     socket.on('connect', () => {
-      socket.emit('hello', { name, char: 1, sessionToken: token || null });
+      socket.emit('hello', { name, char, sessionToken: token || null });
       setTimeout(() => resolve(store), 500);
     });
   });
@@ -95,8 +101,40 @@ async function main() {
   check('bozuk jetonlu oyuncu YİNE DE envanter alır (oyun çalışır)', Array.isArray(brokenPlayer.inventoryState.slots));
   check('bozuk jetonlu oyuncu oyuna katıldı', Boolean(brokenPlayer.sessionState.storageKey));
 
+  // --- Kayıtlı hesap: konum/can/envanter girişte geri yüklenir -----------
+  accountPlayer.socket.emit('pick', { itemId: 'wood' });
+  await sleep(120);
+  accountPlayer.socket.emit('pick', { itemId: 'wood' });
+  await sleep(200);
+  accountPlayer.socket.emit('playerMove', { x: 432, y: -210, facingLeft: false, anim: 0 });
+  accountPlayer.socket.emit('playerHealth', { health: 41, maxHealth: 100 });
+  await sleep(350);
+  accountPlayer.socket.disconnect();
+  await sleep(250);
+
+  const accountAgain = await connect({ name: 'KayitliOyuncu', token, char: 1 });
+  const restoredWood = (accountAgain.inventoryState.slots || [])
+    .filter((slot) => slot && slot.itemId === 'wood')
+    .reduce((sum, slot) => sum + slot.count, 0);
+  check('yeniden girişte envanter geri yüklendi', restoredWood >= 2, restoredWood);
+  const tp = accountAgain.playerTeleport.find((p) => p.id === accountAgain.socket.id);
+  check('yeniden girişte konum geri yüklendi', tp && tp.x === 432 && tp.y === -210, tp);
+  const hp = accountAgain.playerHealthUpdate.find((p) => p.id === accountAgain.socket.id);
+  check('yeniden girişte can geri yüklendi', hp && hp.health === 41 && hp.maxHealth === 100, hp);
+
+  // Misafir hesabı kalıcı değildir: yeni bağlantıda eski durum geri gelmez.
+  guestPlayer.socket.emit('pick', { itemId: 'wood' });
+  await sleep(200);
+  guestPlayer.socket.disconnect();
+  await sleep(200);
+  const guestAgain = await connect({ name: 'MisafirOyuncu' });
+  const guestWood = (guestAgain.inventoryState.slots || [])
+    .filter((slot) => slot && slot.itemId === 'wood')
+    .reduce((sum, slot) => sum + slot.count, 0);
+  check('misafir envanteri kalıcı değil', guestWood === 0, guestWood);
+
   // --- Temizlik -----------------------------------------------------------
-  for (const store of [accountPlayer, guestPlayer, guestA, guestB, brokenPlayer]) store.socket.disconnect();
+  for (const store of [accountPlayer, accountAgain, guestPlayer, guestAgain, guestA, guestB, brokenPlayer]) store.socket.disconnect();
   await sleep(200);
 
   console.log(`\n${failed === 0 ? 'Hesap e2e kontrolü geçti' : 'Hesap e2e kontrolü BAŞARISIZ: ' + failed + ' hata'}`);

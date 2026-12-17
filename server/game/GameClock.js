@@ -65,6 +65,9 @@ class GameClock {
 }
 
 const enemyGlobal = GameData.enemiesGlobal() || {};
+const combat = GameData.combatDefs() || {};
+const energyGlobal = (combat.player && combat.player.energy) || {};
+const MAX_ENERGY = Number(energyGlobal.max) > 0 ? Number(energyGlobal.max) : 100;
 const PLAYER_DEFAULTS = {
   x: 0,
   y: 0,
@@ -79,6 +82,9 @@ const PLAYER_DEFAULTS = {
   health: 100,
   maxHealth: 100,
   invincible: false,
+  energy: MAX_ENERGY,
+  maxEnergy: MAX_ENERGY,
+  lastEnergyUseAt: 0,
   lastAttackAt: 0,
   viewport: {
     width: Number(enemyGlobal.defaultViewportWidth) || 960,
@@ -138,8 +144,8 @@ class PlayerRegistry {
   setHealth(socketId, health, maxHealth) {
     const player = this.get(socketId);
     if (!player) return null;
-    if (Number.isFinite(health)) player.health = Math.max(0, Math.min(player.maxHealth, Number(health)));
     if (Number.isFinite(maxHealth) && maxHealth > 0) player.maxHealth = Number(maxHealth);
+    if (Number.isFinite(health)) player.health = Math.max(0, Math.min(player.maxHealth, Number(health)));
     return player;
   }
 
@@ -188,6 +194,11 @@ class PlayerRegistry {
     // Elde tutulan eşya (hotbar seçimi).
     if (data.heldItem !== undefined) {
       player.heldItem = data.heldItem ? String(data.heldItem).slice(0, 64) : null;
+    }
+    // İstemci enerji değerini bildirir (koşma/yumruk sonrası güncel değer).
+    if (data.energy !== undefined && Number.isFinite(Number(data.energy))) {
+      const energy = Number(data.energy);
+      player.energy = Math.max(0, Math.min(player.maxEnergy, energy));
     }
     return player;
   }

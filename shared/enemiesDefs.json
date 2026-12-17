@@ -39,7 +39,8 @@
     "playerHurtbox": {
       "halfWidth": 34,
       "halfHeight": 52,
-      "offsetY": -4
+      "offsetY": -4,
+      "contactInset": 2
     },
     "projectiles": {
       "updateRateMs": 50

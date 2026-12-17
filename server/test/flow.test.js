@@ -44,7 +44,7 @@ function lastState(socket, itemId = 'stone') {
 // kütük → "logs". Envanter ve istatistikler istemci başına tutulduğundan
 // ana test akışını etkilemez.
 async function verifyHarvestCounters(url) {
-  const socket = io(url, { transports: ['websocket'], forceNew: true });
+  const socket = io(url, { auth: { version: '1.2.0' }, transports: ['websocket'], forceNew: true });
   await once(socket, 'connect');
   socket.emit('hello', { name: 'SayaçTesti', char: 1 });
   await once(socket, 'inventoryState');
@@ -80,7 +80,7 @@ async function verifyHarvestCounters(url) {
 }
 
 async function main() {
-  const socket = io(URL, { transports: ['websocket'], autoConnect: false });
+  const socket = io(URL, { auth: { version: '1.2.0' }, transports: ['websocket'], autoConnect: false });
   const pendingWorld = once(socket, 'worldState');
   const pendingTime = once(socket, 'timeState');
   socket.connect();
@@ -137,7 +137,7 @@ async function main() {
   // Ayrı bağlantıda doğrulanır: bu soketin envanteri/istatistikleri bozulmasın.
   await verifyHarvestCounters(URL);
 
-  const peer = io(URL, { transports: ['websocket'], autoConnect: false });
+  const peer = io(URL, { auth: { version: '1.2.0' }, transports: ['websocket'], autoConnect: false });
   const peerWorldPending = once(peer, 'worldState');
   peer.connect();
   await once(peer, 'connect');
@@ -150,7 +150,7 @@ async function main() {
   check('kesilen ağaç yayınlandı', removedObject.id === 'tree:0,0:1', removedObject);
 
   // Yeni bağlanan oyuncu kesilen ağacı görmez (sunucu durumu paylaşır).
-  const late = io(URL, { transports: ['websocket'], autoConnect: false });
+  const late = io(URL, { auth: { version: '1.2.0' }, transports: ['websocket'], autoConnect: false });
   const lateWorldPending = once(late, 'worldState');
   late.connect();
   await once(late, 'connect');

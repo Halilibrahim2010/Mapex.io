@@ -16,7 +16,7 @@ function check(name, ok, extra = '') {
 // geçirir (özel mesaj yalnızca hedefe, bahsetme bildirimi koşulu).
 function connect(name) {
   return new Promise((resolve) => {
-    const socket = io(URL, { forceNew: true, reconnection: false });
+    const socket = io(URL, { auth: { version: '1.2.0' }, forceNew: true, reconnection: false });
     const inbox = [];
     socket.on('chatMessage', (message) => inbox.push(message));
     socket.on('connect', () => {

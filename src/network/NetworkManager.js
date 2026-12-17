@@ -1,25 +1,26 @@
 import { RemotePlayer } from "../entities/RemotePlayer.js";
 import { LocalServer } from "./LocalServer.js";
 import { ANIM_STATE } from "../entities/AnimState.js";
+import { normalizeServerUrl, getServerUrl } from "../account/ServerAddress.js";
 
-const CLIENT_VERSION = "1.2.0";
-
-const SERVER_URL =
-  "http://" +
-  (typeof window !== "undefined" ? window.location.hostname : "localhost") +
-  ":" +
-  (window.__MAPEX_SERVER_PORT || 12090);
+const CLIENT_VERSION = "1.3.0";
 
 export class NetworkManager {
-  constructor(scene, name = "Oyuncu", char = 1, session = null) {
+  constructor(scene, name = "Oyuncu", char = 1, session = null, serverAddress = null) {
     this.scene = scene;
     this.name = name;
     this.char = char || 1;
+    // Secilen sunucu adresi (bos/varsayilan -> 127.0.0.1:12090).
+    this.serverUrl = serverAddress
+      ? normalizeServerUrl(serverAddress)
+      : getServerUrl();
     // Oturum dışarıdan enjekte edilir: bu sınıf hesap sistemini import etmez.
     // Yalnızca iki bilgiyi kullanır: jeton (kimlik) ve displayName (etiket).
     this.session = session;
     this.sessionToken = session && session.token ? session.token : null;
     this.remotePlayers = new Map();
+    // Yönetici (op) yetkisi sunucudan adminState olayıyla gelir.
+    this.isAdmin = false;
     // Sunucu yoksa yerel mod aynı olayları üretir; oyun tek kişilik devam eder.
     this.socket = this._connect();
     this._bindEvents();
@@ -29,7 +30,7 @@ export class NetworkManager {
     if (typeof io !== "function") return new LocalServer(this.scene);
 
     // Socket.IO bağlanırken 'auth' objesi içinde sürümü fırlatıyoruz:
-    const socket = io(SERVER_URL, {
+    const socket = io(this.serverUrl, {
       reconnectionAttempts: 1,
       timeout: 2500,
       auth: {
@@ -230,6 +231,15 @@ export class NetworkManager {
       if (remote) remote.invincible = invincible;
     });
 
+    // Yönetici (op) yetkisi: Shift ile zaman hızlandırma gibi işlemler
+    // yalnızca yetkili oyuncularda çalışır.
+    this.on("adminState", (state) => {
+      this.isAdmin = Boolean(state && state.isAdmin);
+      if (this.scene && this.scene.dayNight) {
+        this.scene.dayNight.setAdmin(this.isAdmin);
+      }
+    });
+
     // Debug durumu (hitbox/grid/ray/ai) sunucudan gelen tek olayla senkronlanir.
     this.on("debugState", (state) => {
       if (this.scene.debugOverlay) {
@@ -285,8 +295,8 @@ export class NetworkManager {
     this.remotePlayers.set(info.id, remote);
   }
 
-  sendMove(x, y, facingLeft, anim, hold, heldItem) {
-    this.emit("playerMove", { x, y, facingLeft, anim, hold, heldItem });
+  sendMove(x, y, facingLeft, anim, hold, heldItem, energy) {
+    this.emit("playerMove", { x, y, facingLeft, anim, hold, heldItem, energy });
   }
 
   sendHealth(health, maxHealth) {

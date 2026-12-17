@@ -3,9 +3,9 @@ export const NIGHT_OVERLAY_DEPTH = 5000; // world window is ~3000+, UI_DEPTH = 1
 export const NIGHT_MAX_ALPHA = 0.975; // gece neredeyse kapkara: fenerler gerçekten işe yarar
 export const DAY_LENGTH_MS = 15 * 60 * 1000; // one full in-game day = 15 real minutes
 export const START_HOUR = 10;
-export const TIME_SKIP_FACTOR = 40;   // Shift basılıyken zaman kaç kat hızlı akar
-export const LIGHT_RADIUS = 28;       // oyuncunun kendi ışığı: fenerle aynı aileden küçük çekirdek
-export const LIGHT_FALLOFF = 2.0;     // dış yarıçap 56px (fener 160px); fenerin anlamı kalsın diye küçük tutuldu
+export const TIME_SKIP_FACTOR = 40;   // Zaman hızlandırma tuşu (") basılıyken zaman kaç kat hızlı akar
+export const LIGHT_RADIUS = 56;       // varsayılan çekirdek; gerçek değer objectDefs.json -> lighting'den gelir
+export const LIGHT_FALLOFF = 2.0;     // varsayılan sönümleme; objectDefs.json -> lighting'den okunur
 // Fener ışığının sıcak turuncu parıltısı (karanlık delmenin üstüne eklenir).
 export const LAMP_GLOW_COLOR = 'rgba(255, 170, 80, 0.14)';
 // Gece katmanı canvas'ı ekran çözünürlüğünden bağımsız sınırlı boyutta çizilir;
@@ -14,6 +14,7 @@ const MAX_NIGHT_CANVAS_DIM = 960;
 const NIGHT_DRAW_INTERVAL_MS = 33; // en fazla ~30 fps yeniden çizim
 
 import { getSettings, onSettingsChange, keyCodeName } from '../core/GameSettings.js';
+import { getLightingSettings } from '../core/ObjectDefs.js';
 
 // Hours where darkness transitions happen.
 const SUNRISE_START = 5, SUNRISE_END = 7;
@@ -27,6 +28,8 @@ export class DayNightCycle {
     this.clockText = null;
     // Sunucu saat senkronizasyonu: { serverNow, dayLength, recvAt }
     this.syncedTime = null;
+    // Zaman hızlandırma (") yalnızca yönetici (op) yetkisiyle açıktır.
+    this.isAdmin = false;
     this._skipAccumulator = 0;
     this._skipSendTimer = 0;
     this._unbindSettings = null;
@@ -39,7 +42,11 @@ export class DayNightCycle {
   _bindTimeSkipKey() {
     if (this.fastForwardKey) this.scene.input.keyboard.removeKey(this.fastForwardKey);
     const name = getSettings().keys.timeSkip;
-    const code = Phaser.Input.Keyboard.KeyCodes[name] || Phaser.Input.Keyboard.KeyCodes.SHIFT;
+    const keyCodes = Phaser.Input.Keyboard.KeyCodes;
+    const isQuote = name === '"' || name === "'" || name === 'QUOTES' || name === 'QUOTE';
+    const code = isQuote
+      ? (keyCodes.QUOTES || 222)
+      : (keyCodes[name] || keyCodes.QUOTES || 222);
     this.fastForwardKey = this.scene.input.keyboard.addKey(code);
   }
 
@@ -61,6 +68,16 @@ export class DayNightCycle {
   // Oyun başlayınca saat yazısını görünür yapar (menüde sadece harita görünür).
   setClockVisible(visible) {
     if (this.clockText) this.clockText.setVisible(Boolean(visible));
+  }
+
+  // Sunucudan gelen yönetici (op) durumu. Yetki kalkınca birikmiş
+  // hızlandırma istekleri de sıfırlanır.
+  setAdmin(isAdmin) {
+    this.isAdmin = Boolean(isAdmin);
+    if (!this.isAdmin) {
+      this._skipAccumulator = 0;
+      this._skipSendTimer = 0;
+    }
   }
 
   // 0 = full day, 1 = full night.
@@ -136,8 +153,9 @@ export class DayNightCycle {
       this.elapsedMs = (s.serverNow + (performance.now() - s.recvAt)) % s.dayLength;
     }
 
-    // Shift: zamanı hızlandır (sunucuya bağlıyken HERKES için ilerler).
-    const skipStep = this.fastForwardKey && this.fastForwardKey.isDown
+    // Tırnak tuşu: zamanı hızlandır (yalnızca yönetici/op; sunucuya bağlıyken
+    // HERKES için ilerler).
+    const skipStep = this.isAdmin && this.fastForwardKey && this.fastForwardKey.isDown
       ? deltaMs * TIME_SKIP_FACTOR - deltaMs
       : 0;
     if (skipStep > 0) {
@@ -209,8 +227,9 @@ export class DayNightCycle {
     if (player) {
       const sx = playerScreenX * scaleX;
       const sy = playerScreenY * scaleY;
-      const R = LIGHT_RADIUS;          // dar, gerçekçi çekirdek
-      const R_OUTER = R * LIGHT_FALLOFF;
+      const lighting = getLightingSettings();
+      const R = lighting.playerLightRadius;
+      const R_OUTER = R * lighting.playerLightFalloff;
       const R_OUTER_PX = R_OUTER * scale;
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'destination-out';

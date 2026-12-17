@@ -11,7 +11,7 @@ const DEFAULTS = {
     pickup: 'E',       // eşya al
     inventory: 'I',    // envanter
     dropItem: 'Q',     // eşya bırak
-    timeSkip: 'SHIFT', // zaman hızlandır
+    timeSkip: '"',     // zaman hızlandır (tırnak tuşu)
     chatOpen: 'ENTER', // sohbet penceresini aç
     chatSend: 'ENTER'  // açık sohbette mesajı gönder
   }
@@ -24,6 +24,8 @@ function sanitize(saved) {
     ...saved,
     keys: { ...DEFAULTS.keys, ...((saved && saved.keys) || {}) }
   };
+  // Eski varsayılan Shift artık sprint tuşu: zaman hızlandırma tırnak tuşuna taşındı.
+  if (base.keys.timeSkip === 'SHIFT') base.keys.timeSkip = DEFAULTS.keys.timeSkip;
   base.chatName = typeof base.chatName === 'string' ? base.chatName : DEFAULTS.chatName;
   base.chatMentions = typeof base.chatMentions === 'string' ? base.chatMentions : DEFAULTS.chatMentions;
   return base;
@@ -95,6 +97,8 @@ export function setChatText(key, value) {
 
 // keyCode → KeyCodes adı ('E', 'SHIFT'...). Tuş yakalama için kullanılır.
 export function keyCodeName(code) {
+  // Tırnak tuşu ayarlarda kullanıcıya göründüğü gibi '"' olarak saklanır.
+  if (code === 222) return '"';
   for (const [name, value] of Object.entries(Phaser.Input.Keyboard.KeyCodes)) {
     if (value === code) return name;
   }

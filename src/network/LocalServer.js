@@ -1,7 +1,7 @@
 // Sunucu yoksa devreye giren yerel (offline) mod. Aynı olay sözleşmesini
 // taklit eder: envanter, düşen eşya ve dünya durumu bellekte tutulur.
 // Böylece oyun backend olmadan da tek kişilik oynanabilir.
-import { getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs } from '../core/ObjectDefs.js';
+import { getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs, getAdminSettings, getCombatDefs } from '../core/ObjectDefs.js';
 import { getRecipe } from '../core/Crafting.js';
 import {
   parseCommand,
@@ -12,6 +12,9 @@ import {
   timePeriod,
   TELEPORT_BESIDE_OFFSET
 } from '../../shared/commands.js';
+
+const ADMIN_DENIED = 'Yönetici olmayanlar için bu komut engellendi.';
+const ADMIN_COMMANDS = new Set(['hitbox', 'grid', 'ray', 'ai', 'hp', 'heal', 'invincible', 'give', 'tp', 'spawn']);
 
 export class LocalServer {
   constructor(scene) {
@@ -36,6 +39,34 @@ export class LocalServer {
   _playerName() {
     const name = this.scene && this.scene.playerName;
     return (name && String(name).trim()) || 'Oyuncu';
+  }
+
+  // Sunucu tarafiyle ayni yonetici kurali: shared/adminSettings.json'daki
+  // admins listesinde olup blocked listesinde olmayan isimler yetkilidir.
+  _normalizeName(value) {
+    let text = String(value || '').trim();
+    try {
+      text = text.toLocaleLowerCase('tr-TR');
+    } catch (error) {
+      text = text.toLowerCase();
+    }
+    return text;
+  }
+
+  _isAdmin(name) {
+    const key = this._normalizeName(name);
+    if (!key) return false;
+    const settings = getAdminSettings();
+    const admins = new Set(settings.admins.map((n) => this._normalizeName(n)));
+    const blocked = new Set(settings.blocked.map((n) => this._normalizeName(n)));
+    return admins.has(key) && !blocked.has(key);
+  }
+
+  _requiresAdmin(parsed) {
+    if (parsed.name === 'time' && parsed.action === 'get') return false;
+    if (parsed.name === 'help') return false;
+    if (parsed.name === 'time') return true;
+    return ADMIN_COMMANDS.has(parsed.name);
   }
 
   // NetworkManager ile aynı arayüz: olay dinleyicileri burada tutulur.
@@ -64,6 +95,7 @@ export class LocalServer {
         });
         this._fire('timeState', this._timeState());
         this._fire('debugState', { ...this.debugState });
+        this._fire('adminState', { isAdmin: this._isAdmin(this._playerName()) });
         this._fire('inventoryState', this._snapshot());
         break;
       case 'pick':
@@ -81,6 +113,9 @@ export class LocalServer {
       case 'harvest':
         this._harvest(data);
         break;
+      case 'playerAttack':
+        this._playerAttack(data);
+        break;
       case 'objectRemoved':
         this._fire('inventoryState', this._snapshot());
         break;
@@ -90,6 +125,15 @@ export class LocalServer {
       case 'chatRequest':
         this._fire('chatHistory', this.chatLog.slice());
         break;
+      case 'timeSkip': {
+        // Zaman hizlandirmasi yalnizca yonetici (op) icin; yetkisiz istek yok sayilir.
+        if (!this._isAdmin(this._playerName())) break;
+        const ms = Number(data && data.ms);
+        if (!Number.isFinite(ms) || ms <= 0) break;
+        this._skipMs = (this._skipMs || 0) + Math.min(ms, 30000);
+        this._fire('timeState', this._timeState());
+        break;
+      }
       default:
         break;
     }
@@ -228,6 +272,10 @@ export class LocalServer {
     if (!parsed.isCommand) return;
     if (!parsed.ok) {
       this._say(parsed.error);
+      return;
+    }
+    if (this._requiresAdmin(parsed) && !this._isAdmin(this._playerName())) {
+      this._say(ADMIN_DENIED);
       return;
     }
     const name = parsed.name;
@@ -415,6 +463,35 @@ export class LocalServer {
       if (slot.count <= 0) this.inventory[i] = null;
     }
     return count - remaining;
+  }
+
+  // Tek oyunculu düşmana yumruk: mesafe/bekleme/hasar sunucuyla aynı kurallar.
+  _playerAttack(data) {
+    if (!data) return;
+    const player = this.scene && this.scene.player;
+    if (!player) return;
+    const enemyId = data.enemyId || data.id;
+    const index = this.localEnemies.findIndex((enemy) => enemy.id === enemyId);
+    if (index === -1) return;
+    const enemy = this.localEnemies[index];
+    if ((Number(enemy.health) || 0) <= 0) return;
+    const combat = getCombatDefs() || {};
+    const attack = (combat.player && combat.player.attack) || {};
+    const range = Number(attack.range) || 95;
+    const cooldown = Number(attack.cooldownMs) || 420;
+    const damage = Number(attack.damage) || 25;
+    const now = Date.now();
+    if (now - (this._lastAttackAt || 0) < cooldown) return;
+    const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+    if (distance > range) return;
+    this._lastAttackAt = now;
+    enemy.health = Math.max(0, (Number(enemy.health) || 0) - damage);
+    if (enemy.health <= 0) this.localEnemies.splice(index, 1);
+    this._fire('enemiesUpdate', {
+      t: now,
+      enemies: this.localEnemies.map((entry) => ({ ...entry })),
+      projectiles: []
+    });
   }
 
   // Kesme tamamlandı: tanımdaki drop eşyası 1..countMax arası rastgele adet

@@ -486,6 +486,14 @@ details[open] > summary::before {
   box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.42);
 }
 
+.account-server-note {
+  margin: 10px 0 0;
+  color: #f0d98a;
+  font-family: "PixelOperator", sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
 .account-tabs {
   display: flex;
   gap: 8px;

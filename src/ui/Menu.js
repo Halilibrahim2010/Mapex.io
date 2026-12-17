@@ -4,6 +4,7 @@
 import { ensureGameData, getCharacters } from '../core/ObjectDefs.js';
 import { getSession, onSessionChange } from '../account/index.js';
 import { initAccountPanel, renderSessionBar } from './AccountPanel.js';
+import { getServerAddress, setServerAddress } from '../account/ServerAddress.js';
 
 const DEFAULT_CHARACTERS = {
     count: 15,
@@ -58,14 +59,31 @@ export async function initMenu() {
   const overlay = document.getElementById('menu-overlay');
   const input = document.getElementById('name-input');
   const submitBtn = document.getElementById('name-submit');
+  const serverInput = document.getElementById('server-address');
+
+  // Sunucu adresi kutusu: bos birakilirsa varsayilan 127.0.0.1:12090.
+  if (serverInput) {
+    serverInput.value = getServerAddress();
+    const syncAddress = () => {
+      setServerAddress(serverInput.value);
+    };
+    serverInput.addEventListener('input', syncAddress);
+    serverInput.addEventListener('change', () => {
+      serverInput.value = setServerAddress(serverInput.value);
+    });
+  }
 
   function startGame() {
     const name = input.value.trim() || 'Oyuncu';
+    const serverAddress = serverInput
+      ? setServerAddress(serverInput.value)
+      : getServerAddress();
+    if (serverInput) serverInput.value = serverAddress;
     overlay.style.display = 'none';
     // Oturum da başlangıç isteğiyle taşınır: sahne hesabın ne olduğunu
     // sorgulamaz, yalnızca hazır oturumu kullanır (bağımlılık yönü tek yönlü).
     window.dispatchEvent(new CustomEvent('mapex:start', {
-      detail: { name, char: selectedChar, session: getSession() }
+      detail: { name, char: selectedChar, session: getSession(), serverAddress }
     }));
   }
 

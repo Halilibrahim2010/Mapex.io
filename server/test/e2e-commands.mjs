@@ -1,10 +1,36 @@
 // Uçtan uca komut testi (başsız istemci): istemci sohbetinden gönderilen
 // komutların sunucu yetkili etkilerini ve görsel debug senkronunu doğrular.
 // Sunucu 12090'da çalışıyor olmalı:  node server/test/e2e-commands.mjs
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { io } from 'socket.io-client';
 
 const URL = process.env.SERVER_URL || 'http://localhost:12090';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ADMIN_FILE = process.env.MAPEX_ADMIN_FILE || path.join(__dirname, '..', '..', 'shared', 'adminSettings.json');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Test sunucusunda Ahmet yonetici olsun; dosya test bitince eski haline doner.
+let adminBackup = null;
+function setupAdmin() {
+  try { adminBackup = fs.readFileSync(ADMIN_FILE, 'utf8'); } catch (error) { adminBackup = null; }
+  let current = {};
+  try { current = JSON.parse(adminBackup || '{}'); } catch (error) { current = {}; }
+  const admins = Array.isArray(current.admins) ? current.admins.slice() : [];
+  const key = (value) => String(value || '').trim().toLocaleLowerCase('tr-TR');
+  if (!admins.some((name) => key(name) === 'ahmet')) admins.push('ahmet');
+  const blocked = Array.isArray(current.blocked) ? current.blocked : [];
+  fs.mkdirSync(path.dirname(ADMIN_FILE), { recursive: true });
+  fs.writeFileSync(ADMIN_FILE, JSON.stringify({ ...current, admins, blocked }, null, 2) + '\n');
+}
+function restoreAdmin() {
+  try {
+    if (adminBackup === null) fs.unlinkSync(ADMIN_FILE);
+    else fs.writeFileSync(ADMIN_FILE, adminBackup);
+  } catch (error) { /* yoksay */ }
+}
+process.on('exit', restoreAdmin);
 const results = [];
 function check(name, ok, extra = '') {
   results.push({ name, ok: Boolean(ok) });
@@ -13,11 +39,11 @@ function check(name, ok, extra = '') {
 
 function connect(name) {
   return new Promise((resolve) => {
-    const socket = io(URL, { forceNew: true, reconnection: false });
+    const socket = io(URL, { auth: { version: '1.2.0' }, forceNew: true, reconnection: false });
     const events = {
       chatMessage: [], debugState: [], playerTeleport: [],
       playerHealthUpdate: [], playerInvincibleUpdate: [], inventoryState: [],
-      enemiesUpdate: [], timeState: []
+      enemiesUpdate: [], timeState: [], adminState: []
     };
     for (const key of Object.keys(events)) socket.on(key, (d) => events[key].push(d));
     socket.on('connect', () => {
@@ -39,8 +65,22 @@ async function command(player, text, waitMs = 280) {
 }
 
 async function main() {
+  setupAdmin();
   const ahmet = await connect('Ahmet');
   const mehmet = await connect('Mehmet');
+
+  // --- 0. Yetki kapisi -----------------------------------------------------
+  const denied = await command(mehmet, '/hitbox on');
+  check('yonetici olmayan komut engellenir',
+    denied.some((m) => m.text === 'Yönetici olmayanlar için bu komut engellendi.'), denied);
+  const clientOp = await command(ahmet, '/op Mehmet');
+  check('istemci /op calismaz', clientOp.some((m) => m.text.includes('Bilinmeyen komut')), clientOp);
+  const publicTime = await command(mehmet, '/time');
+  check('/time okuma herkese acik', publicTime.some((m) => m.text.includes('Saat:')), publicTime);
+  const ahmetAdmin = ahmet.events.adminState[ahmet.events.adminState.length - 1];
+  const mehmetAdmin = mehmet.events.adminState[mehmet.events.adminState.length - 1];
+  check('yönetici istemciye bildirildi', ahmetAdmin && ahmetAdmin.isAdmin === true, JSON.stringify(ahmetAdmin));
+  check('yönetici olmayan istemciye bildirildi', mehmetAdmin && mehmetAdmin.isAdmin === false, JSON.stringify(mehmetAdmin));
 
   // --- 1. Yanlış komut / parametre kullanım ipucu verir --------------------
   const unknownAlias = await command(ahmet, '/hb');
@@ -97,6 +137,17 @@ async function main() {
   const timeGet = await command(ahmet, '/time');
   check('/time değersiz saat getirir', timeGet.some((m) => m.text.includes('Saat:')));
   await command(ahmet, '/time day');
+  await sleep(150);
+  mehmet.events.timeState.length = 0;
+  mehmet.socket.emit('timeSkip', { ms: 1000 });
+  await sleep(220);
+  check('yönetici olmayan zaman hızlandıramaz', mehmet.events.timeState.length === 0,
+    mehmet.events.timeState.length);
+  ahmet.events.timeState.length = 0;
+  ahmet.socket.emit('timeSkip', { ms: 1000 });
+  await sleep(220);
+  check('yönetici zaman hızlandırabilir', ahmet.events.timeState.length >= 1,
+    ahmet.events.timeState.length);
 
   // --- 5. Can / iyileştirme / dokunulmazlık --------------------------------
   const hpSet = await command(ahmet, '/hp 60');

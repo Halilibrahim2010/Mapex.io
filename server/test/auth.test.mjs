@@ -159,6 +159,44 @@ await layer.auth.revoke(created.token);
 const afterRevoke = await layer.sessions.forConnection({ token: created.token, displayName: 'SfUser' });
 check('iptal edilen jeton hesap vermez', revoked.kind === 'account' && afterRevoke.kind === 'guest');
 
+// --- 7b. Sunucuya özel kayıt + konum/can/envanter kalıcılığı ---------------
+console.log('\n== Sunucuya özel kalıcılık ==');
+const serverA = new MemoryUserRepository();
+const serverB = new MemoryUserRepository();
+const authA = new AuthService(serverA, new TokenStore('server-a'));
+const authB = new AuthService(serverB, new TokenStore('server-b'));
+const regA = await authA.register({ email: 'ortak@test.com', username: 'Ortak', password: 'gizli12345' });
+const regB = await authB.register({ email: 'ortak@test.com', username: 'Ortak', password: 'gizli12345' });
+check('aynı hesap adı iki ayrı sunucuda kayıt olabilir', regA.ok && regB.ok);
+check('kayıtlar sunucuya özel farklı kimlikler', regA.user.id !== regB.user.id);
+const dupA = await authA.register({ email: 'baska@test.com', username: 'Ortak', password: 'gizli12345' });
+check('aynı sunucuda kullanıcı adı tekrar alınamaz', dupA.code === 'username_taken');
+
+const layerA = createAuthLayer({ repository: serverA, secret: 'kalici-a' });
+const loginA = await layerA.auth.login({ email: 'ortak@test.com', password: 'gizli12345' });
+const sessionA1 = await layerA.sessions.forConnection({ token: loginA.token, displayName: 'Ortak' });
+await sessionA1.syncInventory([
+  { itemId: 'wood', itemType: 'resource', count: 4 },
+  { itemId: 'stone', itemType: 'resource', count: 2 }
+]);
+await sessionA1.savePlayerState({ x: 345.5, y: -120.25, health: 37, maxHealth: 120, char: 4 });
+const sessionA2 = await layerA.sessions.forConnection({ token: loginA.token, displayName: 'Ortak' });
+check('yeniden girişte konum/can/karakter geri yüklenir',
+  sessionA2.playerState && sessionA2.playerState.x === 345.5 && sessionA2.playerState.y === -120.25
+  && sessionA2.playerState.health === 37 && sessionA2.playerState.maxHealth === 120 && sessionA2.playerState.char === 4,
+  sessionA2.playerState);
+const restoredItems = sessionA2.snapshot().items;
+check('yeniden girişte envanter geri yüklenir',
+  restoredItems.find((i) => i.itemId === 'wood')?.count === 4
+  && restoredItems.find((i) => i.itemId === 'stone')?.count === 2,
+  restoredItems);
+check('diğer sunucudaki hesap bu durumu görmez',
+  !(await serverB.readPlayerState(regB.user.id)) && (await serverB.list(regB.user.id)).length === 0);
+await sessionA1.syncInventory([{ itemId: 'wood', itemType: 'resource', count: 1 }]);
+check('envanter anlık görüntüsü eski adetleri çift saymaz',
+  (await serverA.list(regA.user.id)).find((i) => i.itemId === 'wood')?.count === 1,
+  await serverA.list(regA.user.id));
+
 // --- 8. Hız sınırı --------------------------------------------------------
 console.log('\n== Hız sınırı ==');
 const limiter = new RateLimiter({ windowMs: 60_000, max: 3 });

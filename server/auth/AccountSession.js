@@ -32,6 +32,7 @@ class AccountSession extends UserSession {
     };
     this._items = [];
     this._loaded = false;
+    this.playerState = props.playerState || null;
   }
 
   get isGuest() { return false; }
@@ -59,6 +60,9 @@ class AccountSession extends UserSession {
     }
     if (this.provider.inventory) {
       this._items = (await this.provider.inventory.list(this.userId)) || [];
+    }
+    if (this.provider.player && this.provider.player.readPlayerState) {
+      this.playerState = (await this.provider.player.readPlayerState(this.userId)) || null;
     }
     this._loaded = true;
     return this.snapshot();
@@ -119,6 +123,45 @@ class AccountSession extends UserSession {
     const entry = await this.provider.inventory.grant(this.userId, itemId, itemType, count);
     this._items = (await this.provider.inventory.list(this.userId)) || [];
     return { ok: true, entry };
+  }
+
+  // Oyun sirasindaki guncel envanteri veritabanina esitler.
+  async syncInventory(items) {
+    const merged = new Map();
+    for (const item of items || []) {
+      const itemId = item && (item.itemId || item.id);
+      if (!itemId) continue;
+      const count = Math.max(0, Math.floor(Number(item.count) || 0));
+      if (count <= 0) continue;
+      const existing = merged.get(itemId);
+      if (existing) existing.count += count;
+      else merged.set(itemId, {
+        itemId,
+        itemType: item.itemType || item.item_type || 'misc',
+        count
+      });
+    }
+    this._items = Array.from(merged.values());
+    if (this.provider && this.provider.inventory && this.provider.inventory.syncInventory) {
+      return this.provider.inventory.syncInventory(this.userId, this._items);
+    }
+    return true;
+  }
+
+  // Konum/can durumunu kalici hale getirir (yalnizca kayitli hesaplar).
+  async savePlayerState(state) {
+    if (!state) return false;
+    this.playerState = {
+      x: Number(state.x),
+      y: Number(state.y),
+      health: Number(state.health),
+      maxHealth: Number(state.maxHealth),
+      char: Number(state.char) || 1
+    };
+    if (this.provider && this.provider.player && this.provider.player.savePlayerState) {
+      return this.provider.player.savePlayerState(this.userId, this.playerState);
+    }
+    return true;
   }
 
   async describeForClient() {

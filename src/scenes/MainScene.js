@@ -95,6 +95,9 @@ export class MainScene extends Phaser.Scene {
 
     this.hud = new Hud(this);
     this.hud.create();
+    if (this.player) {
+      this.hud.setEnergy(this.player.energy, this.player.maxEnergy);
+    }
     this.pauseMenu = new PauseMenu(this, {
       onOpenInventory: () => this.toggleInventory(),
       onStateChange: (open) => { this.menuOpen = open; }
@@ -124,7 +127,7 @@ export class MainScene extends Phaser.Scene {
 
     // Menü, oyun sahnesi hazır olmadan tıklandıysa bekleyen isteği şimdi uygula;
     // aksi halde sonraki tıklamayı bekle.
-    consumeStartRequest((name, char, session) => this.startGame(name, char, session));
+    consumeStartRequest((name, char, session, serverAddress) => this.startGame(name, char, session, serverAddress));
   }
 
   // Doğuş noktası mantığı world/SpawnPoint.js içinde (engel + su kontrolü).
@@ -201,6 +204,40 @@ export class MainScene extends Phaser.Scene {
     }
     this.spawnClickEffect(cursorX, cursorY);
     this.interactions.pointerDown(cursorX, cursorY);
+    // Rastgele bir yere tıklanınca (kesilecek nesne yoksa) düşmana saldırır
+    // gibi yumruk at: aynı bekleme süresi ve enerji maliyeti geçerli.
+    if (!this.interactions.holdTarget) {
+      this._punchAt(point.x);
+    }
+  }
+
+  _punchEnergyCost() {
+    const attack = (getCombatDefs().player || {}).attack || {};
+    const configured = Number(attack.punchCost ?? attack.energyCost);
+    if (Number.isFinite(configured) && configured >= 0) return configured;
+    return this.player && this.player.energyConfig
+      ? this.player.energyConfig.punchCost
+      : 5;
+  }
+
+  _punchCooldownMs() {
+    const attack = (getCombatDefs().player || {}).attack || {};
+    const configured = Number(attack.cooldownMs);
+    return Number.isFinite(configured) && configured > 0 ? configured : 420;
+  }
+
+  // Rastgele tıklama: yalnızca enerji ve bekleme süresi uygunsa yumruk atar.
+  _punchAt(worldX) {
+    if (!this.player) return false;
+    const now = this.time.now;
+    if (now - this.lastAttackAt < this._punchCooldownMs()) return false;
+    const cost = this._punchEnergyCost();
+    if (!this.player.canSpendEnergy(cost)) return false;
+    if (!this.player.spendEnergy(cost)) return false;
+    this.lastAttackAt = now;
+    this.player.faceToward(worldX);
+    this.player.triggerAttack();
+    return true;
   }
 
   // Tıklanan düşmana yakın mesafedeyse yumruk animasyonu + sunucu isteği.
@@ -208,12 +245,14 @@ export class MainScene extends Phaser.Scene {
     if (!enemy || !this.player) return false;
     const attack = (getCombatDefs().player || {}).attack || {};
     const range = Number(attack.range) || 95;
-    const cooldown = Number(attack.cooldownMs) || 420;
     const now = this.time.now;
     this.player.faceToward(enemy.x);
     const distance = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
     if (distance > range) return false;
-    if (now - this.lastAttackAt < cooldown) return false;
+    if (now - this.lastAttackAt < this._punchCooldownMs()) return false;
+    const cost = this._punchEnergyCost();
+    if (!this.player.canSpendEnergy(cost)) return false;
+    if (!this.player.spendEnergy(cost)) return false;
     this.lastAttackAt = now;
     this.player.triggerAttack(attack.animationDurationMs);
     if (this.network && this.network.sendAttack) {
@@ -276,6 +315,7 @@ export class MainScene extends Phaser.Scene {
     if (this.player) {
       const max = this.player.maxHealth > 0 ? this.player.maxHealth : 100;
       this.player.setHealth(max, max);
+      this.player.setEnergy(this.player.maxEnergy, this.player.maxEnergy);
     }
     this.lastAttackAt = -Infinity;
     this.sendViewport();
@@ -301,7 +341,7 @@ export class MainScene extends Phaser.Scene {
   // Oyuncu adı ve karakteri menüden gelir; ağ bağlantısı burada kurulur.
   // session: hesap katmanından gelen oturum nesnesi (misafir/kayıtlı/çevrimdışı).
   // Sahne bu nesnenin TÜRÜNÜ bilmez; yalnızca displayName ve economy okur.
-  startGame(name, char, session) {
+  startGame(name, char, session, serverAddress) {
     if (this.isStarted) return;
     this.isStarted = true;
     // Ana menü önizlemesi bitiyor: karakter, konum/saat yazıları ve hotbar görünür.
@@ -330,7 +370,7 @@ export class MainScene extends Phaser.Scene {
     // Debug katmani agdan once hazir olmali: sunucunun gonderdigi ilk
     // debugState (hitbox/grid/ray/ai) kacirilmaz.
     this.debugOverlay = new DebugOverlay(this);
-    this.network = new NetworkManager(this, this.playerName, charId, this.session);
+    this.network = new NetworkManager(this, this.playerName, charId, this.session, serverAddress);
     this.sendViewport();
     // Ağ senkronu için gönderilen son değerler (gereksiz paket göndermemek için).
     this.inventoryUi = new InventoryUi(this);
@@ -568,7 +608,7 @@ export class MainScene extends Phaser.Scene {
     if (this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen) {
       // Katmanlar önce tazelenir: çarpışma çözümü güncel collider'larla yapılmalı.
       this._updateLayers();
-      this.player.update();
+      this.player.update(delta);
       this.interactions.resolveCollisions();
       this.interactions.update(delta);
       this._syncNetwork();

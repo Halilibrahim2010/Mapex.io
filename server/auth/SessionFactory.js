@@ -43,7 +43,7 @@ class SessionFactory {
           gems: account.gems,
           level: account.level,
           xp: account.xp,
-          provider: { economy: this.repository, inventory: this.repository }
+          provider: { economy: this.repository, inventory: this.repository, player: this.repository }
         });
         await session.refresh();
         return session;

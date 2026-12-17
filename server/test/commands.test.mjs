@@ -8,6 +8,10 @@ const DebugCommands = require('../game/DebugCommands.js');
 const { PlayerRegistry, GameClock } = require('../game/GameClock.js');
 const { InventoryStore } = require('../game/InventoryStore.js');
 const { GameWorld } = require('../game/GameWorld.js');
+const { AdminStore } = require('../game/AdminStore.js');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 let failed = 0;
 const results = [];
@@ -132,13 +136,33 @@ players.move('s2', { x: 400, y: 500 });
 store.stats.assign('s1', 'tracker-1');
 store.stats.assign('s2', 'tracker-2');
 const debugState = { hitbox: false, grid: false, ray: false, ai: false };
-const baseCtx = { io, players, store, clock, world, debugState };
+// Yonetici listesi shared/adminSettings.json'da yasar; testler gecici dosya kullanir.
+const adminFile = path.join(os.tmpdir(), `mapex-admin-${process.pid}.json`);
+fs.writeFileSync(adminFile, JSON.stringify({ admins: ['Ahmet'], blocked: ['Yasakli'] }));
+const adminStore = new AdminStore(adminFile);
+const baseCtx = { io, players, store, clock, world, debugState, adminStore };
 const clientSocket = { id: 's1' };
+const otherSocket = { id: 's2' };
 
 const helpReply = await DebugCommands.run({ ...baseCtx, socket: null, context: 'server' }, '/help');
 check('sunucu /help cevabi /exit icerir', helpReply.ok && helpReply.reply.includes('/exit'));
 const clientExit = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/exit');
 check('istemci /exit reddedilir', clientExit && !clientExit.ok && clientExit.reply.includes('Bilinmeyen komut'));
+
+const nonAdmin = await DebugCommands.run({ ...baseCtx, socket: otherSocket, context: 'client' }, '/hitbox');
+check('istemci yonetici olmayan komutu engellenir',
+  nonAdmin && !nonAdmin.ok && nonAdmin.reply === 'Yönetici olmayanlar için bu komut engellendi.');
+const clientOp = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/op Mehmet');
+check('istemci /op reddedilir', clientOp && !clientOp.ok && !adminStore.isAdmin('Mehmet'));
+const serverOp = await DebugCommands.run({ ...baseCtx, socket: null, context: 'server' }, '/op Mehmet');
+check('sunucu /op yetkiyi acar ve JSONa yazar',
+  serverOp.ok && adminStore.isAdmin('Mehmet') && JSON.parse(fs.readFileSync(adminFile, 'utf8')).admins.includes('mehmet'));
+const serverOpOff = await DebugCommands.run({ ...baseCtx, socket: null, context: 'server' }, '/op Mehmet');
+check('sunucu /op ikinci cagrida yetkiyi kapatir', serverOpOff.ok && !adminStore.isAdmin('Mehmet'));
+const blockedOp = await DebugCommands.run({ ...baseCtx, socket: null, context: 'server' }, '/op Yasakli');
+check('engelli kullaniciya op verilmez', blockedOp && !blockedOp.ok && !adminStore.isAdmin('Yasakli'));
+const clientTimeGet = await DebugCommands.run({ ...baseCtx, socket: otherSocket, context: 'client' }, '/time');
+check('istemci /time okuma herkese acik', clientTimeGet && clientTimeGet.ok);
 
 const toggle = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/hitbox');
 check('istemci /hitbox durumu cevirir', toggle.ok && debugState.hitbox === true && toggle.broadcast?.data.hitbox === true);
@@ -214,5 +238,6 @@ check('kendi genel mesaj yankisi ikinci kez yazilmaz', chat.model.journal.length
 chat.onIncoming({ kind: 'chat', from: 'Ali', text: 'baskasinin mesaji' });
 check('baskasinin mesaji gunluge yazilir', chat.model.journal.length === before + 2);
 
+try { fs.unlinkSync(adminFile); } catch (error) { /* gecici dosya */ }
 console.log(failed === 0 ? `Komut testi gecti (${results.length} kontrol)` : `Komut testi BASARISIZ (${failed})`);
 process.exit(failed === 0 ? 0 : 1);

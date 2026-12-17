@@ -1,6 +1,6 @@
 import { createCharAnims } from "../animations/CharAnims.js";
 import { ANIM_STATE, animKeyOf } from "./AnimState.js";
-import { getObjectDef, getCombatDefs } from "../core/ObjectDefs.js";
+import { getObjectDef, getCombatDefs, getHeldItemSettings } from "../core/ObjectDefs.js";
 
 // Uzak oyuncunun kesme barı: kendi barımız yeşil, başkasınınki sarı.
 const HOLD_BAR_WIDTH = 52;
@@ -57,7 +57,7 @@ export class RemotePlayer {
       return;
     }
     const def = getObjectDef(itemId);
-    const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+    const holdCfg = getHeldItemSettings();
     const scale = Number.isFinite(Number(holdCfg.scale)) ? Number(holdCfg.scale) : 1.5;
     if (def && def.textures.length > 0) {
       this.heldItemSprite.setTexture(def.textures[0]);
@@ -89,7 +89,7 @@ export class RemotePlayer {
     this.nameText.setPosition(nextX, nextY - 44);
     if (this.holdBar) this.holdBar.clear();
     if (this.heldItemSprite && this.heldItemSprite.visible) {
-      const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+      const holdCfg = getHeldItemSettings();
       const offX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
       const offY = Number.isFinite(Number(holdCfg.offsetY)) ? Number(holdCfg.offsetY) : 10;
       this.heldItemSprite.setPosition(
@@ -197,7 +197,7 @@ export class RemotePlayer {
     if (this.holdBar.visible) this.holdBar.setDepth(feetY + 1);
 
     if (this.heldItemSprite && this.heldItemSprite.visible) {
-      const holdCfg = (getCombatDefs().player || {}).holdItem || {};
+      const holdCfg = getHeldItemSettings();
       const offX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
       const offY = Number.isFinite(Number(holdCfg.offsetY)) ? Number(holdCfg.offsetY) : 10;
       const depthOffset = Number.isFinite(Number(holdCfg.depthOffset)) ? Number(holdCfg.depthOffset) : 1;

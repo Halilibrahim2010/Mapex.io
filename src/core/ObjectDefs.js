@@ -119,6 +119,8 @@ let gameData = null;
 let animationsData = null;
 let combatData = null;
 let enemiesData = null;
+let heldItemSettings = null;
+let adminSettingsData = null;
 
 function buildGameData(source) {
   const stats = source.stats || [];
@@ -160,16 +162,20 @@ async function fetchSharedJson(file) {
 // böylece tüm ayarlar JSON dosyalarından düzenlenebilir.
 export async function ensureGameData() {
   if (gameData) return gameData;
-  const [objectSource, animations, combat, enemies] = await Promise.all([
+  const [objectSource, animations, combat, enemies, held, admin] = await Promise.all([
     fetchSharedJson('objectDefs.json'),
     fetchSharedJson('animationsDefs.json').catch(() => ({})),
     fetchSharedJson('combatDefs.json').catch(() => ({ player: { attack: {}, holdItem: {} }, effects: {} })),
-    fetchSharedJson('enemiesDefs.json').catch(() => ({ global: {}, enemies: {} }))
+    fetchSharedJson('enemiesDefs.json').catch(() => ({ global: {}, enemies: {} })),
+    fetchSharedJson('heldItemSettings.json').catch(() => ({})),
+    fetchSharedJson('adminSettings.json').catch(() => ({ admins: [], blocked: [] }))
   ]);
   gameData = buildGameData(objectSource);
   animationsData = animations || {};
   combatData = combat || { player: { attack: {}, holdItem: {} }, effects: {} };
   enemiesData = enemies || { global: {}, enemies: {} };
+  heldItemSettings = held || {};
+  adminSettingsData = admin || { admins: [], blocked: [] };
   return gameData;
 }
 
@@ -181,6 +187,131 @@ export function getAnimationsDefs() {
 export function getCombatDefs() {
   if (!combatData) throw new Error('combatDefs.json yüklenmedi (ensureGameData)');
   return combatData;
+}
+
+// Gece/gündüz aydınlatma ayarları (objectDefs.json -> lighting).
+// Oyuncunun kendi ışık dairesinin yarıçapı ve dışa doğru sönümleme çarpanı.
+export function getLightingSettings() {
+  try {
+    const source = getGameData().source || {};
+    const lighting = source.lighting || {};
+    const radius = Number(lighting.playerLightRadius);
+    const falloff = Number(lighting.playerLightFalloff);
+    return {
+      playerLightRadius: Number.isFinite(radius) && radius > 0 ? radius : 56,
+      playerLightFalloff: Number.isFinite(falloff) && falloff > 0 ? falloff : 2
+    };
+  } catch (error) {
+    return { playerLightRadius: 56, playerLightFalloff: 2 };
+  }
+}
+
+function configNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+// Oyuncu hareket hızları (combatDefs.json -> player.movement).
+export function getMovementSettings() {
+  const player = (combatData && combatData.player) || {};
+  const movement = player.movement || {};
+  return {
+    walkSpeed: configNumber(movement.walkSpeed ?? player.walkSpeed, 120),
+    sprintSpeed: configNumber(movement.sprintSpeed ?? player.sprintSpeed, 190)
+  };
+}
+
+// Enerji kuralları (combatDefs.json -> player.energy).
+export function getEnergySettings() {
+  const player = (combatData && combatData.player) || {};
+  const energy = player.energy || {};
+  return {
+    max: configNumber(energy.max ?? energy.maxEnergy, 100),
+    sprintDrainPerSecond: configNumber(
+      energy.sprintDrainPerSecond ?? energy.sprintDrain,
+      2
+    ),
+    regenDelayMs: configNumber(
+      energy.regenDelayMs ?? energy.regenDelay,
+      4000
+    ),
+    walkRegenPerSecond: configNumber(
+      energy.walkRegenPerSecond ?? energy.walkRegen,
+      2
+    ),
+    idleRegenPerSecond: configNumber(
+      energy.idleRegenPerSecond ?? energy.idleRegen,
+      4
+    ),
+    punchCost: configNumber(
+      energy.punchCost ?? energy.punchEnergyCost,
+      5
+    )
+  };
+}
+
+// Hareket tozu parçacıkları (combatDefs.json -> player.particles).
+export function getParticleSettings() {
+  const player = (combatData && combatData.player) || {};
+  const particles = player.particles || {};
+  const normalizeMode = (raw, fallback) => {
+    const source = raw && typeof raw === "object" ? raw : {};
+    return {
+      enabled: source.enabled !== false,
+      intervalMs: Math.max(16, configNumber(source.intervalMs, fallback.intervalMs)),
+      count: Math.max(0, Math.floor(configNumber(source.count, fallback.count))),
+      scaleMin: Math.max(0.05, configNumber(source.scaleMin, fallback.scaleMin)),
+      scaleMax: Math.max(0.05, configNumber(source.scaleMax, fallback.scaleMax)),
+      alpha: Math.max(0, Math.min(1, configNumber(source.alpha, fallback.alpha))),
+      lifeMs: Math.max(16, configNumber(source.lifeMs, fallback.lifeMs)),
+      speedMin: configNumber(source.speedMin, fallback.speedMin),
+      speedMax: configNumber(source.speedMax, fallback.speedMax),
+      tint: configNumber(source.tint, fallback.tint)
+    };
+  };
+  const walkFallback = {
+    intervalMs: 420,
+    count: 1,
+    scaleMin: 0.45,
+    scaleMax: 0.7,
+    alpha: 0.14,
+    lifeMs: 320,
+    speedMin: 2,
+    speedMax: 7,
+    tint: 11707274
+  };
+  const sprintFallback = {
+    intervalMs: 95,
+    count: 2,
+    scaleMin: 0.9,
+    scaleMax: 1.45,
+    alpha: 0.36,
+    lifeMs: 440,
+    speedMin: 12,
+    speedMax: 30,
+    tint: 11707274
+  };
+  return {
+    enabled: particles.enabled !== false,
+    walk: normalizeMode(particles.walk, walkFallback),
+    sprint: normalizeMode(particles.sprint, sprintFallback)
+  };
+}
+
+// Elde tutulan esya gorseli: tum esyalar ayni sabit olcekle cizilir.
+export function getHeldItemSettings() {
+  const fallback = (combatData && combatData.player && combatData.player.holdItem) || {};
+  return { ...fallback, ...(heldItemSettings || {}) };
+}
+
+// Yonetici (op) ve engelli kullanici adlari: shared/adminSettings.json.
+// Sunucu terminalindeki /op listesini gunceller; istemci ayni dosyayi okur.
+export function getAdminSettings() {
+  const source = adminSettingsData || {};
+  return {
+    admins: Array.isArray(source.admins) ? source.admins : [],
+    blocked: Array.isArray(source.blocked) ? source.blocked : []
+  };
 }
 
 export function getEnemiesDefs() {

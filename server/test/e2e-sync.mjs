@@ -11,7 +11,7 @@ function check(name, ok, extra = '') {
 
 function connect(name) {
   return new Promise((resolve) => {
-    const socket = io(URL, { forceNew: true, reconnection: false });
+    const socket = io(URL, { auth: { version: '1.2.0' }, forceNew: true, reconnection: false });
     const events = { playerMoved: [], dropsSpawned: [], inventoryState: [], objectRemoved: [] };
     for (const key of Object.keys(events)) socket.on(key, (d) => events[key].push(d));
     socket.on('connect', () => {

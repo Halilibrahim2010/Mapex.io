@@ -18,8 +18,11 @@ export class Hud {
     this.portraitBg = null;
     this.portraitSprite = null;
     this.healthBar = null;
+    this.energyBar = null;
     this.currentHealth = 100;
     this.maxHealth = 100;
+    this.currentEnergy = 100;
+    this.maxEnergy = 100;
     this.charKey = "char1";
     this.xText = null;
     this.yText = null;
@@ -72,6 +75,18 @@ export class Hud {
       .setScrollFactor(0);
     this.setHealth(this.currentHealth, this.maxHealth);
 
+    // 5. Enerji Çubuğu: can barının iki altındaki (alt) yuva; orta yuva boş
+    // kalır. Yeşil bar 38x2 px; panel içinde x=29, y=18.
+    const energyBarX = PANEL_X + 29 * PANEL_SCALE;
+    const energyBarY = PANEL_Y + 18 * PANEL_SCALE;
+    this.energyBar = this.scene.add
+      .image(energyBarX, energyBarY, "bar_green")
+      .setOrigin(0, 0)
+      .setScale(PANEL_SCALE)
+      .setDepth(UI_DEPTH)
+      .setScrollFactor(0);
+    this.setEnergy(this.currentEnergy, this.maxEnergy);
+
     // Panelin altından başlayan metinler (Panel yüksekliği: 105px + boşluk)
     const startY = Math.round(PANEL_Y + 30 * PANEL_SCALE + 10);
     this.xText = this._text(16, startY, "X: 0", "#ffffff");
@@ -110,6 +125,24 @@ export class Hud {
     }
   }
 
+  // Enerji değerini günceller ve alt yeşil barı piksel bazında kırpar.
+  setEnergy(current, max = 100) {
+    this.maxEnergy = max > 0 ? max : 100;
+    this.currentEnergy = Math.max(
+      0,
+      Math.min(this.maxEnergy, Number(current) || 0),
+    );
+    if (!this.energyBar) return;
+    const ratio = this.currentEnergy / this.maxEnergy;
+    if (ratio <= 0) {
+      this.energyBar.setVisible(false);
+    } else {
+      this.energyBar.setVisible(this._visible);
+      const cropW = Math.max(1, Math.round(38 * ratio));
+      this.energyBar.setCrop(0, 0, cropW, 2);
+    }
+  }
+
   // Ana menü önizlemesinde tüm HUD yazılarını gizler/gösterir.
   setVisible(visible) {
     this._visible = Boolean(visible);
@@ -118,6 +151,8 @@ export class Hud {
     if (this.portraitSprite) this.portraitSprite.setVisible(this._visible);
     if (this.healthBar)
       this.healthBar.setVisible(this._visible && this.currentHealth > 0);
+    if (this.energyBar)
+      this.energyBar.setVisible(this._visible && this.currentEnergy > 0);
     if (this.xText) this.xText.setVisible(this._visible);
     if (this.yText) this.yText.setVisible(this._visible);
     if (this.sessionText)
