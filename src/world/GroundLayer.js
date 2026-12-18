@@ -191,4 +191,13 @@ export class GroundLayer {
       this.invalidate(cx, cy);
     }
   }
+
+  // /reset-server sonrası: tüm zemini sıfırla, chunk'lar yeniden çizilsin.
+  reset() {
+    for (const group of this.active.values()) group.destroy(true);
+    this.active.clear();
+    this.waterDots = [];
+    this._lastX = null;
+    this._lastY = null;
+  }
 }

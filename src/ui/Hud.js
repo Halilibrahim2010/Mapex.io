@@ -4,6 +4,7 @@
 // HESAP/OTURUM: HUD oturumun TÜRÜNÜ bilmez. "Misafir" veya "kayıtlı" etiketi
 // yalnızca teşhis amaçlıdır; bakiye (gold/gems) soyut oturum arayüzünden gelir.
 import { UI_DEPTH } from "./uiDepth.js";
+import { rankForLevel, getProgressionDefs } from "../core/ObjectDefs.js";
 
 // Panel ölçeği (Orijinal görsel boyutu: 84x30 px)
 const PANEL_SCALE = 3; // 3.5x -> Genişlik: 294px, Yükseklik: 105px
@@ -27,6 +28,7 @@ export class Hud {
     this.xText = null;
     this.yText = null;
     this.sessionText = null;
+    this.buffText = null;
     this._counts = new Map();
     this._visible = true;
     this._itemStartY = 144;
@@ -94,7 +96,10 @@ export class Hud {
     // Alt bakiye satırı: yalnızca oturum bu veriyi sağlıyorsa görünür olur.
     this.sessionText = this._text(16, startY + 48, "", "#ffe9a8");
     this.sessionText.setVisible(false);
-    this._itemStartY = startY + 48;
+    this.buffText = this._text(16, startY + 72, "", "#9be7ff");
+    this.buffText.setFontSize(17);
+    this.buffText.setVisible(false);
+    this._itemStartY = startY + 96;
     // Ana menüde arka planda sadece harita görünsün: oyun başlayana dek gizli.
     this.setVisible(false);
   }
@@ -159,6 +164,8 @@ export class Hud {
       this.sessionText.setVisible(
         this._visible && this.sessionText.text !== "",
       );
+    if (this.buffText)
+      this.buffText.setVisible(this._visible && this.buffText.text !== "");
     for (const row of this.rows.values()) row.setVisible(false);
   }
 
@@ -169,15 +176,32 @@ export class Hud {
     if (!this.sessionText) return;
     if (!session) {
       this.sessionText.setVisible(false);
-      this._itemStartY = startY + 48;
+      this._itemStartY = startY + 72;
       return;
     }
-    const economy = session.economy || {};
+    const economy = session.economy
+      || (typeof session.snapshot === 'function' ? session.snapshot() : {}) || {};
+    const level = Math.max(1, Number(economy.level || 1));
+    const rank = rankForLevel(level);
+    const perLevel = Math.max(1, Number(getProgressionDefs().xpPerLevel) || 100);
+    const xp = Math.max(0, Number(economy.xp) || 0);
+    const xpInLevel = xp % perLevel;
     this.sessionText.setText(
-      `🪙 ${Number(economy.gold || 0)}   💎 ${Number(economy.gems || 0)}   ★ ${Number(economy.level || 1)}`,
+      `🪙 ${Number(economy.gold || 0)}   💎 ${Number(economy.gems || 0)}   ★ ${level}${rank ? ' ' + rank : ''}   XP ${xpInLevel}/${perLevel}`,
     );
     this.sessionText.setVisible(this._visible);
-    this._itemStartY = startY + 72;
+    this._itemStartY = startY + 96;
+  }
+
+  // Aktif geçici etkiler (hız, zırh) kalan saniyeleriyle gösterilir.
+  setBuffs(effects) {
+    if (!this.buffText) return;
+    const list = Array.isArray(effects) ? effects.filter(Boolean) : [];
+    const text = list.length ? `Etkiler: ${list.join('  •  ')}` : '';
+    if (text === this._lastBuffText) return;
+    this._lastBuffText = text;
+    this.buffText.setText(text);
+    this.buffText.setVisible(this._visible && text !== '');
   }
 
   _text(x, y, value, color) {

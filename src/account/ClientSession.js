@@ -22,6 +22,7 @@ export class ClientSession {
     this.capabilities = data.capabilities || { chat: true, trade: false, ranked: false, persist: false, inventory: true };
     this.isAuthenticated = Boolean(data.isAuthenticated);
     this.economy = data.economy || data.snapshot || { gold: 0, gems: 0, level: 1, xp: 0, items: [] };
+    this.achievements = Array.isArray(data.achievements) ? data.achievements.slice() : [];
   }
 
   get isGuest() { return !this.isAuthenticated; }
@@ -46,7 +47,43 @@ export class ClientSession {
     if (typeof data.isAuthenticated === 'boolean') this.isAuthenticated = data.isAuthenticated;
     if (data.kind) this.kind = data.kind;
     if (data.economy) this.economy = data.economy;
+    if (Array.isArray(data.achievements)) this.achievements = data.achievements.slice();
     return this;
+  }
+
+  // Sunucusuz yerele düşüldüğünde LocalServer XP/seviye güncellemesini
+  // burada tutar; gerçek sunucu oturumunda sunucu sessionState gönderir.
+  addXp(amount, reason, xpPerLevel = 100) {
+    const gain = Math.max(0, Math.floor(Number(amount) || 0));
+    if (gain <= 0) return { ok: false };
+    const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
+    const economy = this.economy || (this.economy = { gold: 0, gems: 0, level: 1, xp: 0, items: [] });
+    const previousLevel = Number(economy.level || 1);
+    economy.xp = Number(economy.xp || 0) + gain;
+    economy.level = Math.max(1, Math.floor(economy.xp / perLevel) + 1);
+    return {
+      ok: true,
+      xp: economy.xp,
+      level: economy.level,
+      leveledUp: economy.level > previousLevel,
+      reason: reason || 'xp'
+    };
+  }
+
+  addGold(amount) {
+    const gain = Math.max(0, Math.floor(Number(amount) || 0));
+    const economy = this.economy || (this.economy = { gold: 0, gems: 0, level: 1, xp: 0, items: [] });
+    economy.gold = Number(economy.gold || 0) + gain;
+    return economy.gold;
+  }
+
+  async spendGold(amount, reason) {
+    const cost = Math.floor(Number(amount) || 0);
+    if (cost <= 0) return { ok: false, error: 'Geçersiz tutar.' };
+    const economy = this.economy || (this.economy = { gold: 0, gems: 0, level: 1, xp: 0, items: [] });
+    if (Number(economy.gold || 0) < cost) return { ok: false, error: 'Yetersiz bakiye.' };
+    economy.gold = Number(economy.gold || 0) - cost;
+    return { ok: true, balance: economy.gold, reason: reason || 'spend' };
   }
 
   denyReason(action) {

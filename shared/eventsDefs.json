@@ -1,0 +1,75 @@
+{
+  "firstJoin": {
+    "id": "controls",
+    "kind": "notice",
+    "title": "Hoş geldin!",
+    "text": "W A S D ile hareket et, shift ile koş",
+    "delayMs": 500,
+    "durationMs": 8000
+  },
+  "firstChopHint": {
+    "id": "firstChopHint",
+    "kind": "goal",
+    "title": "İlk Görev",
+    "text": "Ağaç kırarak bi başlangıç yapabilirsin!",
+    "delayMs": 15000
+  },
+  "achievementNotice": {
+    "kind": "notice",
+    "durationMs": 7500
+  },
+  "death": {
+    "id": "death",
+    "kind": "notice",
+    "title": "Vefat Ettin",
+    "text": "Envanterinin yarısı yere düştü.",
+    "durationMs": 7000
+  },
+  "placeWater": {
+    "id": "placeWater",
+    "kind": "notice",
+    "text": "Suyun üstüne bir şey koyamazsın.",
+    "durationMs": 3500
+  },
+  "levelUp": {
+    "kind": "notice",
+    "title": "Seviye Atladın!",
+    "text": "Yeni seviye: {level}",
+    "durationMs": 6000
+  },
+  "nightFalls": {
+    "id": "nightFalls",
+    "kind": "notice",
+    "title": "Gece Çöktü",
+    "text": "Canavarlar uyanıyor; kamp ateşi ve meşale ışığında kal.",
+    "durationMs": 5500
+  },
+  "dayBreaks": {
+    "id": "dayBreaks",
+    "kind": "notice",
+    "title": "Gün Ağardı",
+    "text": "Güneş yüzünü gösterdi. Toplama ve üretim zamanı!",
+    "durationMs": 5000
+  },
+  "fishNoWater": {
+    "id": "fishNoWater",
+    "kind": "notice",
+    "title": "Olta",
+    "text": "Balık tutmak için su kenarına yaklaş.",
+    "durationMs": 3000
+  },
+  "fishCaught": {
+    "id": "fishCaught",
+    "kind": "notice",
+    "title": "Balık Tuttun!",
+    "text": "{item} yakaladın.",
+    "durationMs": 3500
+  },
+  "goldGained": {
+    "id": "goldGained",
+    "kind": "notice",
+    "title": "Altın Kazandın!",
+    "text": "+{amount} altın (Dükkandan harcayabilirsin)",
+    "durationMs": 2400
+  }
+}

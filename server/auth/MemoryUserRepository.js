@@ -18,6 +18,9 @@ class MemoryUserRepository {
     this.transactions = [];
     // Kayitli oyuncunun son konum/can durumu (sunucuya ozel, misafirler haric).
     this.playerStates = new Map();
+    // Kalici dunya durumu (kesilen nesneler + yerdeki esyalar + konan nesneler).
+    this.worldState = { removed: [], drops: [], placed: [], dropSeq: 0, placedSeq: 0 };
+    this.achievements = new Map(); // userId -> string[]
   }
 
   _public(user) { return user ? { ...user } : null; }
@@ -129,10 +132,12 @@ class MemoryUserRepository {
     return { ok: true, balance: user[currency] };
   }
 
-  async addXp(userId, amount) {
+  async addXp(userId, amount, xpPerLevel = 100) {
     const user = this.usersById.get(String(userId));
     if (!user) return null;
+    const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
     user.xp += Math.max(0, Math.floor(Number(amount) || 0));
+    user.level = Math.max(1, Math.floor(user.xp / perLevel) + 1);
     return { level: user.level, xp: user.xp };
   }
 
@@ -170,6 +175,52 @@ class MemoryUserRepository {
       maxHealth: Number(state.maxHealth),
       char: Number(state.char) || user.char || 1
     });
+    return true;
+  }
+
+  // --- Başarımlar ---------------------------------------------------------
+  async readAchievements(userId) {
+    const list = this.achievements.get(String(userId));
+    return Array.isArray(list) ? list.slice() : [];
+  }
+
+  async saveAchievements(userId, ids) {
+    if (!this.usersById.get(String(userId))) return false;
+    this.achievements.set(String(userId), Array.isArray(ids) ? ids.slice() : []);
+    return true;
+  }
+
+  // --- Kalıcı dünya durumu ------------------------------------------------
+  async loadWorldState() {
+    return {
+      removed: Array.isArray(this.worldState.removed)
+        ? this.worldState.removed.map((item) => ({ ...item }))
+        : [],
+      drops: Array.isArray(this.worldState.drops)
+        ? this.worldState.drops.map((item) => ({ ...item }))
+        : [],
+      placed: Array.isArray(this.worldState.placed)
+        ? this.worldState.placed.map((item) => ({ ...item }))
+        : [],
+      dropSeq: Number(this.worldState.dropSeq) || 0,
+      placedSeq: Number(this.worldState.placedSeq) || 0
+    };
+  }
+
+  async saveWorldState(state) {
+    if (!state) return false;
+    this.worldState = {
+      removed: Array.isArray(state.removed) ? state.removed.map((item) => ({ ...item })) : [],
+      drops: Array.isArray(state.drops) ? state.drops.map((item) => ({ ...item })) : [],
+      placed: Array.isArray(state.placed) ? state.placed.map((item) => ({ ...item })) : [],
+      dropSeq: Math.max(0, Math.floor(Number(state.dropSeq) || 0)),
+      placedSeq: Math.max(0, Math.floor(Number(state.placedSeq) || 0))
+    };
+    return true;
+  }
+
+  async resetWorldState() {
+    this.worldState = { removed: [], drops: [], placed: [], dropSeq: 0, placedSeq: 0 };
     return true;
   }
 

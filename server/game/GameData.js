@@ -22,6 +22,37 @@ const combat = readSharedJson('combatDefs.json', {
   effects: {}
 });
 const animations = readSharedJson('animationsDefs.json', {});
+const events = readSharedJson('eventsDefs.json', {
+  firstJoin: {
+    id: 'controls',
+    kind: 'notice',
+    text: 'W A S D ile hareket et, shift ile koş',
+    delayMs: 500,
+    durationMs: 8000
+  },
+  firstChopHint: {
+    id: 'firstChopHint',
+    kind: 'goal',
+    text: 'Ağaç kırarak bi başlangıç yapabilirsin!',
+    delayMs: 15000
+  },
+  achievementNotice: { kind: 'notice', durationMs: 7500 }
+});
+const achievements = readSharedJson('achievements.json', { achievements: [] });
+const progression = readSharedJson('progression.json', {
+  xpPerLevel: 100,
+  xp: { chopTree: 4, chopLog: 2, pick: 1, craft: 6, killEnemy: 12, killPlayer: 20, achievement: 25, fish: 3 }
+});
+const fishing = readSharedJson('fishingDefs.json', {
+  cooldownMs: 3500,
+  range: 96,
+  requiresItem: 'fishing_rod',
+  pool: [
+    { itemId: 'fish', weight: 70, count: 1 },
+    { itemId: 'rare_fish', weight: 20, count: 1 }
+  ]
+});
+const shop = readSharedJson('shopDefs.json', { items: [] });
 
 const objects = data.objects || {};
 const stats = data.stats || [];
@@ -48,6 +79,46 @@ function combatDefs() {
 
 function animationsDefs() {
   return animations;
+}
+
+function eventsDefs() {
+  return events;
+}
+
+function achievementsDefs() {
+  return achievements;
+}
+
+function progressionDefs() {
+  return progression;
+}
+
+function fishingDefs() {
+  return fishing;
+}
+
+function shopDefs() {
+  const items = Array.isArray(shop.items) ? shop.items : [];
+  return items
+    .filter((entry) => entry && typeof entry.id === 'string' && typeof entry.itemId === 'string'
+      && objects[entry.itemId] && Number(entry.price) > 0)
+    .map((entry) => ({
+      id: entry.id,
+      itemId: entry.itemId,
+      count: Math.max(1, Math.floor(Number(entry.count) || 1)),
+      price: Math.max(1, Math.floor(Number(entry.price) || 1))
+    }));
+}
+
+function shopSellDefs() {
+  const items = Array.isArray(shop.sell) ? shop.sell : [];
+  return items
+    .filter((entry) => entry && typeof entry.itemId === 'string'
+      && objects[entry.itemId] && Number(entry.price) > 0)
+    .map((entry) => ({
+      itemId: entry.itemId,
+      price: Math.max(1, Math.floor(Number(entry.price) || 1))
+    }));
 }
 
 // Sayaç tanımları JSON'dan gelir: hangi kaynak hangi sayacı artırır?
@@ -156,6 +227,12 @@ module.exports = {
   enemyNames,
   combatDefs,
   animationsDefs,
+  eventsDefs,
+  achievementsDefs,
+  progressionDefs,
+  fishingDefs,
+  shopDefs,
+  shopSellDefs,
   typeOfItem,
   removableIds,
   isKnownItem,

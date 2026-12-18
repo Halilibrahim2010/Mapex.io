@@ -13,6 +13,26 @@
 export const TELEPORT_BESIDE_OFFSET = 48;
 export const SPAWN_NEAR_OFFSET_X = 40;
 export const MAX_SPAWN_COUNT = 100;
+export const DEFAULT_TILE_SIZE = 32;
+
+// HUD/menu koordinatlari karo birimidir (1 karo = tileSize dunya pikseli).
+// Ekranda Y ekseni ters gorunur: dunya y = -karoY * tileSize.
+export function tileToWorld(tileX, tileY, tileSize = DEFAULT_TILE_SIZE) {
+  const size = Number(tileSize) > 0 ? Number(tileSize) : DEFAULT_TILE_SIZE;
+  return {
+    x: Number(tileX) * size,
+    y: -Number(tileY) * size
+  };
+}
+
+// Dunya pikselini HUD'da gosterilen karo koordinatina cevirir (MainScene ile
+// ayni yuvarlama: x = round(worldX / tileSize), y = round(-worldY / tileSize)).
+export function worldToTile(worldX, worldY, tileSize = DEFAULT_TILE_SIZE) {
+  const size = Number(tileSize) > 0 ? Number(tileSize) : DEFAULT_TILE_SIZE;
+  const x = Math.round((Number(worldX) || 0) / size);
+  const y = Math.round(-(Number(worldY) || 0) / size);
+  return { x: x === 0 ? 0 : x, y: y === 0 ? 0 : y };
+}
 
 export const TIME_PRESETS = {
   day: { hour: 8, minute: 0, label: 'gunduz' },
@@ -111,7 +131,7 @@ const SPECS = {
       client: '/tp [isim] <x> <y> | /tp [isim] <hedef_oyuncu>',
       server: '/tp <isim> <x> <y> | /tp <isim> <hedef_oyuncu>'
     },
-    desc: 'Oyuncuyu koordinata veya baska oyuncunun yanina isinlar.'
+    desc: 'Oyuncuyu HUD karo koordinatina (x y) veya baska oyuncunun yanina isinlar.'
   },
   spawn: {
     contexts: ['client', 'server'],
@@ -120,7 +140,54 @@ const SPECS = {
       client: '/spawn <yaratik_tipi> [adet] [x] [y]',
       server: '/spawn <yaratik_tipi> [adet] [x] [y]'
     },
-    desc: 'Yaratik dogurur (varsayilan adet 1).'
+    desc: 'Yaratik dogurur (varsayilan adet 1; x y karo koordinatidir).'
+  },
+  who: {
+    contexts: ['client', 'server'],
+    usage: { client: '/who', server: '/who' },
+    desc: 'Sunucudaki cevrimici oyunculari listeler.'
+  },
+  where: {
+    contexts: ['client', 'server'],
+    usage: {
+      client: '/where [isim]',
+      server: '/where <isim>'
+    },
+    desc: 'Oyuncunun HUD karo koordinatini gosterir.'
+  },
+  stats: {
+    contexts: ['client', 'server'],
+    usage: {
+      client: '/stats [isim]',
+      server: '/stats <isim>'
+    },
+    desc: 'Oyuncunun toplama istatistiklerini ve basarim sayisini gosterir.'
+  },
+  achievements: {
+    contexts: ['client', 'server'],
+    usage: {
+      client: '/achievements',
+      server: '/achievements <isim>'
+    },
+    desc: 'Basarimlari ve acilip acilmadigini listeler.'
+  },
+  roll: {
+    contexts: ['client', 'server'],
+    usage: {
+      client: '/roll [en fazla]',
+      server: '/roll [en fazla]'
+    },
+    desc: '1 ile verilen sayi (varsayilan 100) arasinda zar atar.'
+  },
+  top: {
+    contexts: ['client', 'server'],
+    usage: { client: '/top', server: '/top' },
+    desc: 'Cevrimici oyunculari seviyeye ve deneyime gore siralar.'
+  },
+  'reset-server': {
+    contexts: ['server'],
+    usage: { server: '/reset-server' },
+    desc: 'Dunyayi, kalici dunya verisini ve yetki listesini sifirlar (15 sn icinde ikinci onay).'
   }
 };
 
@@ -307,6 +374,15 @@ function parseHpCommand(args, context) {
     return { targetName: args[0], amount };
   }
   return { error: usage() };
+}
+
+function parseOptionalTargetCommand(name, args, context) {
+  if (args.length === 0) {
+    if (context === 'client') return { targetName: null };
+    return { error: usageError(name, context, 'Oyuncu adi gerekli.') };
+  }
+  if (args.length === 1) return { targetName: args[0] };
+  return { error: usageError(name, context) };
 }
 
 function parseHealCommand(args, context) {
@@ -511,9 +587,30 @@ export function parseCommand(text, options = {}) {
     };
   }
   const base = { isCommand: true, ok: true, name, args, context };
-  if (name === 'help' || name === 'exit') {
+  if (name === 'help' || name === 'exit' || name === 'reset-server' || name === 'who' || name === 'top') {
     if (args.length) return { ...base, ok: false, error: usageError(name, context) };
     return base;
+  }
+  if (name === 'roll') {
+    if (args.length === 0) return { ...base, max: 100 };
+    if (args.length === 1) {
+      const max = parsePositiveInt(args[0], 1000000);
+      if (max === null) return { ...base, ok: false, error: usageError('roll', context) };
+      return { ...base, max };
+    }
+    return { ...base, ok: false, error: usageError('roll', context) };
+  }
+  if (name === 'achievements') {
+    if (args.length === 0) {
+      if (context === 'client') return { ...base, targetName: null };
+      return { ...base, ok: false, error: usageError('achievements', context, 'Oyuncu adi gerekli.') };
+    }
+    if (args.length === 1) return { ...base, targetName: args[0] };
+    return { ...base, ok: false, error: usageError('achievements', context) };
+  }
+  if (name === 'where' || name === 'stats') {
+    const parsed = parseOptionalTargetCommand(name, args, context);
+    return parsed.error ? { ...base, ok: false, error: parsed.error } : { ...base, ...parsed };
   }
   if (name === 'op') {
     if (args.length !== 1) return { ...base, ok: false, error: usageError('op', context) };

@@ -53,9 +53,8 @@ class InventoryStore {
     const trackerId = this.stats.idOf(socketId);
     if (!trackerId || !GameData.isKnownItem(itemId)) return null;
     const result = GameData.addToInventory(this.of(trackerId), itemId, 1);
-    if (result.added === 0) return this.snapshot(trackerId);
-    this._creditResource(trackerId, itemId, result.added);
-    return this.snapshot(trackerId);
+    if (result.added > 0) this._creditResource(trackerId, itemId, result.added);
+    return { snapshot: this.snapshot(trackerId), added: result.added };
   }
 
   // Komutla eşya verme: hedefin envanterine ekler ve güncel snapshot döndürür.
@@ -103,13 +102,32 @@ class InventoryStore {
       const count = min + Math.floor(Math.random() * (max - min + 1));
       for (let i = 0; i < count; i++) drops.push(this._pushDrop(drop.itemId, ox, oy));
     }
+    // Ekstra ganimet (ör. erzak sandığı): "loot" listesi de yere serpilir.
+    if (def && Array.isArray(def.loot) && def.loot.length) {
+      drops.push(...this.dropLoot(ox, oy, def.loot));
+    }
 
     // Nesne zaten başka istemci tarafından kaldırılmışsa düşenleri yine de ver.
     const removed = this.gameWorld.remove(kind, id);
     if (!removed && drops.length === 0) return null;
     // Sayaç yalnızca gerçekten kırıldığında artar (çift sayım olmaz).
     if (removed) this._creditSource(trackerId, kind, 1);
-    return { drops };
+    return { drops, removed, kind };
+  }
+
+  // Düşman ödülü: enemiesDefs.json'daki "loot" listesine göre yere eşya serper.
+  dropLoot(x, y, lootList) {
+    const drops = [];
+    for (const loot of lootList || []) {
+      if (!loot || !GameData.isDefinedItem(loot.itemId)) continue;
+      const min = Math.max(1, Math.floor(Number(loot.count) || 1));
+      const max = Math.max(min, Math.floor(Number(loot.countMax) || min));
+      const count = min + Math.floor(Math.random() * (max - min + 1));
+      for (let i = 0; i < count; i++) {
+        drops.push(this._pushDrop(loot.itemId, x, y));
+      }
+    }
+    return drops;
   }
 
   // Yere eşya bırakma: envanterden düşer, dünya drop listesine eklenir.
@@ -132,6 +150,189 @@ class InventoryStore {
     this.gameWorld.drops.push(drop);
     while (this.gameWorld.drops.length > MAX_DROPS) this.gameWorld.drops.shift();
     return drop;
+  }
+
+  // Ölüm: envanterdeki her yığının yarısı yere düşer, kalan yarısı kaybolur.
+  // Tek adetli (tek sayı) yığınlarda artan 1 eşya %50 düşer, %50 yok olur.
+  dropOnDeath(socketId, x, y) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return null;
+    const inv = this.of(trackerId);
+    const drops = [];
+    const px = Number(x) || 0;
+    const py = Number(y) || 0;
+    for (let i = 0; i < inv.slots.length; i++) {
+      const slot = inv.slots[i];
+      if (!slot || !slot.itemId || slot.count <= 0) continue;
+      const count = Math.floor(slot.count);
+      let dropCount = Math.floor(count / 2);
+      if (count % 2 === 1 && Math.random() < 0.5) dropCount += 1;
+      inv.slots[i] = null;
+      for (let n = 0; n < dropCount; n++) {
+        drops.push(this._pushDrop(slot.itemId, px, py));
+      }
+    }
+    return { drops, snapshot: this.snapshot(trackerId) };
+  }
+
+  // Tüketilebilir eşya (ör. çilek): envanterden 1 adet düşer, tanımdaki
+  // "consume" bloğundaki can/enerji kazancı çağıran tarafından uygulanır.
+  consume(socketId, itemId) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !GameData.isDefinedItem(itemId)) return null;
+    const def = GameData.def(itemId);
+    if (!def || !def.consume) return null;
+    const inv = this.of(trackerId);
+    const result = GameData.removeFromInventory(inv, itemId, 1);
+    if (result.removed < 1) return null;
+    return { itemId, consume: def.consume, snapshot: this.snapshot(trackerId) };
+  }
+
+  // Balık tutma: olta envanterde olmalı; fishingDefs.json havuzundan ağırlıklı
+  // rastgele bir av seçilip envantere eklenir.
+  fish(socketId, defs) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return null;
+    const inv = this.of(trackerId);
+    const cfg = defs || {};
+    const requires = cfg.requiresItem;
+    if (requires && !inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0)) {
+      return null;
+    }
+    const pool = (cfg.pool || []).filter((entry) =>
+      entry && entry.itemId && GameData.isDefinedItem(entry.itemId) && Number(entry.weight) > 0);
+    const total = pool.reduce((sum, entry) => sum + Number(entry.weight), 0);
+    if (!pool.length || total <= 0) return null;
+    let roll = Math.random() * total;
+    let chosen = pool[pool.length - 1];
+    for (const entry of pool) {
+      roll -= Number(entry.weight);
+      if (roll < 0) { chosen = entry; break; }
+    }
+    const count = Math.max(1, Math.floor(Number(chosen.count) || 1));
+    const added = GameData.addToInventory(inv, chosen.itemId, count);
+    if (added.added <= 0) return null;
+    return { itemId: chosen.itemId, count: added.added, snapshot: this.snapshot(trackerId) };
+  }
+
+  // Envanterden belirtilen adette eşya çıkarır (dükkana satış vb.).
+  // Yığınlar sırayla eksiltilir; yetersizse hiçbir şey değiştirilmez.
+  removeItem(socketId, itemId, count = 1) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !GameData.isDefinedItem(itemId)) return null;
+    const inv = this.of(trackerId);
+    if (!inv) return null;
+    const want = Math.max(1, Math.floor(Number(count) || 1));
+    let have = 0;
+    for (const slot of inv.slots) {
+      if (slot && slot.itemId === itemId && slot.count > 0) have += slot.count;
+    }
+    if (have < want) return null;
+    let remaining = want;
+    for (let i = 0; i < inv.slots.length && remaining > 0; i++) {
+      const slot = inv.slots[i];
+      if (!slot || slot.itemId !== itemId || slot.count <= 0) continue;
+      const take = Math.min(remaining, slot.count);
+      slot.count -= take;
+      remaining -= take;
+      if (slot.count <= 0) inv.slots[i] = null;
+    }
+    return { removed: want, snapshot: this.snapshot(trackerId) };
+  }
+
+  // Envanteri sıralar: türe, sonra tanım adına göre; boşluklar sona.
+  sortInventory(socketId) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return null;
+    const inv = this.of(trackerId);
+    const rankOf = (slot) => {
+      const def = GameData.def(slot.itemId) || {};
+      const kindOrder = { resource: 0, harvestable: 1, obstacle: 2, decor: 3 };
+      const kindRank = Object.prototype.hasOwnProperty.call(kindOrder, def.kind) ? kindOrder[def.kind] : 4;
+      return { kindRank, name: String(def.name || slot.itemId || '') };
+    };
+    const filled = inv.slots.filter((slot) => slot && slot.itemId && slot.count > 0);
+    filled.sort((a, b) => {
+      const ra = rankOf(a);
+      const rb = rankOf(b);
+      if (ra.kindRank !== rb.kindRank) return ra.kindRank - rb.kindRank;
+      const byName = ra.name.localeCompare(rb.name, 'tr');
+      if (byName !== 0) return byName;
+      return (b.count || 0) - (a.count || 0);
+    });
+    inv.slots = inv.slots.map((_, index) => filled[index] || null);
+    return this.snapshot(trackerId);
+  }
+
+  // Sandık benzeri depolama: envanterdeki bir yığını sandığa taşır.
+  chestStore(socketId, chest, slotIndex) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !chest || !Array.isArray(chest.items)) return null;
+    const index = Math.floor(Number(slotIndex));
+    const inv = this.of(trackerId);
+    if (!Number.isInteger(index) || index < 0 || index >= inv.slots.length) return null;
+    const slot = inv.slots[index];
+    if (!slot || !slot.itemId || slot.count <= 0) return null;
+    const result = GameData.addToInventory({ slots: chest.items }, slot.itemId, slot.count);
+    if (result.added <= 0) return null;
+    const remaining = slot.count - result.added;
+    if (remaining > 0) slot.count = remaining;
+    else inv.slots[index] = null;
+    return { slots: chest.items, snapshot: this.snapshot(trackerId) };
+  }
+
+  // Sandıktaki bir yığını envantere geri alır.
+  chestTake(socketId, chest, slotIndex) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !chest || !Array.isArray(chest.items)) return null;
+    const index = Math.floor(Number(slotIndex));
+    if (!Number.isInteger(index) || index < 0 || index >= chest.items.length) return null;
+    const slot = chest.items[index];
+    if (!slot || !slot.itemId || slot.count <= 0) return null;
+    const inv = this.of(trackerId);
+    const result = GameData.addToInventory(inv, slot.itemId, slot.count);
+    if (result.added <= 0) return null;
+    const remaining = slot.count - result.added;
+    if (remaining > 0) slot.count = remaining;
+    else chest.items[index] = null;
+    return { slots: chest.items, snapshot: this.snapshot(trackerId) };
+  }
+
+  // Yere nesne koyma (ör. kamp ateşi): envanterden 1 adet düşer, dünyaya eklenir.
+  placeItem(socketId, itemId, x, y) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !GameData.isDefinedItem(itemId)) return null;
+    const def = GameData.def(itemId);
+    if (!def || !def.placeable) return null;
+    if (!this.gameWorld || typeof this.gameWorld.addPlaced !== 'function') return null;
+    const inv = this.of(trackerId);
+    const result = GameData.removeFromInventory(inv, itemId, 1);
+    if (result.removed < 1) return null;
+    const placed = this.gameWorld.addPlaced(itemId, x, y);
+    return { placed, snapshot: this.snapshot(trackerId) };
+  }
+
+  // Yere konan nesneyi geri al: dünyadan silinir, envantere döner.
+  removePlaced(socketId, id) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !this.gameWorld || typeof this.gameWorld.removePlaced !== 'function') return null;
+    const index = this.gameWorld.placed.findIndex((item) => item.id === id);
+    if (index === -1) return null;
+    const placed = this.gameWorld.placed[index];
+    const inv = this.of(trackerId);
+    const addResult = GameData.addToInventory(inv, placed.itemId, 1);
+    if (addResult.added < 1) return { full: true, snapshot: this.snapshot(trackerId) };
+    this.gameWorld.placed.splice(index, 1);
+    return { placed, snapshot: this.snapshot(trackerId) };
+  }
+
+  restoreDropSeq(seq) {
+    const value = Math.max(0, Math.floor(Number(seq) || 0));
+    if (value > this.dropSeq) this.dropSeq = value;
+  }
+
+  resetDrops() {
+    this.dropSeq = 0;
   }
 
   // Yerdeki eşyayı al: dünyadan silinir, envantere girer.

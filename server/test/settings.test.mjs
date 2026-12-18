@@ -184,7 +184,7 @@ scenePointerUp();
 
 // Tuş atama: butona tıkla, sonra yeni tuşa bas.
 const keyButtons = created.rects.filter((r) => r.w === 70 && r.h === 30);
-check('alti tus butonu var (4 oyun + 2 sohbet)', keyButtons.length === 6, keyButtons.length);
+check('dokuz tus butonu var (7 oyun + 2 sohbet)', keyButtons.length === 9, keyButtons.length);
 
 // Sohbet kısayolları varsayılan ENTER olarak panelde görünür.
 const enterLabels = created.texts.filter((t) => t.text === 'ENTER');

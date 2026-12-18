@@ -137,10 +137,16 @@ class PrismaUserRepository {
     });
   }
 
-  async addXp(userId, amount) {
+  async addXp(userId, amount, xpPerLevel = 100) {
     const gain = Math.max(0, Math.floor(Number(amount) || 0));
+    const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
+    // PostgreSQL UPDATE'de tüm sağ taraflar eski satır değerini okur:
+    // seviye hesabı xp + gain üzerinden tek ifadede yapılır.
     const rows = await this.db.$queryRaw`
-      UPDATE user_progress SET xp = xp + ${gain}, updated_at = now()
+      UPDATE user_progress
+      SET xp = xp + ${gain},
+          level = GREATEST(1, floor((xp + ${gain}) / ${perLevel}) + 1),
+          updated_at = now()
       WHERE user_id = ${userId}::uuid RETURNING level, xp`;
     return rows[0] ? { level: Number(rows[0].level), xp: Number(rows[0].xp) } : null;
   }
@@ -205,6 +211,77 @@ class PrismaUserRepository {
         max_health = EXCLUDED.max_health,
         char_id = EXCLUDED.char_id,
         updated_at = now()`;
+    return true;
+  }
+
+  // --- Başarımlar ---------------------------------------------------------
+  async readAchievements(userId) {
+    if (!userId) return [];
+    const rows = await this.db.$queryRaw`
+      SELECT achievements FROM user_progress WHERE user_id = ${userId}::uuid LIMIT 1`;
+    const value = rows[0] ? rows[0].achievements : [];
+    if (Array.isArray(value)) return value.slice();
+    if (typeof value === 'string') {
+      try {
+        const parsed = JSON.parse(value);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (error) {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  async saveAchievements(userId, ids) {
+    if (!userId) return false;
+    const list = Array.isArray(ids) ? ids : [];
+    await this.db.$executeRaw`
+      INSERT INTO user_progress (user_id, level, xp, achievements, updated_at)
+      VALUES (${userId}::uuid, 1, 0, ${JSON.stringify(list)}::jsonb, now())
+      ON CONFLICT (user_id) DO UPDATE SET
+        achievements = EXCLUDED.achievements,
+        updated_at = now()`;
+    return true;
+  }
+
+  // --- Kalıcı dünya durumu ------------------------------------------------
+  async loadWorldState() {
+    const rows = await this.db.$queryRaw`
+      SELECT removed, drops, placed, drop_seq AS "dropSeq", placed_seq AS "placedSeq"
+      FROM world_state WHERE id = 1 LIMIT 1`;
+    const row = rows[0];
+    if (!row) return { removed: [], drops: [], placed: [], dropSeq: 0, placedSeq: 0 };
+    return {
+      removed: parseJsonArray(row.removed),
+      drops: parseJsonArray(row.drops),
+      placed: parseJsonArray(row.placed),
+      dropSeq: Math.max(0, Number(row.dropSeq) || 0),
+      placedSeq: Math.max(0, Number(row.placedSeq) || 0)
+    };
+  }
+
+  async saveWorldState(state) {
+    if (!state) return false;
+    const removed = JSON.stringify(Array.isArray(state.removed) ? state.removed : []);
+    const drops = JSON.stringify(Array.isArray(state.drops) ? state.drops : []);
+    const placed = JSON.stringify(Array.isArray(state.placed) ? state.placed : []);
+    const dropSeq = Math.max(0, Math.floor(Number(state.dropSeq) || 0));
+    const placedSeq = Math.max(0, Math.floor(Number(state.placedSeq) || 0));
+    await this.db.$executeRaw`
+      INSERT INTO world_state (id, removed, drops, placed, drop_seq, placed_seq, updated_at)
+      VALUES (1, ${removed}::jsonb, ${drops}::jsonb, ${placed}::jsonb, ${dropSeq}, ${placedSeq}, now())
+      ON CONFLICT (id) DO UPDATE SET
+        removed = EXCLUDED.removed,
+        drops = EXCLUDED.drops,
+        placed = EXCLUDED.placed,
+        drop_seq = EXCLUDED.drop_seq,
+        placed_seq = EXCLUDED.placed_seq,
+        updated_at = now()`;
+    return true;
+  }
+
+  async resetWorldState() {
+    await this.db.$executeRaw`DELETE FROM world_state WHERE id = 1`;
     return true;
   }
 
@@ -276,6 +353,19 @@ class PrismaUserRepository {
       return { ok: true, remaining };
     });
   }
+}
+
+function parseJsonArray(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      return [];
+    }
+  }
+  return [];
 }
 
 // BigInt alanlarını JS number'a çevirir (istemciye giden veri saf JSON olsun).

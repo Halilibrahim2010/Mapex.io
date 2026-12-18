@@ -218,6 +218,19 @@ export class ObjectLayer {
     this.lights.delete(id);
   }
 
+  // /reset-server sonrası: tüm görsel kayıtları ve kütük kalıntılarını temizle,
+  // chunk önbelleğini sıfırla ki bir sonraki karede dünya yeniden kurulsun.
+  reset() {
+    for (const [id, record] of Array.from(this.records)) this._destroy(id, record);
+    for (const stump of this.stumps) {
+      if (stump.sprite) stump.sprite.destroy();
+      if (stump.shadow) stump.shadow.destroy();
+    }
+    this.stumps = [];
+    this._lastX = null;
+    this._lastY = null;
+  }
+
   get(id) {
     return this.records.get(id) || null;
   }

@@ -15,9 +15,11 @@ const { ChatStore } = require('./ChatStore');
 const DebugCommands = require('./DebugCommands');
 const { SessionFactory } = require('../auth/SessionFactory');
 const { AdminStore } = require('./AdminStore');
+const { AchievementSystem } = require('./AchievementSystem');
 
 function attachSocketHandlers(io, world, store, clock, players, authLayer, adminStoreInput) {
   const adminStore = adminStoreInput || new AdminStore();
+  const repository = (authLayer && authLayer.repository) || null;
   // Sohbet tek bir depoda tutulur: sunucu geçmişin ve doğrulamanın sahibidir.
   const chat = new ChatStore();
   // Debug komutlarinin durumu sunucuda yasanir (hitbox/grid/ray/ai):
@@ -28,6 +30,218 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     || new SessionFactory({ auth: null, repository: null }).useDefaults();
   // socket.id -> UserSession
   const sessionOf = new Map();
+  // Bu sunucu çalışmasında görülen envanter anahtarları: kontrolleri anlatan
+  // ilk giriş etkinliği yalnızca ilk bağlantıda gösterilir.
+  const knownKeys = new Set();
+  // Başarım takibi (sunucu yetkili) ve ölüm tekrarını önleyen küme.
+  const achievements = new AchievementSystem();
+  const deadPlayers = new Set();
+  // Tüketilebilir eşya (çilek vb.) için oyuncu başına son kullanım zamanı.
+  const lastConsumeAt = new Map();
+  const lastFishAt = new Map();
+
+  // --- Kalıcı dünya köprüsü ------------------------------------------------
+  // Kesilen nesneler ve yerdeki eşyalar veritabanına (varsa) sırayla yazılır.
+  let worldWriteChain = Promise.resolve();
+  function worldPersistPayload() {
+    const data = world.persistenceState
+      ? world.persistenceState()
+      : { removed: [], drops: world.drops || [], placed: world.placed || [], placedSeq: world.placedSeq || 0 };
+    return {
+      removed: data.removed || [],
+      drops: data.drops || [],
+      placed: data.placed || [],
+      dropSeq: Number(store.dropSeq) || 0,
+      placedSeq: Number(data.placedSeq) || Number(world.placedSeq) || 0
+    };
+  }
+  function persistWorldNow() {
+    if (!repository || typeof repository.saveWorldState !== 'function') return Promise.resolve();
+    const payload = worldPersistPayload();
+    worldWriteChain = worldWriteChain
+      .then(() => repository.saveWorldState(payload))
+      .catch((error) => console.warn('[world] dünya durumu yazılamadı:', error.message));
+    return worldWriteChain;
+  }
+  const worldLoadPromise = repository && typeof repository.loadWorldState === 'function'
+    ? Promise.resolve(repository.loadWorldState())
+      .then((state) => {
+        if (!state) return null;
+        if (world.restorePersisted) world.restorePersisted(state);
+        if (store.restoreDropSeq) store.restoreDropSeq(state.dropSeq);
+        return state;
+      })
+      .catch((error) => {
+        console.warn('[world] kayıtlı dünya durumu okunamadı:', error.message);
+        return null;
+      })
+    : Promise.resolve(null);
+
+  function emitSessionState(socket, session) {
+    if (!socket || !session) return;
+    socket.emit('sessionState', {
+      ...session.describe(),
+      isAuthenticated: session.isAuthenticated,
+      capabilities: session.capabilities,
+      economy: session.snapshot(),
+      achievements: Array.isArray(session.achievements) ? session.achievements.slice() : []
+    });
+  }
+
+  // Deneyim puanı: seviye atlanırsa istemciye levelUp + oturum güncellemesi.
+  async function grantXp(socketId, reasonKey) {
+    const session = socketOf(socketId);
+    if (!session || typeof session.addXp !== 'function') return;
+    const progression = GameData.progressionDefs() || {};
+    const table = progression.xp || {};
+    const amount = Number(table[reasonKey]);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const perLevel = Number(progression.xpPerLevel) > 0 ? Number(progression.xpPerLevel) : 100;
+    try {
+      const result = await session.addXp(amount, reasonKey, perLevel);
+      const sock = socketById(socketId);
+      if (!sock || !result || !result.ok) return;
+      emitSessionState(sock, session);
+      if (result.leveledUp) {
+        // Her yeni seviye kalıcı can ve enerji tavanı kazandırır (progression.json).
+        const per = progression.perLevel || {};
+        const player = players.get(socketId);
+        if (player) {
+          const previousApplied = Math.max(1, Number(player.levelApplied) || 1);
+          const newLevel = Math.max(previousApplied, Number(result.levels || result.level) || previousApplied);
+          const gained = newLevel - previousApplied;
+          player.levelApplied = newLevel;
+          if (gained > 0) {
+            const hpBonus = Math.max(0, Number(per.maxHealth) || 0) * gained;
+            const enBonus = Math.max(0, Number(per.maxEnergy) || 0) * gained;
+            if (hpBonus > 0) {
+              const oldMax = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+              player.maxHealth = oldMax + hpBonus;
+              const health = Number.isFinite(Number(player.health))
+                ? Math.min(player.maxHealth, Number(player.health) + hpBonus)
+                : player.maxHealth;
+              players.setHealth(socketId, health, player.maxHealth);
+              if (io && typeof io.emit === 'function') {
+                io.emit('playerHealthUpdate', {
+                  id: socketId,
+                  health: player.health,
+                  maxHealth: player.maxHealth
+                });
+              }
+            }
+            if (enBonus > 0) {
+              const oldMaxEnergy = Number(player.maxEnergy) > 0 ? Number(player.maxEnergy) : 100;
+              player.maxEnergy = oldMaxEnergy + enBonus;
+              player.energy = Math.min(player.maxEnergy, (Number(player.energy) || oldMaxEnergy) + enBonus);
+            }
+            persistPlayerStateNow(socketId, player);
+          }
+        }
+        const leveledPlayer = players.get(socketId);
+        sock.emit('levelUp', {
+          level: result.levels || result.level,
+          xp: result.xp,
+          reason: reasonKey,
+          economy: session.snapshot(),
+          maxHealth: leveledPlayer ? leveledPlayer.maxHealth : undefined,
+          maxEnergy: leveledPlayer ? leveledPlayer.maxEnergy : undefined
+        });
+      }
+    } catch (error) {
+      console.warn('[xp] deneyim eklenemedi:', error.message);
+    }
+  }
+
+  function socketOf(socketId) {
+    return sessionOf.get(socketId) || null;
+  }
+
+  function socketById(socketId) {
+    if (!io || !io.sockets || !io.sockets.sockets) return null;
+    return io.sockets.sockets.get(socketId) || null;
+  }
+
+  // Altın ödülü (ör. düşman öldürme): oturuma ekle, HUD'u güncelle, bildir.
+  async function grantGold(socketId, amount, reason) {
+    const session = sessionOf.get(socketId);
+    const gold = Math.max(0, Math.floor(Number(amount) || 0));
+    if (!session || gold <= 0 || typeof session.addGold !== 'function') return;
+    try {
+      await session.addGold(gold, reason || 'reward');
+    } catch (error) {
+      console.warn('[gold] altın eklenemedi:', error.message);
+      return;
+    }
+    const sock = socketById(socketId);
+    if (!sock) return;
+    emitSessionState(sock, session);
+    sock.emit('goldGained', { amount: gold, reason: reason || 'reward', economy: session.snapshot() });
+  }
+
+  // Başarım açıldığında: altına ekle, kalıcı kaydet, istemciye bildir.
+  async function grantAchievement(socketId, def) {
+    const session = sessionOf.get(socketId);
+    if (!session) return;
+    const unlocked = Array.isArray(session.achievements) ? session.achievements.slice() : [];
+    if (!unlocked.includes(def.id)) {
+      unlocked.push(def.id);
+      if (typeof session.syncAchievements === 'function') {
+        await session.syncAchievements(unlocked);
+      } else {
+        session.achievements = unlocked;
+      }
+    }
+    if (typeof session.addGold === 'function') {
+      try { await session.addGold(Number(def.gold) || 0, 'achievement:' + def.id); }
+      catch (error) { console.warn('[achievement] altın eklenemedi:', error.message); }
+    }
+    const sock = socketById(socketId);
+    if (sock) {
+      emitSessionState(sock, session);
+      sock.emit('achievementUnlocked', {
+        id: def.id,
+        name: def.name,
+        desc: def.desc,
+        gold: Number(def.gold) || 0,
+        economy: session.snapshot()
+      });
+    }
+    void grantXp(socketId, 'achievement');
+  }
+  achievements.onUnlock = (socketId, def) => {
+    void grantAchievement(socketId, def);
+  };
+
+  // Oyuncu ölümü: envanterin yarısını yere düşür, başarım ilerlemesini sıfırla.
+  function handlePlayerDeath(socketId, player, killerId) {
+    if (!socketId || deadPlayers.has(socketId)) return;
+    deadPlayers.add(socketId);
+    achievements.recordDeath(socketId, clock);
+    const px = player ? Number(player.x) || 0 : 0;
+    const py = player ? Number(player.y) || 0 : 0;
+    const result = store.dropOnDeath ? store.dropOnDeath(socketId, px, py) : null;
+    if (result) {
+      if (result.drops.length && io && typeof io.emit === 'function') {
+        io.emit('dropsSpawned', { drops: result.drops });
+      }
+      const sock = io && io.sockets && io.sockets.sockets && io.sockets.sockets.get
+        ? io.sockets.sockets.get(socketId)
+        : null;
+      if (sock) sock.emit('inventoryState', result.snapshot);
+      void persistInventory(socketId, result.snapshot);
+      void persistWorldNow();
+    }
+    if (killerId && killerId !== socketId) {
+      achievements.recordPlayerKill(killerId);
+      void grantXp(killerId, 'killPlayer');
+    }
+  }
+
+  function handlePlayerRespawned(socketId) {
+    if (!deadPlayers.has(socketId)) return;
+    deadPlayers.delete(socketId);
+    achievements.recordRespawn(socketId, clock);
+  }
 
   // Envanter anahtarı artık IP değil, oturumun storageKey'i: aynı ağdaki iki
   // misafir birbirinin eşyalarını görmez, giriş yapan oyuncu ise nereden
@@ -115,6 +329,96 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     world.enemySystem.onPlayerHealthChanged = (player) => {
       if (player && player.id) persistPlayerStateNow(player.id, player);
     };
+    world.enemySystem.onPlayerDied = (player) => {
+      if (!player || !player.id) return;
+      persistPlayerStateNow(player.id, player);
+      handlePlayerDeath(player.id, player, null);
+    };
+    world.enemySystem.onEnemyKilled = (enemy, byId) => {
+      if (!enemy || !byId) return;
+      achievements.recordKillEnemy(byId, {
+        name: enemy.name,
+        groupId: enemy.groupId,
+        groupSize: enemy.groupSize
+      });
+      void grantXp(byId, 'killEnemy');
+      // Düşman ganimeti: tanımdaki "loot" listesi yere serilir ve herkese yayınlanır.
+      const enemyDef = GameData.enemyDef(enemy.name);
+      if (enemyDef && Number(enemyDef.gold) > 0) {
+        void grantGold(byId, Number(enemyDef.gold), 'enemy:' + enemy.name);
+      }
+      const loot = enemyDef && Array.isArray(enemyDef.loot) ? enemyDef.loot : [];
+      if (loot.length && typeof store.dropLoot === 'function') {
+        const drops = store.dropLoot(Number(enemy.x) || 0, Number(enemy.y) || 0, loot);
+        if (drops.length) {
+          if (io && typeof io.emit === 'function') {
+            io.emit('dropsSpawned', { drops });
+          }
+          void persistWorldNow();
+        }
+      }
+    };
+  }
+
+  // Oyuncuya oyuncu saldirisi (PvP): mesafe/bekleme/enerji sunucuda dogrulanir.
+  function handlePlayerAttackPlayer(socketId, targetId) {
+    if (!targetId || targetId === socketId) return false;
+    const attacker = players.get(socketId);
+    const target = players.get(targetId);
+    if (!attacker || !target) return false;
+    if ((attacker.health !== undefined && attacker.health <= 0)) return false;
+    if ((target.health !== undefined && target.health <= 0)) return false;
+    if (target.invincible) return false;
+
+    const combat = GameData.combatDefs() || {};
+    const attack = (combat.player && combat.player.attack) || {};
+    const energyCfg = (combat.player && combat.player.energy) || {};
+    const range = Number(attack.range) || 95;
+    const cooldown = Number(attack.cooldownMs) || 420;
+    const heldDef = attacker.heldItem ? GameData.def(attacker.heldItem) : null;
+    const weaponBonus = heldDef && heldDef.weapon
+      ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
+      : 0;
+    let damage = (Number(attack.damage) || 25) + weaponBonus;
+    const punchCost = Number(
+      energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
+    );
+    const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
+    const now = Date.now();
+    if (now - (Number(attacker.lastAttackAt) || 0) < cooldown) return false;
+    const dist = Math.hypot(target.x - attacker.x, target.y - attacker.y);
+    if (dist > range) return false;
+
+    const maxEnergy = Number(attacker.maxEnergy) > 0
+      ? Number(attacker.maxEnergy)
+      : (Number(energyCfg.max) > 0 ? Number(energyCfg.max) : 100);
+    if (!Number.isFinite(Number(attacker.energy))) attacker.energy = maxEnergy;
+    if (attacker.energy < energyCost) return false;
+    attacker.energy = Math.max(0, attacker.energy - energyCost);
+    attacker.lastEnergyUseAt = now;
+    attacker.lastAttackAt = now;
+
+    if (target.armorUntil && Number(target.armorUntil) > Date.now()) {
+      const armorMult = Number(target.armorMultiplier);
+      if (Number.isFinite(armorMult) && armorMult > 0 && armorMult < 1) {
+        damage = damage * armorMult;
+      }
+    }
+    const maxHealth = Number(target.maxHealth) > 0 ? Number(target.maxHealth) : 100;
+    target.health = Math.max(0, (Number(target.health) || 0) - damage);
+    target.maxHealth = maxHealth;
+    if (io && typeof io.emit === 'function') {
+      io.emit('playerHealthUpdate', {
+        id: targetId,
+        health: target.health,
+        maxHealth
+      });
+    }
+    persistPlayerStateNow(targetId, target);
+    if (target.health <= 0) {
+      handlePlayerDeath(targetId, target, socketId);
+    }
+    return true;
   }
 
   // Komut yan etkisi can/isinlama degistirdiyse kalici durumu da tazele.
@@ -124,6 +428,11 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     if (!data || !data.id) return;
     if (event === 'playerHealthUpdate' || event === 'playerTeleport') {
       persistPlayerStateNow(data.id, players.get(data.id));
+    }
+    if (event === 'playerHealthUpdate' && Number(data.health) <= 0) {
+      handlePlayerDeath(data.id, players.get(data.id), null);
+    } else if (event === 'playerHealthUpdate' && Number(data.health) > 0) {
+      handlePlayerRespawned(data.id);
     }
   }
 
@@ -145,7 +454,11 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   io.on('connection', (socket) => {
     players.create(socket.id);
     socket.emit('currentPlayers', players.all());
-    socket.emit('worldState', world.snapshot());
+    // Kalıcı dünya önce yüklenir; yeni bağlanan oyuncu kayıtlı durumu görsün.
+    void worldLoadPromise.then(() => {
+      if (!socket.connected) return;
+      socket.emit('worldState', world.snapshot());
+    });
     socket.emit('timeState', clock.state());
     // Debug durumu yeni katilana da gonderilir (hitbox/grid/ray/ai).
     socket.emit('debugState', {
@@ -168,13 +481,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         socket.broadcast.emit('playerNameSet', { id: socket.id, name: player.name, char: player.char });
         emitAdminState(socket, player);
         const existing = sessionOf.get(socket.id);
+        const existingPlayer = players.get(socket.id);
+        if (existingPlayer && typeof existing.snapshot === 'function') {
+          existingPlayer.levelApplied = Math.max(1, Number(existing.snapshot().level) || 1);
+        }
+        achievements.register(socket.id, clock, existing.achievements || []);
         socket.emit('inventoryState', store.snapshot(storageKeyOf(socket)));
-        socket.emit('sessionState', {
-          ...existing.describe(),
-          isAuthenticated: existing.isAuthenticated,
-          capabilities: existing.capabilities,
-          economy: existing.snapshot()
-        });
+        emitSessionState(socket, existing);
         return Promise.resolve();
       }
 
@@ -188,7 +501,12 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       return resolved.then((session) => {
         sessionOf.set(socket.id, session);
         const storageKey = storageKeyOf(socket);
+        const joinedPlayer = players.get(socket.id);
+        if (joinedPlayer && typeof session.snapshot === 'function') {
+          joinedPlayer.levelApplied = Math.max(1, Number(session.snapshot().level) || 1);
+        }
         store.stats.assign(socket.id, storageKey);
+        achievements.register(socket.id, clock, session.achievements || []);
         // Kayitli oyuncunun envanteri ve son konum/cani geri yuklenir.
         // Misafirler bu kaliciliktan muaftir.
         if (!session.isGuest) {
@@ -215,12 +533,15 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         emitAdminState(socket, players.get(socket.id) || player);
         socket.emit('inventoryState', store.snapshot(storageKey));
         // İstemci HUD'u bu olaydan gold/gems/level okur (oyun kodu tip ayrımı yapmaz).
-        socket.emit('sessionState', {
-          ...session.describe(),
-          isAuthenticated: session.isAuthenticated,
-          capabilities: session.capabilities,
-          economy: session.snapshot()
-        });
+        emitSessionState(socket, session);
+        // Misafirlerin envanter anahtarı her bağlantıda değişir; ilk giriş
+        // bilgisini misafirlerde isimden, kayıtlı hesaplarda anahtardan izle.
+        const guestKey = session.isGuest
+          ? 'guest-name:' + String(player.name || '').toLocaleLowerCase('tr-TR')
+          : storageKey;
+        const firstJoin = !knownKeys.has(guestKey);
+        knownKeys.add(guestKey);
+        socket.emit('welcome', { firstJoin });
       });
     });
 
@@ -250,6 +571,11 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       world.playerAttack(io, players, socket.id, data);
     });
 
+    // Oyuncuya yumruk (PvP): hedef ölürse envanteri yarısı yere düşer.
+    socket.on('playerAttackPlayer', (data) => {
+      handlePlayerAttackPlayer(socket.id, data && (data.targetId || data.id));
+    });
+
     socket.on('playerHealth', (data) => {
       if (!data) return;
       const player = players.setHealth(socket.id, data.health, data.maxHealth);
@@ -260,7 +586,18 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
           maxHealth: player.maxHealth
         });
         persistPlayerStateNow(socket.id, player);
+        if (player.health <= 0) handlePlayerDeath(socket.id, player, null);
+        else handlePlayerRespawned(socket.id);
       }
+    });
+
+    // İstemci ölüm/doğma bildirimi: yerel modla aynı envanter düşürme akışı.
+    socket.on('playerDeath', (data) => {
+      const player = players.get(socket.id);
+      if (!player) return;
+      if (data && Number.isFinite(Number(data.x))) player.x = Number(data.x);
+      if (data && Number.isFinite(Number(data.y))) player.y = Number(data.y);
+      handlePlayerDeath(socket.id, player, null);
     });
 
     // İstemci yerel olarak kaldırılan nesneyi bildirir (kesme tamamlanmadan
@@ -270,6 +607,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (!world.remove(data.kind, data.id)) return;
       socket.broadcast.emit('objectRemoved', { kind: data.kind, id: data.id });
       socket.emit('inventoryState', store.snapshot(storageKeyOf(socket)));
+      void persistWorldNow();
     });
 
     // Kesme tamamlandı: nesne dünyadan düşer, tanımındaki drop eşyası yere
@@ -280,6 +618,11 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (!result) return;
       socket.broadcast.emit('objectRemoved', { kind: data.kind, id: data.id });
       if (result.drops.length) io.emit('dropsSpawned', { drops: result.drops });
+      if (result.removed) {
+        achievements.recordChop(socket.id, data.kind, clock);
+        void grantXp(socket.id, data.kind === 'tree' ? 'chopTree' : 'chopLog');
+      }
+      void persistWorldNow();
       const storageKey = storageKeyOf(socket);
       if (storageKey) {
         socket.emit('inventoryState', store.snapshot(storageKey));
@@ -289,10 +632,11 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     // Toplama: sunucu envanteri tek sahiptir; istemci yalnızca bildirir.
     socket.on('pick', (data) => {
       if (!data || !GameData.isKnownItem(data.itemId)) return;
-      const state = store.pick(socket.id, data.itemId);
-      if (state) {
-        socket.emit('inventoryState', state);
-        void persistInventory(socket.id, state);
+      const result = store.pick(socket.id, data.itemId);
+      if (result) {
+        socket.emit('inventoryState', result.snapshot);
+        void persistInventory(socket.id, result.snapshot);
+        if (result.added > 0) void grantXp(socket.id, 'pick');
       }
     });
 
@@ -306,6 +650,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         void persistInventory(socket.id, state);
       }
       io.emit('dropRemoved', { id: data.id });
+      void persistWorldNow();
     });
 
     // Yerdeki eşyalar herkes görsün.
@@ -316,6 +661,297 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       socket.emit('inventoryState', result.snapshot);
       io.emit('dropsSpawned', { drops: result.drops });
       void persistInventory(socket.id, result.snapshot);
+      void persistWorldNow();
+    });
+
+    // Envanteri sırala: sunucu yetkili slot düzeni, sonuç tüm istemciye yayınlanır.
+    socket.on('sortInventory', () => {
+      const state = store.sortInventory(socket.id);
+      if (!state) return;
+      socket.emit('inventoryState', state);
+      void persistInventory(socket.id, state);
+    });
+
+    // --- Sandık / depolama -------------------------------------------------
+    // Yere konan sandığın içeriği world.placed kaydındaki "items" dizisidir
+    // ve kalıcı dünya durumuyla birlikte veritabanına yazılır.
+    function chestOf(id) {
+      if (typeof id !== 'string') return null;
+      const placed = (world.placed || []).find((item) => item && item.id === id);
+      if (!placed) return null;
+      const def = GameData.def(placed.itemId);
+      if (!def || !def.storage) return null;
+      const capacity = Math.max(1, Math.min(60, Math.floor(Number(def.storage.slots) || 15)));
+      if (!Array.isArray(placed.items)) placed.items = new Array(capacity).fill(null);
+      if (placed.items.length !== capacity) placed.items = placed.items.slice(0, capacity);
+      while (placed.items.length < capacity) placed.items.push(null);
+      return {
+        placed,
+        capacity,
+        range: Math.max(40, Number(def.storage.range) || 96)
+      };
+    }
+    function playerCanReachChest(player, chest) {
+      if (!player || !chest) return false;
+      return Math.hypot((Number(player.x) || 0) - chest.placed.x, (Number(player.y) || 0) - chest.placed.y)
+        <= chest.range + 8;
+    }
+    function emitChestState(socket, id, chest) {
+      socket.emit('chestState', {
+        id,
+        slots: chest.placed.items,
+        capacity: chest.capacity
+      });
+    }
+
+    socket.on('chestOpen', (data) => {
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      const chest = chestOf(data && data.id);
+      if (!chest || !playerCanReachChest(player, chest)) return;
+      emitChestState(socket, data.id, chest);
+      void persistWorldNow();
+    });
+
+    socket.on('chestStore', (data) => {
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      const chest = chestOf(data && data.id);
+      if (!chest || !playerCanReachChest(player, chest)) return;
+      let result = null;
+      if (data.slotIndex === 'all') {
+        const inv = store.of(storageKeyOf(socket));
+        for (let i = 0; i < (inv ? inv.slots.length : 0); i++) {
+          const moved = store.chestStore(socket.id, chest.placed, i);
+          if (moved) result = moved;
+        }
+      } else {
+        result = store.chestStore(socket.id, chest.placed, data.slotIndex);
+      }
+      if (!result) return;
+      emitChestState(socket, data.id, chest);
+      socket.emit('inventoryState', result.snapshot);
+      void persistInventory(socket.id, result.snapshot);
+      void persistWorldNow();
+    });
+
+    socket.on('chestTake', (data) => {
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      const chest = chestOf(data && data.id);
+      if (!chest || !playerCanReachChest(player, chest)) return;
+      let result = null;
+      if (data.slotIndex === 'all') {
+        for (let i = 0; i < chest.placed.items.length; i++) {
+          const moved = store.chestTake(socket.id, chest.placed, i);
+          if (moved) result = moved;
+        }
+      } else {
+        result = store.chestTake(socket.id, chest.placed, data.slotIndex);
+      }
+      if (!result) return;
+      emitChestState(socket, data.id, chest);
+      socket.emit('inventoryState', result.snapshot);
+      void persistInventory(socket.id, result.snapshot);
+      void persistWorldNow();
+    });
+
+    // Dükkan: altınla eşya satın alma (fiyat/ürün shared/shopDefs.json).
+    socket.on('shopBuy', async (data) => {
+      const session = sessionOf.get(socket.id);
+      const player = players.get(socket.id);
+      if (!session || !player || deadPlayers.has(socket.id)) return;
+      const entry = (GameData.shopDefs() || []).find((item) => item.id === (data && data.id));
+      if (!entry) {
+        socket.emit('shopResult', { ok: false, error: 'Ürün bulunamadı.' });
+        return;
+      }
+      const trackerId = store.stats.idOf(socket.id);
+      const inv = trackerId ? store.of(trackerId) : null;
+      if (!inv) return;
+      const previewSlots = inv.slots.map((slot) => (slot ? { ...slot } : null));
+      const simulated = GameData.addToInventory({ slots: previewSlots }, entry.itemId, entry.count);
+      if (simulated.added < entry.count) {
+        socket.emit('shopResult', { ok: false, error: 'Envanter dolu.' });
+        return;
+      }
+      if (typeof session.spendGold !== 'function') {
+        socket.emit('shopResult', { ok: false, error: 'Ödeme yapılamadı.' });
+        return;
+      }
+      try {
+        const paid = await session.spendGold(entry.price, 'shop:' + entry.id);
+        if (!paid || !paid.ok) {
+          socket.emit('shopResult', { ok: false, error: (paid && paid.error) || 'Yetersiz altın.' });
+          return;
+        }
+      } catch (error) {
+        socket.emit('shopResult', { ok: false, error: 'Ödeme yapılamadı.' });
+        return;
+      }
+      const result = store.give(socket.id, entry.itemId, entry.count);
+      if (!result || result.added < entry.count) {
+        if (typeof session.addGold === 'function') {
+          try { await session.addGold(entry.price, 'shop:refund'); } catch (error) { /* yoksay */ }
+        }
+        socket.emit('shopResult', { ok: false, error: 'Envanter dolu.' });
+        return;
+      }
+      emitSessionState(socket, session);
+      socket.emit('inventoryState', result.snapshot);
+      socket.emit('shopResult', {
+        ok: true,
+        id: entry.id,
+        itemId: entry.itemId,
+        count: result.added,
+        name: (GameData.def(entry.itemId) || {}).name || entry.itemId,
+        price: entry.price,
+        economy: session.snapshot()
+      });
+      void persistGrant(socket.id, entry.itemId, result.added, result.snapshot);
+    });
+
+    // Dükkan: envanterdeki eşyayı altına satma.
+    socket.on('shopSell', async (data) => {
+      const session = sessionOf.get(socket.id);
+      const player = players.get(socket.id);
+      if (!session || !player || deadPlayers.has(socket.id)) return;
+      const itemId = data && typeof data.itemId === 'string' ? data.itemId : '';
+      const entry = (GameData.shopSellDefs() || []).find((item) => item.itemId === itemId);
+      if (!entry) {
+        socket.emit('shopResult', { ok: false, error: 'Bu eşya satılamaz.' });
+        return;
+      }
+      const count = Math.max(1, Math.min(99, Math.floor(Number(data && data.count) || 1)));
+      const result = store.removeItem(socket.id, entry.itemId, count);
+      if (!result) {
+        socket.emit('shopResult', { ok: false, error: 'Envanterde yeterli eşya yok.' });
+        return;
+      }
+      const earned = entry.price * result.removed;
+      try {
+        if (typeof session.addGold === 'function') await session.addGold(earned, 'shopSell:' + entry.itemId);
+      } catch (error) {
+        console.warn('[shop] satış altını eklenemedi:', error.message);
+      }
+      emitSessionState(socket, session);
+      socket.emit('inventoryState', result.snapshot);
+      socket.emit('shopResult', {
+        ok: true,
+        action: 'sell',
+        itemId: entry.itemId,
+        name: (GameData.def(entry.itemId) || {}).name || entry.itemId,
+        count: result.removed,
+        goldEarned: earned,
+        price: entry.price,
+        economy: session.snapshot()
+      });
+      void persistInventory(socket.id, result.snapshot);
+    });
+
+    // Balık tutma: olta gerekir, bekleme süresi sunucuda uygulanır.
+    socket.on('fish', () => {
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      const defs = GameData.fishingDefs() || {};
+      const now = Date.now();
+      if (now - (lastFishAt.get(socket.id) || 0) < Math.max(0, Number(defs.cooldownMs) || 0)) return;
+      const result = store.fish(socket.id, defs);
+      if (!result) return;
+      lastFishAt.set(socket.id, now);
+      socket.emit('inventoryState', result.snapshot);
+      const itemDef = GameData.def(result.itemId) || {};
+      socket.emit('fishCaught', {
+        itemId: result.itemId,
+        name: itemDef.name || result.itemId,
+        count: result.count
+      });
+      void persistInventory(socket.id, result.snapshot);
+      void grantXp(socket.id, 'fish');
+    });
+
+    // Tüketilebilir eşya kullan (ör. çilek yemek): can + enerji yeniler.
+    socket.on('consume', (data) => {
+      if (!data || typeof data.itemId !== 'string') return;
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      const def = GameData.def(data.itemId);
+      const cfg = def && def.consume;
+      if (!cfg) return;
+      const now = Date.now();
+      const cooldown = Math.max(0, Number(cfg.cooldownMs) || 0);
+      if (now - (lastConsumeAt.get(socket.id) || 0) < cooldown) return;
+      const result = store.consume(socket.id, data.itemId);
+      if (!result) return;
+      lastConsumeAt.set(socket.id, now);
+      const maxHealth = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+      const healthGain = Math.max(0, Number(cfg.health) || 0);
+      const energyGain = Math.max(0, Number(cfg.energy) || 0);
+      const before = Number.isFinite(Number(player.health)) ? Number(player.health) : maxHealth;
+      if (healthGain > 0 && before > 0) {
+        player.health = Math.min(maxHealth, before + healthGain);
+        if (player.health !== before) {
+          if (io && typeof io.emit === 'function') {
+            io.emit('playerHealthUpdate', {
+              id: socket.id,
+              health: player.health,
+              maxHealth
+            });
+          }
+          persistPlayerStateNow(socket.id, player);
+        }
+      }
+      if (cfg.damageReduction && Number(cfg.damageReduction.durationMs) > 0) {
+        const mult = Number(cfg.damageReduction.multiplier);
+        player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
+        player.armorUntil = now + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
+      }
+      socket.emit('inventoryState', result.snapshot);
+      socket.emit('itemConsumed', {
+        itemId: data.itemId,
+        health: player.health,
+        maxHealth,
+        energy: energyGain,
+        speedBoost: cfg.speedBoost || null,
+        damageReduction: cfg.damageReduction || null
+      });
+      void persistInventory(socket.id, result.snapshot);
+    });
+
+    // Yere nesne koyma (ör. kamp ateşi): envanterden 1 adet düşer, dünyaya eklenir.
+    socket.on('place', (data) => {
+      if (!data || typeof data.itemId !== 'string') return;
+      const player = players.get(socket.id);
+      if (!player || (player.health !== undefined && player.health <= 0)) return;
+      const def = GameData.def(data.itemId);
+      if (!def || !def.placeable) return;
+      const x = Number(data.x);
+      const y = Number(data.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const range = Math.max(40, Number(def.placeable.range) || 90) + 40;
+      if (Math.hypot(x - player.x, y - player.y) > range) return;
+      const result = store.placeItem(socket.id, data.itemId, x, y);
+      if (!result) return;
+      io.emit('objectPlaced', result.placed);
+      socket.emit('inventoryState', result.snapshot);
+      void persistInventory(socket.id, result.snapshot);
+      void persistWorldNow();
+    });
+
+    // Yere konan nesneyi geri alma (E): dünyadan silinir, envantere döner.
+    socket.on('removePlaced', (data) => {
+      if (!data || typeof data.id !== 'string') return;
+      const player = players.get(socket.id);
+      if (!player) return;
+      const placed = (world.placed || []).find((item) => item.id === data.id);
+      if (!placed) return;
+      if (Math.hypot(placed.x - player.x, placed.y - player.y) > 96) return;
+      const result = store.removePlaced(socket.id, data.id);
+      if (!result || result.full) return;
+      io.emit('placedRemoved', { id: data.id });
+      socket.emit('inventoryState', result.snapshot);
+      void persistInventory(socket.id, result.snapshot);
+      void persistWorldNow();
     });
 
     // Üretim: sunucu tarif + envanteri doğrular, sonucu yayınlar.
@@ -325,6 +961,8 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (state) {
         socket.emit('inventoryState', state);
         void persistInventory(socket.id, state);
+        achievements.recordCraft(socket.id);
+        void grantXp(socket.id, 'craft');
       }
     });
 
@@ -347,7 +985,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       const rawText = data && typeof data.text === 'string' ? data.text.trim() : '';
       if (DebugCommands.isCommand(rawText)) {
         const result = await DebugCommands.run(
-          { io, socket, players, store, clock, world, chat, debugState, adminStore, context: 'client', persistGrant },
+          { io, socket, players, store, clock, world, chat, debugState, adminStore, context: 'client', persistGrant, achievements, sessions: sessionOf },
           rawText
         );
         if (result && result.reply) {
@@ -385,17 +1023,83 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       players.remove(socket.id);
       store.disconnect(socket.id);
       lastStateSave.delete(socket.id);
+      lastConsumeAt.delete(socket.id);
+      lastFishAt.delete(socket.id);
       sessionOf.delete(socket.id);
+      achievements.unregister(socket.id);
+      deadPlayers.delete(socket.id);
       io.emit('playerLeft', socket.id);
     });
   });
+
+  // Kamp ateşi şifası: yanındaki oyuncuların canını yavaşça yeniler.
+  function applyCampfireHealing() {
+    if (!world.placed || !world.placed.length) return;
+    const fires = [];
+    for (const placed of world.placed) {
+      const def = GameData.def(placed.itemId);
+      if (def && def.placeable && Number(def.placeable.healPerSecond) > 0) {
+        fires.push({ placed, placeable: def.placeable });
+      }
+    }
+    if (!fires.length) return;
+    const all = players.all ? players.all() : players;
+    for (const player of Object.values(all || {})) {
+      if (!player) continue;
+      const maxHealth = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+      const health = Number(player.health);
+      if (!Number.isFinite(health) || health <= 0 || health >= maxHealth) continue;
+      let fire = null;
+      for (const candidate of fires) {
+        const radius = Math.max(1, Number(candidate.placeable.healRadius) || 120);
+        if (Math.hypot(player.x - candidate.placed.x, player.y - candidate.placed.y) <= radius) {
+          fire = candidate;
+          break;
+        }
+      }
+      if (!fire) continue;
+      const amount = Math.max(0.5, Number(fire.placeable.healPerSecond) * 0.5);
+      player.health = Math.min(maxHealth, health + amount);
+      if (io && typeof io.emit === 'function') {
+        io.emit('playerHealthUpdate', {
+          id: player.id,
+          health: Math.round(player.health),
+          maxHealth
+        });
+      }
+      persistPlayerStateNow(player.id, player);
+    }
+  }
+
+  // Hayatta kalma günlerini ve kamp ateşi şifasını periyodik kontrol et
+  // (unref: test sürecini tutmaz).
+  const survivalTimer = setInterval(() => {
+    achievements.tick(clock);
+    applyCampfireHealing();
+  }, 500);
+  if (survivalTimer.unref) survivalTimer.unref();
+
+  // Sunucu terminali /reset-server onayı sonrası: bekleyen yazmaları bitir,
+  // dünyayı + kalıcı dünya verisini temizle.
+  async function resetServerWorld() {
+    await worldWriteChain.catch(() => {});
+    if (world && typeof world.reset === 'function') world.reset();
+    if (store && typeof store.resetDrops === 'function') store.resetDrops();
+    if (repository && typeof repository.resetWorldState === 'function') {
+      await repository.resetWorldState();
+    }
+  }
 
   // Sunucu tarafından doğrudan komut çalıştırma (terminal REPL / test için).
   // Sohbet akışındaki "/komut" mantığının aynısıdır; yalnızca cevap terminale
   // yazılır ve broadcast (io.emit) yapılır. socket gerekmez — null geçilir.
   async function runCommand(text) {
     const result = await DebugCommands.run(
-      { io, socket: null, players, store, clock, world, chat, debugState, adminStore, context: 'server', persistGrant },
+      {
+        io, socket: null, players, store, clock, world, chat, debugState,
+        adminStore, context: 'server', persistGrant, repository,
+        resetServer: resetServerWorld, achievements, sessions: sessionOf
+      },
       text
     );
     if (result && result.broadcast) {
@@ -405,10 +1109,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     if (/^\/op(?:\s|$)/i.test(String(text || '').trim())) {
       broadcastAdminStates();
     }
+    if (result && result.serverReset) {
+      broadcastAdminStates();
+    }
     return result;
   }
 
-  return { debugState, runCommand, adminStore };
+  return { debugState, runCommand, adminStore, achievements, worldLoadPromise };
 }
 
 module.exports = { attachSocketHandlers };

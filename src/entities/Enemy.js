@@ -89,6 +89,10 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (Number.isFinite(nextHealth)) {
       if (nextHealth < this.health) {
         this.hitFlashUntil = now + this.hitFlashDurationMs;
+        const lost = this.health - nextHealth;
+        if (this.scene && typeof this.scene.spawnDamageText === 'function') {
+          this.scene.spawnDamageText(this.x, this.y - 52, lost, 'enemy');
+        }
       }
       this.health = Math.max(0, Math.min(this.maxHealth, nextHealth));
     }

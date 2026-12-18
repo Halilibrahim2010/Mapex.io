@@ -3,6 +3,7 @@
 // Su yakınında: mesafeye göre şiddetlenen akarsu uğultusu.
 import { NIGHT_OVERLAY_DEPTH } from '../world/DayNightCycle.js';
 import { getSettings } from '../core/GameSettings.js';
+import { getAudioDefs } from '../core/ObjectDefs.js';
 
 const WATER_HEAR_RANGE = 96;    // ~3 karo: sadece göle bu kadar yakınken su sesi duyulur
 const WATER_MAX_GAIN = 0.05;    // su sesi çok yumuşak kalır (hışırtı olmaz)
@@ -19,6 +20,12 @@ export class AmbienceSystem {
     this._waterGain = null;
     this._ambBus = null; // ortam sesleri ortak çıkışı (Ayarlar'daki seviye)
     this._fireflies = null;
+    // Gündüz/gece prosedürel melodisi: sırayla nota çalar, periyot değişince
+    // yeni diziden devam eder. Ses dosyası yoktur.
+    this._musicTimer = 1.2;
+    this._musicDayIndex = 0;
+    this._musicNightIndex = 0;
+    this._musicPeriod = null;
   }
 
   // Ortam seslerinin bağlandığı bus: ana ses çıkışının üstüne ayrı seviye.
@@ -44,7 +51,51 @@ export class AmbienceSystem {
     this._updateAmbientLoops(ctx);
     this._updateBirds(ctx, nightness, deltaMs);
     this._updateCrickets(ctx, nightness, deltaMs);
+    this._updateMusic(ctx, nightness, deltaMs);
     this._updateFireflies(nightness, deltaMs);
+  }
+
+  // Gündüz neo-halk müziği (parlak, orta tempo), gece ise yavaş, hüzünlü
+  // bir ninni. Notalar shared/audioDefs.json'dan gelir; çıkış ortam bus'ıdır
+  // (Ayarlar'daki "Ortam Sesleri" kaydırıcısı müziği de kısar).
+  _updateMusic(ctx, nightness, deltaMs) {
+    const cfg = getAudioDefs().music || {};
+    if (cfg.enabled === false) return;
+    const period = nightness >= 0.5 ? 'night' : 'day';
+    const melody = cfg[period] || {};
+    const notes = Array.isArray(melody.notes) ? melody.notes : [];
+    if (!notes.length) return;
+    if (this._musicPeriod !== period) {
+      this._musicPeriod = period;
+      this._musicTimer = Math.min(this._musicTimer, 0.8);
+    }
+    this._musicTimer -= deltaMs / 1000;
+    if (this._musicTimer > 0) return;
+    const tempo = Math.max(160, Number(melody.tempoMs) || (period === 'night' ? 1150 : 620));
+    this._musicTimer = tempo * (0.92 + Math.random() * 0.16);
+    const restEvery = Math.max(1, Number(melody.restEvery) || 5);
+    const indexKey = period === 'night' ? '_musicNightIndex' : '_musicDayIndex';
+    const index = this[indexKey] || 0;
+    this[indexKey] = index + 1;
+    if (index % restEvery === restEvery - 1) return; // ara ver
+    const freq = Number(notes[index % notes.length]);
+    if (!Number.isFinite(freq) || freq <= 0) return;
+    const t = ctx.currentTime;
+    const dur = period === 'night' ? tempo / 1000 * 1.6 : tempo / 1000 * 1.1;
+    const osc = ctx.createOscillator();
+    osc.type = melody.wave || (period === 'night' ? 'sine' : 'triangle');
+    osc.frequency.setValueAtTime(freq, t);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = period === 'night' ? 900 : 2200;
+    const g = ctx.createGain();
+    const peak = Math.max(0.005, Number(melody.gain) || (period === 'night' ? 0.05 : 0.045));
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(peak, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(filter).connect(g).connect(this._bus());
+    osc.start(t);
+    osc.stop(t + dur + 0.02);
   }
 
   // Su yakınlığı: oyuncunun etrafında karo adımlarıyla su araştır.

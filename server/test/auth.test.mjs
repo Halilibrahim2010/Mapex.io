@@ -197,6 +197,20 @@ check('envanter anlık görüntüsü eski adetleri çift saymaz',
   (await serverA.list(regA.user.id)).find((i) => i.itemId === 'wood')?.count === 1,
   await serverA.list(regA.user.id));
 
+// Deneyim / seviye: 100 XP = 1 seviye; kalıcıdır.
+const xp1 = await sessionA1.addXp(60, 'chop', 100);
+const xp2 = await sessionA1.addXp(70, 'craft', 100);
+check('XP birikimi seviye atlatır',
+  xp1.ok && !xp1.leveledUp && xp2.ok && xp2.leveledUp && xp2.level === 2 && xp2.xp === 130,
+  { xp1, xp2 });
+const sessionA3 = await layerA.sessions.forConnection({ token: loginA.token, displayName: 'Ortak' });
+check('seviye/XP yeniden girişte korunur',
+  sessionA3.snapshot().level === 2 && sessionA3.snapshot().xp === 130,
+  sessionA3.snapshot());
+const guestXp = await layer.sessions.forConnection({ displayName: 'MisafirXp' });
+const g1 = await guestXp.addXp(250, 'test', 100);
+check('misafir XP kazanınca seviye atlar', g1.leveledUp && g1.level === 3, g1);
+
 // --- 8. Hız sınırı --------------------------------------------------------
 console.log('\n== Hız sınırı ==');
 const limiter = new RateLimiter({ windowMs: 60_000, max: 3 });

@@ -98,6 +98,13 @@ class AdminStore {
     return next;
   }
 
+  // /reset-server: yetki ve engelli listelerini tamamen temizler.
+  reset() {
+    this.admins = new Set();
+    this.blocked = new Set();
+    this._save();
+  }
+
   adminNames() {
     this._sync();
     return Array.from(this.admins);

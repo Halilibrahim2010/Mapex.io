@@ -18,12 +18,18 @@ export class NetworkManager {
     // Yalnızca iki bilgiyi kullanır: jeton (kimlik) ve displayName (etiket).
     this.session = session;
     this.sessionToken = session && session.token ? session.token : null;
+    this._lastHurtAt = 0;
     this.remotePlayers = new Map();
     // Yönetici (op) yetkisi sunucudan adminState olayıyla gelir.
     this.isAdmin = false;
     // Sunucu yoksa yerel mod aynı olayları üretir; oyun tek kişilik devam eder.
     this.socket = this._connect();
     this._bindEvents();
+    // LocalServer'da socket.io 'connect' olayı yoktur: hello'yu burada tetikle.
+    if (this.socket instanceof LocalServer) {
+      this.emit("hello", { name: this.name, char: this.char });
+      if (this.scene && this.scene.sendViewport) this.scene.sendViewport();
+    }
   }
 
   _connect() {
@@ -118,6 +124,26 @@ export class NetworkManager {
       if (this.scene.applySessionState) this.scene.applySessionState(state);
     });
 
+    // İlk giriş bilgisi: kontrolleri anlatan etkinlik yalnızca ilk girişte.
+    this.on("welcome", (data) => {
+      if (this.scene.onWelcome) this.scene.onWelcome(data || {});
+    });
+
+    // Başarım açıldı: üst şerit + ses + HUD ekonomisi.
+    this.on("achievementUnlocked", (data) => {
+      if (this.scene.showAchievement) this.scene.showAchievement(data || {});
+    });
+
+    // Seviye atlandı: üst şerit + ses + oturum/HUD güncellemesi.
+    this.on("levelUp", (data) => {
+      if (this.scene.showLevelUp) this.scene.showLevelUp(data || {});
+    });
+
+    // Sunucu terminalinden /reset-server: istemci dünyayı baştan kurar.
+    this.on("worldReset", (data) => {
+      if (this.scene.applyWorldReset) this.scene.applyWorldReset(data || {});
+    });
+
     this.on("currentPlayers", (players) => {
       const self = this.socket.id;
       for (const player of Object.values(players || {})) {
@@ -183,8 +209,20 @@ export class NetworkManager {
           Number(info.maxHealth) > 0
             ? Number(info.maxHealth)
             : player.maxHealth;
+        const previous = Number(player.health);
         player.maxHealth = max;
         player.health = Math.max(0, Math.min(max, Number(info.health) || 0));
+        // Hasar aldıysak kısa bir darbe sesi (aşırı sıklıkta çalmasın).
+        const now = Date.now();
+        if (player.health < previous && player.health > 0) {
+          if (this.scene.spawnDamageText) {
+            this.scene.spawnDamageText(player.x, player.y - 44, previous - player.health, 'player');
+          }
+          if (now - (this._lastHurtAt || 0) > 260) {
+            this._lastHurtAt = now;
+            if (this.scene.sfx && this.scene.sfx.hurt) this.scene.sfx.hurt();
+          }
+        }
         if (this.scene.hud && this.scene.hud.setHealth) {
           this.scene.hud.setHealth(player.health, player.maxHealth);
         }
@@ -271,6 +309,57 @@ export class NetworkManager {
       if (this.scene.drops) this.scene.drops.remove(data.id);
     });
 
+    this.on("objectPlaced", (data) => {
+      if (this.scene.placed) this.scene.placed.add(data);
+      if (this.scene.sfx && this.scene.sfx.place) this.scene.sfx.place();
+    });
+
+    this.on("placedRemoved", (data) => {
+      if (this.scene.placed) this.scene.placed.remove(data && data.id);
+    });
+
+    // Tüketilebilir eşya kullanıldı: enerjiyi yerel oyuncuya uygula, ses çal.
+    // Altın kazanıldı (düşman ödülü vb.): kısa bildirim + ses.
+    this.on("goldGained", (data) => {
+      if (!data) return;
+      if (this.scene.onGoldGained) this.scene.onGoldGained(data);
+    });
+
+    // Dükkan satın alma sonucu (başarılı/başarısız) panele iletilir.
+    this.on("shopResult", (data) => {
+      if (this.scene.onShopResult) this.scene.onShopResult(data);
+    });
+
+    // Balık tutuldu: ses + kısa bildirim.
+    this.on("fishCaught", (data) => {
+      if (!data) return;
+      if (this.scene.sfx && this.scene.sfx.fishCatch) this.scene.sfx.fishCatch();
+      if (this.scene.onFishCaught) this.scene.onFishCaught(data);
+    });
+
+    // Sandık içeriği: açık sandık paneli varsa tazelenir.
+    this.on("chestState", (data) => {
+      if (this.scene.chestPanel) this.scene.chestPanel.handleState(data);
+    });
+
+    this.on("itemConsumed", (data) => {
+      if (!data) return;
+      const player = this.scene.player;
+      if (player && Number(data.energy) > 0 && player.setEnergy) {
+        const max = Number(player.maxEnergy) > 0 ? Number(player.maxEnergy) : 100;
+        player.setEnergy(Math.min(max, (Number(player.energy) || 0) + Number(data.energy)), max);
+      }
+      if (player && data.speedBoost && player.applySpeedBoost) {
+        player.applySpeedBoost(data.speedBoost.multiplier, data.speedBoost.durationMs);
+      }
+      if (player && data.damageReduction) {
+        player.armorMultiplier = Math.max(0.1, Math.min(1, Number(data.damageReduction.multiplier) || 1));
+        player.armorUntil = Date.now() + Math.max(0, Number(data.damageReduction.durationMs) || 0);
+      }
+      if (this.scene.sfx && this.scene.sfx.consume) this.scene.sfx.consume();
+      if (this.scene.onItemConsumed) this.scene.onItemConsumed(data);
+    });
+
     this.on("timeState", (state) => {
       if (this.scene.dayNight) this.scene.dayNight.syncTime(state);
     });
@@ -306,6 +395,63 @@ export class NetworkManager {
   // Düşmana vurma isteği: mesafe/bekleme/hasar sunucuda doğrulanır.
   sendAttack(enemyId) {
     this.emit("playerAttack", { enemyId });
+  }
+
+  // Oyuncuya vurma isteği (PvP): hedef ölürse envanteri yarısı düşer.
+  sendAttackPlayer(targetId) {
+    this.emit("playerAttackPlayer", { targetId });
+  }
+
+  // Ölüm bildirimi: yerel/istemci kaynaklı ölümde envanter düşürme tetiklensin.
+  sendDeath(x, y) {
+    this.emit("playerDeath", { x, y });
+  }
+
+  // Yere nesne koyma / geri alma (ör. kamp ateşi).
+  sendPlace(itemId, x, y) {
+    this.emit("place", { itemId, x, y });
+  }
+
+  sendRemovePlaced(id) {
+    this.emit("removePlaced", { id });
+  }
+
+  // Tüketilebilir eşya kullan (ör. çilek yemek).
+  sendConsume(itemId) {
+    this.emit("consume", { itemId });
+  }
+
+  // Dükkandan ürün satın al (sunucu fiyatı ve bakiyeyi doğrular).
+  sendShopBuy(id) {
+    this.emit("shopBuy", { id });
+  }
+
+  // Dükkana eşya sat (sunucu envanteri ve fiyatı doğrular).
+  sendShopSell(itemId, count = 1) {
+    this.emit("shopSell", { itemId, count });
+  }
+
+  // Balık tutma denemesi (olta + su kenarı şartı istemcide kontrol edilir).
+  sendFish() {
+    this.emit("fish", {});
+  }
+
+  // Envanteri sırala (sunucu yetkili).
+  sendSortInventory() {
+    this.emit("sortInventory", {});
+  }
+
+  // Sandık açma ve eşya aktarma.
+  sendChestOpen(id) {
+    this.emit("chestOpen", { id });
+  }
+
+  sendChestStore(id, slotIndex) {
+    this.emit("chestStore", { id, slotIndex });
+  }
+
+  sendChestTake(id, slotIndex) {
+    this.emit("chestTake", { id, slotIndex });
   }
 
   // Görünür dünya ölçüsü: düşmanlar bu alanın dışında doğar.

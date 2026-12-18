@@ -121,6 +121,14 @@ let combatData = null;
 let enemiesData = null;
 let heldItemSettings = null;
 let adminSettingsData = null;
+let eventsData = null;
+let achievementsData = null;
+let audioData = null;
+let weatherData = null;
+let progressionData = null;
+let helpData = null;
+let fishingData = null;
+let shopData = null;
 
 function buildGameData(source) {
   const stats = source.stats || [];
@@ -162,13 +170,21 @@ async function fetchSharedJson(file) {
 // böylece tüm ayarlar JSON dosyalarından düzenlenebilir.
 export async function ensureGameData() {
   if (gameData) return gameData;
-  const [objectSource, animations, combat, enemies, held, admin] = await Promise.all([
+  const [objectSource, animations, combat, enemies, held, admin, events, achievements, audio, weather, progression, help, fishing, shop] = await Promise.all([
     fetchSharedJson('objectDefs.json'),
     fetchSharedJson('animationsDefs.json').catch(() => ({})),
     fetchSharedJson('combatDefs.json').catch(() => ({ player: { attack: {}, holdItem: {} }, effects: {} })),
     fetchSharedJson('enemiesDefs.json').catch(() => ({ global: {}, enemies: {} })),
     fetchSharedJson('heldItemSettings.json').catch(() => ({})),
-    fetchSharedJson('adminSettings.json').catch(() => ({ admins: [], blocked: [] }))
+    fetchSharedJson('adminSettings.json').catch(() => ({ admins: [], blocked: [] })),
+    fetchSharedJson('eventsDefs.json').catch(() => ({})),
+    fetchSharedJson('achievements.json').catch(() => ({ achievements: [] })),
+    fetchSharedJson('audioDefs.json').catch(() => ({})),
+    fetchSharedJson('weatherDefs.json').catch(() => ({})),
+    fetchSharedJson('progression.json').catch(() => ({})),
+    fetchSharedJson('helpDefs.json').catch(() => ({})),
+    fetchSharedJson('fishingDefs.json').catch(() => ({})),
+    fetchSharedJson('shopDefs.json').catch(() => ({ items: [] }))
   ]);
   gameData = buildGameData(objectSource);
   animationsData = animations || {};
@@ -176,6 +192,14 @@ export async function ensureGameData() {
   enemiesData = enemies || { global: {}, enemies: {} };
   heldItemSettings = held || {};
   adminSettingsData = admin || { admins: [], blocked: [] };
+  eventsData = events || {};
+  achievementsData = achievements || { achievements: [] };
+  audioData = audio || {};
+  weatherData = weather || {};
+  progressionData = progression || {};
+  helpData = help || {};
+  fishingData = fishing || {};
+  shopData = shop || { items: [] };
   return gameData;
 }
 
@@ -312,6 +336,96 @@ export function getAdminSettings() {
     admins: Array.isArray(source.admins) ? source.admins : [],
     blocked: Array.isArray(source.blocked) ? source.blocked : []
   };
+}
+
+// Etkinlik / görev / bildirim metinleri (shared/eventsDefs.json).
+export function getEventsDefs() {
+  return eventsData || {};
+}
+
+// Başarım tanımları (shared/achievements.json) — offline mod ve arayüz için.
+export function getAchievementsDefs() {
+  const source = achievementsData || {};
+  return Array.isArray(source.achievements) ? source.achievements : [];
+}
+
+// Müzik/ambiyans ayarları (shared/audioDefs.json).
+export function getAudioDefs() {
+  return audioData || {};
+}
+
+// Hava durumu tanımları (shared/weatherDefs.json).
+export function getWeatherDefs() {
+  return weatherData || {};
+}
+
+// Yardım / nasıl oynanır paneli metinleri (shared/helpDefs.json).
+export function getHelpDefs() {
+  return helpData || {};
+}
+
+// Dükkan ürünleri (shared/shopDefs.json).
+export function getShopDefs() {
+  const source = shopData || {};
+  return Array.isArray(source.items) ? source.items : [];
+}
+
+// Dükkana satılabilecek eşyalar ve altın karşılıkları.
+export function getShopSellDefs() {
+  const source = shopData || {};
+  const list = Array.isArray(source.sell) ? source.sell : [];
+  return list
+    .filter((entry) => entry && entry.itemId && getObjectDef(entry.itemId) && Number(entry.price) > 0)
+    .map((entry) => ({
+      itemId: entry.itemId,
+      price: Math.max(1, Math.floor(Number(entry.price) || 1))
+    }));
+}
+
+// Balık tutma tanımları (shared/fishingDefs.json).
+export function getFishingDefs() {
+  const data = fishingData || {};
+  return {
+    cooldownMs: Number(data.cooldownMs) > 0 ? Number(data.cooldownMs) : 3500,
+    range: Number(data.range) > 0 ? Number(data.range) : 96,
+    requiresItem: data.requiresItem || 'fishing_rod',
+    pool: Array.isArray(data.pool) ? data.pool : []
+  };
+}
+
+// Seviye / XP tanımları (shared/progression.json).
+export function getProgressionDefs() {
+  const data = progressionData || {};
+  const xp = data.xp || {};
+  const per = data.perLevel || {};
+  return {
+    xpPerLevel: Number(data.xpPerLevel) > 0 ? Number(data.xpPerLevel) : 100,
+    perLevel: {
+      maxHealth: Number(per.maxHealth) || 0,
+      maxEnergy: Number(per.maxEnergy) || 0
+    },
+    ranks: Array.isArray(data.ranks) ? data.ranks : [],
+    xp: {
+      chopTree: Number(xp.chopTree ?? 4),
+      chopLog: Number(xp.chopLog ?? 2),
+      pick: Number(xp.pick ?? 1),
+      craft: Number(xp.craft ?? 6),
+      killEnemy: Number(xp.killEnemy ?? 12),
+      killPlayer: Number(xp.killPlayer ?? 20),
+      achievement: Number(xp.achievement ?? 25),
+      fish: Number(xp.fish ?? 3)
+    }
+  };
+}
+
+// Seviyeye göre oyuncu unvanı (progression.json "ranks" listesinden).
+export function rankForLevel(level) {
+  const lvl = Math.max(1, Math.floor(Number(level) || 1));
+  const ranks = getProgressionDefs().ranks
+    .filter((rank) => rank && Number(rank.minLevel) <= lvl)
+    .sort((a, b) => Number(b.minLevel) - Number(a.minLevel));
+  if (ranks.length) return ranks[0].name;
+  return '';
 }
 
 export function getEnemiesDefs() {

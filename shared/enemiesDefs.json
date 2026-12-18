@@ -52,8 +52,8 @@
         "rays": 16,
         "maxDistance": 220,
         "smoothing": 0.3,
-        "interestWeight": 1.0,
-        "dangerWeight": 1.0,
+        "interestWeight": 1,
+        "dangerWeight": 1,
         "noise": 0.06,
         "separationInterestWeight": 1.2
       },
@@ -118,12 +118,12 @@
         "wanderRadius": 420,
         "wanderIntervalMs": 3200,
         "wanderSpeedFactor": 0.5,
-        "combatSpeedFactor": 1.0,
+        "combatSpeedFactor": 1,
         "surroundRadius": 58,
         "orbitSpeed": 0.35,
         "steering": {
           "separationRadius": 58,
-          "targetWeight": 1.0,
+          "targetWeight": 1,
           "wanderWeight": 0.35,
           "cohesionWeight": 0.75,
           "alignmentWeight": 0.55,
@@ -136,7 +136,15 @@
           "noiseSpeed": 1.2,
           "speedJitter": 0.1
         }
-      }
+      },
+      "loot": [
+        {
+          "itemId": "red_essence",
+          "count": 1,
+          "countMax": 2
+        }
+      ],
+      "gold": 2
     },
     "Mor Canavar": {
       "charKey": "char16",
@@ -179,7 +187,7 @@
         "orbitSpeed": 0.45,
         "steering": {
           "separationRadius": 70,
-          "targetWeight": 1.0,
+          "targetWeight": 1,
           "wanderWeight": 0.5,
           "orbitWeight": 0.5
         },
@@ -190,7 +198,15 @@
           "noiseSpeed": 1.4,
           "speedJitter": 0.08
         }
-      }
+      },
+      "loot": [
+        {
+          "itemId": "shadow_dust",
+          "count": 1,
+          "countMax": 2
+        }
+      ],
+      "gold": 7
     },
     "Ateş Canavarı": {
       "charKey": "char15",
@@ -243,10 +259,10 @@
         "wanderRadius": 150,
         "wanderIntervalMs": 3600,
         "wanderSpeedFactor": 0.4,
-        "combatSpeedFactor": 1.0,
+        "combatSpeedFactor": 1,
         "steering": {
           "separationRadius": 74,
-          "targetWeight": 1.0,
+          "targetWeight": 1,
           "wanderWeight": 0.4,
           "orbitWeight": 0.8
         },
@@ -257,7 +273,15 @@
           "noiseSpeed": 1.6,
           "speedJitter": 0.1
         }
-      }
+      },
+      "loot": [
+        {
+          "itemId": "ember_shard",
+          "count": 1,
+          "countMax": 2
+        }
+      ],
+      "gold": 4
     }
   }
 }

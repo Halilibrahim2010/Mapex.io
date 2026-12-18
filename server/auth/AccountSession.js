@@ -33,6 +33,7 @@ class AccountSession extends UserSession {
     this._items = [];
     this._loaded = false;
     this.playerState = props.playerState || null;
+    this.achievements = Array.isArray(props.achievements) ? props.achievements.slice() : [];
   }
 
   get isGuest() { return false; }
@@ -63,6 +64,9 @@ class AccountSession extends UserSession {
     }
     if (this.provider.player && this.provider.player.readPlayerState) {
       this.playerState = (await this.provider.player.readPlayerState(this.userId)) || null;
+    }
+    if (this.provider.player && this.provider.player.readAchievements) {
+      this.achievements = (await this.provider.player.readAchievements(this.userId)) || [];
     }
     this._loaded = true;
     return this.snapshot();
@@ -117,6 +121,34 @@ class AccountSession extends UserSession {
     return { ok: true, balance: result.balance };
   }
 
+  // Deneyim puanı ekler; seviye atlanırsa bunu bildirir.
+  async addXp(amount, reason, xpPerLevel = 100) {
+    const gain = Math.floor(Number(amount) || 0);
+    if (gain <= 0) return { ok: false };
+    const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
+    const previousLevel = Number(this._economy.level || 1);
+    if (this.provider && this.provider.economy && typeof this.provider.economy.addXp === 'function') {
+      const result = await this.provider.economy.addXp(this.userId, gain, perLevel);
+      if (result) {
+        this._economy.xp = Number(result.xp) || this._economy.xp + gain;
+        this._economy.level = Number(result.level) || previousLevel;
+      } else {
+        this._economy.xp += gain;
+        this._economy.level = Math.max(1, Math.floor(this._economy.xp / perLevel) + 1);
+      }
+    } else {
+      this._economy.xp += gain;
+      this._economy.level = Math.max(1, Math.floor(this._economy.xp / perLevel) + 1);
+    }
+    return {
+      ok: true,
+      xp: this._economy.xp,
+      level: this._economy.level,
+      leveledUp: this._economy.level > previousLevel,
+      reason: reason || 'xp'
+    };
+  }
+
   // --- Envanter -----------------------------------------------------------
   async grantItem(itemId, itemType, count = 1) {
     if (!this.provider || !this.provider.inventory) return { ok: false, error: 'Envanter deposu yok.' };
@@ -160,6 +192,16 @@ class AccountSession extends UserSession {
     };
     if (this.provider && this.provider.player && this.provider.player.savePlayerState) {
       return this.provider.player.savePlayerState(this.userId, this.playerState);
+    }
+    return true;
+  }
+
+  // Başarım listesini kalıcı hale getirir (yalnızca kayıtlı hesaplar).
+  async syncAchievements(ids) {
+    const list = Array.isArray(ids) ? Array.from(new Set(ids)) : [];
+    this.achievements = list;
+    if (this.provider && this.provider.player && this.provider.player.saveAchievements) {
+      return this.provider.player.saveAchievements(this.userId, list);
     }
     return true;
   }

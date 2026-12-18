@@ -147,6 +147,9 @@ class EnemySystem {
     this.worldCollision = new WorldCollision();
     // Hasar sonrasi konum/can kaliciligi icin dis kanca (SocketHandlers baglar).
     this.onPlayerHealthChanged = null;
+    // Oyuncu ölümü ve düşman ölümü kancaları (başarım / envanter düşürme).
+    this.onPlayerDied = null;
+    this.onEnemyKilled = null;
   }
 
   globalConfig() {
@@ -335,6 +338,8 @@ class EnemySystem {
     const total = Math.max(1, Math.min(100, Math.floor(Number(count) || 1)));
     const baseX = Number.isFinite(Number(x)) ? Number(x) : 0;
     const baseY = Number.isFinite(Number(y)) ? Number(y) : 0;
+    const group = (config.spawn && config.spawn.group) || {};
+    const manualGroupId = total > 1 && group.enabled ? `g${++this.groupSeq}` : null;
     const created = [];
     for (let i = 0; i < total; i++) {
       let px = baseX;
@@ -345,7 +350,12 @@ class EnemySystem {
         px += Math.cos(angle) * radius;
         py += Math.sin(angle) * radius;
       }
-      const enemy = this.createEnemy(name, config, px, py, now, { manual: true });
+      const enemy = this.createEnemy(name, config, px, py, now, {
+        manual: true,
+        groupId: manualGroupId,
+        groupIndex: i,
+        groupSize: manualGroupId ? total : 1
+      });
       this.enemies.set(enemy.id, enemy);
       created.push(enemy);
     }
@@ -1218,8 +1228,15 @@ class EnemySystem {
   damagePlayer(io, player, amount, sourceEnemy, now) {
     if (!player) return;
     if (player.invincible) return;
-    const damage = Math.max(0, Number(amount) || 0);
+    let damage = Math.max(0, Number(amount) || 0);
     if (damage <= 0) return;
+    // Taş Deri İksiri gibi geçici zırh etkileri gelen hasarı azaltır.
+    if (player.armorUntil && Number(player.armorUntil) > Date.now()) {
+      const mult = Number(player.armorMultiplier);
+      if (Number.isFinite(mult) && mult > 0 && mult < 1) {
+        damage = damage * mult;
+      }
+    }
     const current = Number.isFinite(Number(player.health)) ? Number(player.health) : 100;
     if (current <= 0) return;
     player.health = Math.max(0, current - damage);
@@ -1251,6 +1268,9 @@ class EnemySystem {
     }
     if (typeof this.onPlayerHealthChanged === 'function') {
       try { this.onPlayerHealthChanged(player); } catch (error) { /* kalicilik oyunu durdurmasin */ }
+    }
+    if (player.health <= 0 && typeof this.onPlayerDied === 'function') {
+      try { this.onPlayerDied(player, sourceEnemy); } catch (error) { /* oyunu durdurmasin */ }
     }
   }
 
@@ -1363,6 +1383,9 @@ class EnemySystem {
   killEnemy(io, enemy, byId) {
     this.recordGenome(enemy);
     this.enemies.delete(enemy.id);
+    if (typeof this.onEnemyKilled === 'function') {
+      try { this.onEnemyKilled(enemy, byId); } catch (error) { /* oyunu durdurmasin */ }
+    }
     if (io && typeof io.emit === 'function') {
       io.emit('enemyKilled', {
         id: enemy.id,
@@ -1389,7 +1412,12 @@ class EnemySystem {
     const energyCfg = (combat.player && combat.player.energy) || {};
     const range = Number(attack.range) || 90;
     const cooldown = Number(attack.cooldownMs) || 420;
-    const damage = Number(attack.damage) || 25;
+    // Elde tutulan silah (hotbar) ek hasar verir (objectDefs.json -> weapon).
+    const heldDef = player.heldItem ? GameData.def(player.heldItem) : null;
+    const weaponBonus = heldDef && heldDef.weapon
+      ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
+      : 0;
+    const damage = (Number(attack.damage) || 25) + weaponBonus;
     const punchCost = Number(
       energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
     );

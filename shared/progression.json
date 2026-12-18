@@ -1,0 +1,39 @@
+{
+  "xpPerLevel": 100,
+  "perLevel": {
+    "maxHealth": 5,
+    "maxEnergy": 4
+  },
+  "ranks": [
+    {
+      "minLevel": 1,
+      "name": "Çaylak"
+    },
+    {
+      "minLevel": 2,
+      "name": "Gezgin"
+    },
+    {
+      "minLevel": 4,
+      "name": "Avcı"
+    },
+    {
+      "minLevel": 6,
+      "name": "Hayatta Kalan"
+    },
+    {
+      "minLevel": 9,
+      "name": "Efsane"
+    }
+  ],
+  "xp": {
+    "chopTree": 4,
+    "chopLog": 2,
+    "pick": 1,
+    "craft": 6,
+    "killEnemy": 12,
+    "killPlayer": 20,
+    "achievement": 25,
+    "fish": 3
+  }
+}

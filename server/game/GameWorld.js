@@ -6,6 +6,9 @@ class GameWorld {
     this.removed = new Map();
     this.removableKinds = GameData.removableIds();
     this.drops = [];
+    // Oyuncuların yere koyduğu nesneler (ör. kamp ateşi): kalıcı dünyanın parçası.
+    this.placed = [];
+    this.placedSeq = 0;
     this.enemySystem = new EnemySystem();
     this.lastUpdate = 0;
     this._disabledBroadcast = false;
@@ -25,6 +28,74 @@ class GameWorld {
     if (set.has(id)) return false;
     set.add(id);
     return true;
+  }
+
+  // Sunucu yeniden basladiginda veritabanindan gelen dunya durumunu uygular.
+  restorePersisted(state) {
+    if (!state) return;
+    this.reset();
+    for (const item of state.removed || []) {
+      if (item && item.kind && item.id) {
+        let set = this.removed.get(item.kind);
+        if (!set) {
+          set = new Set();
+          this.removed.set(item.kind, set);
+        }
+        set.add(item.id);
+      }
+    }
+    this.drops = (state.drops || [])
+      .filter((drop) => drop && drop.id && drop.itemId)
+      .map((drop) => ({ ...drop }));
+    this.placed = (state.placed || [])
+      .filter((item) => item && item.id && item.itemId)
+      .map((item) => ({ ...item }));
+    this.placedSeq = Math.max(0, Math.floor(Number(state.placedSeq) || 0), this.placed.length);
+  }
+
+  // Oyuncunun yere koyduğu nesneyi ekler (kalıcı dünyanın parçası).
+  addPlaced(itemId, x, y) {
+    const placed = {
+      id: `pl${++this.placedSeq}`,
+      itemId,
+      x: Number(x) || 0,
+      y: Number(y) || 0,
+      at: Date.now()
+    };
+    this.placed.push(placed);
+    return placed;
+  }
+
+  removePlaced(id) {
+    const index = this.placed.findIndex((item) => item.id === id);
+    if (index === -1) return null;
+    return this.placed.splice(index, 1)[0];
+  }
+
+  // Dunya sifirlama (/reset-server): kesilen nesneler, yerdeki esyalar ve
+  // aktif dusmanlar temizlenir.
+  reset() {
+    this.removed.clear();
+    this.drops = [];
+    this.placed = [];
+    this.placedSeq = 0;
+    if (this.enemySystem && typeof this.enemySystem.clear === 'function') {
+      this.enemySystem.clear();
+    }
+  }
+
+  // Kalicilik icin sade gorunum: { removed: [{kind,id}], drops, placed }.
+  persistenceState() {
+    const removed = [];
+    for (const [kind, ids] of this.removed) {
+      for (const id of ids) removed.push({ kind, id });
+    }
+    return {
+      removed,
+      drops: this.drops.map((drop) => ({ ...drop })),
+      placed: this.placed.map((item) => ({ ...item })),
+      placedSeq: this.placedSeq
+    };
   }
 
   // Oyun döngüsü her tick çağırır. Zaman farkı gerçek saatten hesaplanır.
@@ -61,6 +132,7 @@ class GameWorld {
     return {
       removed,
       drops: this.drops,
+      placed: this.placed,
       enemies: enemySnapshot.enemies,
       projectiles: enemySnapshot.projectiles,
       serverTime: Date.now()

@@ -24,6 +24,7 @@ export class DayNightCycle {
   constructor(scene) {
     this.scene = scene;
     this.elapsedMs = (START_HOUR / 24) * DAY_LENGTH_MS;
+    this.dayNumber = 1;
     this.overlay = null;
     this.clockText = null;
     // Sunucu saat senkronizasyonu: { serverNow, dayLength, recvAt }
@@ -131,7 +132,7 @@ export class DayNightCycle {
   }
 
   _setClockText() {
-    const text = this.formatClock();
+    const text = `Gün ${Math.max(1, Number(this.dayNumber) || 1)} • ${this.formatClock()}`;
     if (text === this._lastClockText) return;
     this._lastClockText = text;
     if (this.clockText) this.clockText.setText(text);
@@ -147,10 +148,13 @@ export class DayNightCycle {
   }
 
   update(deltaMs) {
+    const previousElapsed = this.elapsedMs;
     if (this.syncedTime) {
       // Sunucu saati: bağlandığı andan beri geçen süreyi ekleyerek ilerlet.
       const s = this.syncedTime;
-      this.elapsedMs = (s.serverNow + (performance.now() - s.recvAt)) % s.dayLength;
+      const absolute = s.serverNow + (performance.now() - s.recvAt);
+      this.dayNumber = Math.floor(absolute / s.dayLength) + 1;
+      this.elapsedMs = absolute % s.dayLength;
     }
 
     // Tırnak tuşu: zamanı hızlandır (yalnızca yönetici/op; sunucuya bağlıyken
@@ -170,6 +174,9 @@ export class DayNightCycle {
     } else if (!this.syncedTime) {
       // Sunucu yoksa (offline test) yerel saatle ilerle.
       this.elapsedMs = (this.elapsedMs + deltaMs) % this.dayLength();
+      if (this.elapsedMs < previousElapsed && (previousElapsed - this.elapsedMs) > this.dayLength() * 0.5) {
+        this.dayNumber = Math.max(1, Number(this.dayNumber) || 1) + 1;
+      }
     }
 
     const nightness = this.nightness;

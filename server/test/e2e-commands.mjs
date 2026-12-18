@@ -39,7 +39,7 @@ function check(name, ok, extra = '') {
 
 function connect(name) {
   return new Promise((resolve) => {
-    const socket = io(URL, { auth: { version: '1.2.0' }, forceNew: true, reconnection: false });
+    const socket = io(URL, { auth: { version: '1.3.0' }, forceNew: true, reconnection: false });
     const events = {
       chatMessage: [], debugState: [], playerTeleport: [],
       playerHealthUpdate: [], playerInvincibleUpdate: [], inventoryState: [],
@@ -191,13 +191,14 @@ async function main() {
   const tp = await command(ahmet, '/tp 500 -300');
   await sleep(200);
   const tpSelf = ahmet.events.playerTeleport.find((p) => p.id === ahmet.socket.id);
-  check('/tp 500 -300 kendini ışınladı', tpSelf && tpSelf.x === 500 && tpSelf.y === -300, JSON.stringify(tpSelf));
+  check('/tp 500 -300 kendini karo koordinatına ışınladı',
+    tpSelf && tpSelf.x === 500 * 32 && tpSelf.y === 300 * 32, JSON.stringify(tpSelf));
   check('ışınlama karşı tarafa da yayınlandı', mehmet.events.playerTeleport.some((p) => p.id === ahmet.socket.id));
   const tpOther = await command(ahmet, '/tp Mehmet Ahmet');
   await sleep(200);
   const tpMehmet = mehmet.events.playerTeleport.find((p) => p.id === mehmet.socket.id);
   check('/tp Mehmet Ahmet hedefi yanına ışınladı',
-    tpMehmet && tpMehmet.x === 500 + 48 && tpMehmet.y === -300, JSON.stringify(tpMehmet));
+    tpMehmet && tpMehmet.x === 500 * 32 + 48 && tpMehmet.y === 300 * 32, JSON.stringify(tpMehmet));
   check('/tp cevabı üretildi', tp.some((m) => m.text.includes('isinlandi')));
 
   // --- 8. Yaratık doğurma --------------------------------------------------

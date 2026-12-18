@@ -110,6 +110,45 @@
                 ]
             }
         },
+        "campfire": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "none",
+            "kind": "decor",
+            "name": "Kamp Ateşi",
+            "light": {
+                "radius": 190,
+                "strength": 0.85
+            },
+            "placeable": {
+                "healPerSecond": 4,
+                "healRadius": 150,
+                "range": 80
+            },
+            "shadow": {
+                "alpha": 0.4,
+                "atlas": "assets/Objects/Shadow/{n}.png",
+                "height": 10,
+                "n": 2,
+                "offsetY": 0,
+                "width": 28
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 40,
+                "groundOffset": -4,
+                "originY": 0.85,
+                "scale": 3,
+                "textures": [
+                    "assets/Objects/Decor/Campfire1.png"
+                ]
+            },
+            "stackLabel": "Kamp Ateşi"
+        },
         "log": {
             "drop": {
                 "count": 1,
@@ -365,6 +404,65 @@
             },
             "stackLabel": "Sopa"
         },
+        "stone_axe": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Taş Balta",
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 50,
+                "scale": 3,
+                "textures": [
+                    "assets/weapons/008.png"
+                ]
+            },
+            "stackLabel": "Taş Balta",
+            "weapon": {
+                "damageBonus": 12
+            },
+            "tool": {
+                "action": "chop",
+                "speedMultiplier": 1.5
+            }
+        },
+        "stone_sword": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Taş Kılıç",
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 50,
+                "scale": 3,
+                "textures": [
+                    "assets/weapons/005.png"
+                ]
+            },
+            "stackLabel": "Taş Kılıç",
+            "weapon": {
+                "damageBonus": 20,
+                "energyBonus": 0
+            }
+        },
         "stone": {
             "footprint": {
                 "h": 1,
@@ -523,6 +621,567 @@
                     "assets/Objects/Decor/Log3.png"
                 ]
             }
+        },
+        "berry": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Çilek",
+            "consume": {
+                "health": 18,
+                "energy": 12,
+                "cooldownMs": 600
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 70,
+                "scale": 2,
+                "textures": [
+                    "assets/Objects/Decor/Berry1.png"
+                ]
+            },
+            "stackLabel": "Çilek"
+        },
+        "berryBush": {
+            "drop": {
+                "count": 2,
+                "countMax": 4,
+                "itemId": "berry"
+            },
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "harvest": {
+                "hitHalfWidth": 22,
+                "holdTime": 3,
+                "range": 60,
+                "shakes": 1
+            },
+            "interaction": "hold",
+            "kind": "harvestable",
+            "name": "Çilek Çalısı",
+            "shadow": {
+                "alpha": 0.32,
+                "atlas": "assets/Objects/Shadow/{n}.png",
+                "height": 10,
+                "n": 1,
+                "offsetY": 0,
+                "width": 24
+            },
+            "spawn": {
+                "bigOnly": false,
+                "cells": 4,
+                "chance": 0.14,
+                "salt": 8,
+                "size": "small"
+            },
+            "sprite": {
+                "depth": 120,
+                "groundOffset": -4,
+                "originY": 0.85,
+                "scale": 3,
+                "textures": [
+                    "assets/Objects/Decor/BerryBush1.png"
+                ]
+            }
+        },
+        "hearty_stew": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Çilek Yahnisi",
+            "consume": {
+                "health": 45,
+                "energy": 30,
+                "cooldownMs": 900
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 70,
+                "scale": 2,
+                "textures": [
+                    "assets/Objects/Decor/Stew1.png"
+                ]
+            },
+            "stackLabel": "Çilek Yahnisi"
+        },
+        "torch": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "none",
+            "kind": "decor",
+            "name": "Meşale",
+            "light": {
+                "radius": 130,
+                "strength": 0.75
+            },
+            "placeable": {
+                "range": 80
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 40,
+                "groundOffset": -10,
+                "originY": 0.9,
+                "scale": 3,
+                "textures": [
+                    "assets/Objects/Decor/Torch1.png"
+                ]
+            },
+            "stackLabel": "Meşale"
+        },
+        "red_essence": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Kızıl Öz",
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 1.5,
+                "textures": [
+                    "assets/Objects/Drops/RedEssence.png"
+                ]
+            },
+            "stackLabel": "Kızıl Öz"
+        },
+        "shadow_dust": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Gölge Tozu",
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 1.5,
+                "textures": [
+                    "assets/Objects/Drops/ShadowDust.png"
+                ]
+            },
+            "stackLabel": "Gölge Tozu"
+        },
+        "ember_shard": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Kor Parçası",
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 1.5,
+                "textures": [
+                    "assets/Objects/Drops/EmberShard.png"
+                ]
+            },
+            "stackLabel": "Kor Parçası"
+        },
+        "hero_brew": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Kahraman İksiri",
+            "consume": {
+                "health": 100,
+                "energy": 100,
+                "cooldownMs": 1500
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 1.5,
+                "textures": [
+                    "assets/Objects/Drops/HeroBrew.png"
+                ]
+            },
+            "stackLabel": "Kahraman İksiri"
+        },
+        "crate": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "harvest": {
+                "hitHalfWidth": 24,
+                "holdTime": 4,
+                "range": 60,
+                "shakes": 1
+            },
+            "interaction": "hold",
+            "kind": "harvestable",
+            "loot": [
+                {
+                    "itemId": "wood",
+                    "count": 1,
+                    "countMax": 3
+                },
+                {
+                    "itemId": "stone",
+                    "count": 1,
+                    "countMax": 2
+                },
+                {
+                    "itemId": "berry",
+                    "count": 1,
+                    "countMax": 2
+                }
+            ],
+            "name": "Erzak Sandığı",
+            "shadow": {
+                "alpha": 0.34,
+                "atlas": "assets/Objects/Shadow/{n}.png",
+                "height": 12,
+                "n": 1,
+                "offsetY": 0,
+                "width": 28
+            },
+            "spawn": {
+                "bigOnly": false,
+                "cells": 4,
+                "chance": 0.04,
+                "salt": 11,
+                "size": "small"
+            },
+            "sprite": {
+                "depth": 115,
+                "groundOffset": -4,
+                "originY": 0.85,
+                "scale": 3,
+                "textures": [
+                    "assets/Objects/Decor/Crate1.png"
+                ]
+            }
+        },
+        "speed_tonic": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Rüzgar İksiri",
+            "consume": {
+                "energy": 20,
+                "cooldownMs": 1200,
+                "speedBoost": {
+                    "multiplier": 1.35,
+                    "durationMs": 20000
+                }
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 1.5,
+                "textures": [
+                    "assets/Objects/Drops/SpeedTonic.png"
+                ]
+            },
+            "stackLabel": "Rüzgar İksiri"
+        },
+        "chest": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "none",
+            "kind": "decor",
+            "name": "Sandık",
+            "placeable": {
+                "range": 80
+            },
+            "storage": {
+                "slots": 15,
+                "range": 96
+            },
+            "shadow": {
+                "alpha": 0.34,
+                "atlas": "assets/Objects/Shadow/{n}.png",
+                "height": 11,
+                "n": 1,
+                "offsetY": 0,
+                "width": 28
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 40,
+                "groundOffset": -4,
+                "originY": 0.85,
+                "scale": 3,
+                "textures": [
+                    "assets/Objects/Decor/Chest1.png"
+                ]
+            },
+            "stackLabel": "Sandık"
+        },
+        "fishing_rod": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Olta",
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 50,
+                "scale": 2.5,
+                "textures": [
+                    "assets/Objects/Drops/FishingRod.png"
+                ]
+            },
+            "stackLabel": "Olta",
+            "tool": {
+                "action": "fish"
+            }
+        },
+        "fish": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Balık",
+            "consume": {
+                "health": 22,
+                "energy": 15,
+                "cooldownMs": 700
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 2,
+                "textures": [
+                    "assets/Objects/Drops/Fish.png"
+                ]
+            },
+            "stackLabel": "Balık"
+        },
+        "rare_fish": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Şanslı Balık",
+            "consume": {
+                "health": 40,
+                "energy": 30,
+                "cooldownMs": 900
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 2,
+                "textures": [
+                    "assets/Objects/Drops/RareFish.png"
+                ]
+            },
+            "stackLabel": "Şanslı Balık"
+        },
+        "fish_skewer": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Balık Şişi",
+            "consume": {
+                "health": 50,
+                "energy": 35,
+                "cooldownMs": 900
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 2,
+                "textures": [
+                    "assets/Objects/Drops/FishSkewer.png"
+                ]
+            },
+            "stackLabel": "Balık Şişi"
+        },
+        "stone_skin": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "pickup",
+            "kind": "resource",
+            "name": "Taş Deri İksiri",
+            "consume": {
+                "health": 15,
+                "cooldownMs": 1500,
+                "damageReduction": {
+                    "multiplier": 0.6,
+                    "durationMs": 15000
+                }
+            },
+            "pickup": {
+                "amount": 1,
+                "range": 60
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 72,
+                "scale": 1.5,
+                "textures": [
+                    "assets/Objects/Drops/StoneSkin.png"
+                ]
+            },
+            "stackLabel": "Taş Deri İksiri"
+        },
+        "stone_wall": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "none",
+            "kind": "decor",
+            "name": "Taş Duvar",
+            "placeable": {
+                "range": 90,
+                "collider": {
+                    "w": 30,
+                    "h": 16
+                }
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 40,
+                "groundOffset": -4,
+                "originY": 0.85,
+                "scale": 3,
+                "textures": [
+                    "assets/Objects/Decor/StoneWall1.png"
+                ]
+            },
+            "stackLabel": "Taş Duvar"
+        },
+        "wood_fence": {
+            "footprint": {
+                "h": 1,
+                "w": 1
+            },
+            "interaction": "none",
+            "kind": "decor",
+            "name": "Ahşap Çit",
+            "placeable": {
+                "range": 90,
+                "collider": {
+                    "w": 28,
+                    "h": 12
+                }
+            },
+            "spawn": {
+                "chance": 0
+            },
+            "sprite": {
+                "depth": 40,
+                "groundOffset": -4,
+                "originY": 0.85,
+                "scale": 3,
+                "textures": [
+                    "assets/Objects/Decor/Fence1.png"
+                ]
+            },
+            "stackLabel": "Ahşap Çit"
         }
     },
     "render": {
@@ -547,6 +1206,12 @@
             "label": "Kesilen Kütük",
             "resource": "wood",
             "source": "log"
+        },
+        {
+            "id": "berries",
+            "label": "Toplanan Çilek",
+            "resource": "berry",
+            "source": "berryBush"
         }
     ],
     "terrain": {
@@ -581,6 +1246,7 @@
         "action_panel": "assets/Interface/Action_panel.png",
         "bar_red": "assets/Interface/bar_red.png",
         "bar_green": "assets/Interface/bar_green.png",
+        "bar_blue": "assets/Interface/bar_blue.png",
         "hotbar_bg": "assets/Interface/onlyhotbar.png",
         "panel_empty": "assets/Interface/panel_empty.png"
     }

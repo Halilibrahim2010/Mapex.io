@@ -45,6 +45,14 @@ function findPlayerByName(players, name) {
   return null;
 }
 
+const RESET_CONFIRM_WINDOW_MS = 15000;
+let resetRequestedAt = 0;
+
+function tileSize() {
+  const size = Number(GameData.data && GameData.data.tileSize);
+  return Number.isFinite(size) && size > 0 ? size : 32;
+}
+
 function issuerOf(ctx) {
   if (!ctx || !ctx.socket || !ctx.players) return null;
   const player = ctx.players.get(ctx.socket.id);
@@ -242,11 +250,14 @@ const HANDLERS = {
     const resolved = resolveTarget(ctx, parsed.targetName);
     if (resolved.error) return fail(resolved.error);
     const target = resolved.player;
+    const size = tileSize();
     let x;
     let y;
     if (parsed.mode === 'coords') {
-      x = Number(parsed.x);
-      y = Number(parsed.y);
+      // Komut koordinatlari HUD'daki karo koordinatlaridir; dunya pikseline cevir.
+      const world = shared.tileToWorld(parsed.x, parsed.y, size);
+      x = world.x;
+      y = world.y;
     } else {
       const dest = findPlayerByName(ctx.players, parsed.destName);
       if (!dest) return fail(`"${parsed.destName}" adli oyuncu bulunamadi.`);
@@ -254,13 +265,113 @@ const HANDLERS = {
       y = Number(dest.player.y) || 0;
     }
     ctx.players.teleport(resolved.id, x, y);
+    const tile = shared.worldToTile(x, y, size);
     return {
       ok: true,
-      reply: `${target.name} isinlandi: (${Math.round(x)}, ${Math.round(y)}).`,
+      reply: `${target.name} isinlandi: (${tile.x}, ${tile.y}).`,
       broadcast: {
         event: 'playerTeleport',
         data: { id: resolved.id, x, y }
       }
+    };
+  },
+
+  who: async (ctx) => {
+    const all = ctx.players && ctx.players.all ? ctx.players.all() : {};
+    const names = Object.values(all || {}).map((player) => player.name).filter(Boolean);
+    if (!names.length) return { ok: true, reply: 'Cevrimici oyuncu yok.', broadcast: null };
+    return {
+      ok: true,
+      reply: `Cevrimici oyuncular (${names.length}): ${names.join(', ')}`,
+      broadcast: null
+    };
+  },
+
+  where: async (ctx, parsed, shared) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const player = resolved.player;
+    const tile = shared.worldToTile(Number(player.x) || 0, Number(player.y) || 0, tileSize());
+    return {
+      ok: true,
+      reply: `${player.name} konumu: (${tile.x}, ${tile.y}).`,
+      broadcast: null
+    };
+  },
+
+  stats: async (ctx, parsed) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const player = resolved.player;
+    const trackerId = ctx.store && ctx.store.stats ? ctx.store.stats.idOf(resolved.id) : null;
+    const data = trackerId ? ctx.store.stats.get(trackerId) : {};
+    const defs = GameData.data.stats || [];
+    const parts = defs.map((stat) => `${stat.label}: ${Number(data[stat.id]) || 0}`);
+    const achievementDefs = (GameData.achievementsDefs() || {}).achievements || [];
+    const unlocked = ctx.achievements && typeof ctx.achievements.unlockedOf === 'function'
+      ? ctx.achievements.unlockedOf(resolved.id).length
+      : 0;
+    parts.push(`Basarim: ${unlocked}/${achievementDefs.length}`);
+    return {
+      ok: true,
+      reply: `${player.name} istatistikleri: ${parts.join(', ')}.`,
+      broadcast: null
+    };
+  },
+
+  achievements: async (ctx, parsed) => {
+    const resolved = resolveTarget(ctx, parsed.targetName);
+    if (resolved.error) return fail(resolved.error);
+    const player = resolved.player;
+    const defs = (GameData.achievementsDefs() || {}).achievements || [];
+    const unlocked = new Set(
+      ctx.achievements && typeof ctx.achievements.unlockedOf === 'function'
+        ? ctx.achievements.unlockedOf(resolved.id)
+        : []
+    );
+    const lines = defs.map((def) => `${unlocked.has(def.id) ? '[x]' : '[ ]'} ${def.name} (+${Number(def.gold) || 0} altin)`);
+    return {
+      ok: true,
+      reply: `${player.name} basarimlari (${unlocked.size}/${defs.length}):\n${lines.join('\n')}`,
+      broadcast: null
+    };
+  },
+
+  top: async (ctx) => {
+    const all = ctx.players && ctx.players.all ? ctx.players.all() : {};
+    const sessions = ctx.sessions || null;
+    const rows = [];
+    for (const [id, player] of Object.entries(all || {})) {
+      if (!player) continue;
+      const session = sessions && typeof sessions.get === 'function' ? sessions.get(id) : null;
+      const economy = session && typeof session.snapshot === 'function' ? session.snapshot() : {};
+      const achievementCount = session && Array.isArray(session.achievements)
+        ? session.achievements.length : 0;
+      rows.push({
+        name: player.name || 'Oyuncu',
+        level: Math.max(1, Number(economy.level) || 1),
+        xp: Math.max(0, Number(economy.xp) || 0),
+        gold: Math.max(0, Number(economy.gold) || 0),
+        achievements: achievementCount
+      });
+    }
+    if (!rows.length) return { ok: true, reply: 'Cevrimici oyuncu yok.', broadcast: null };
+    rows.sort((a, b) => b.level - a.level || b.xp - a.xp || b.gold - a.gold
+      || b.achievements - a.achievements);
+    const lines = rows.map((row, index) =>
+      `${index + 1}. ${row.name} - Sv.${row.level} (${row.xp} XP, ${row.gold} altin, ${row.achievements} basarim)`);
+    return { ok: true, reply: `Liderlik tablosu:\n${lines.join('\n')}`, broadcast: null };
+  },
+
+  roll: async (ctx, parsed) => {
+    const max = Math.max(1, Math.floor(Number(parsed.max) || 100));
+    const value = 1 + Math.floor(Math.random() * max);
+    const player = ctx.socket && ctx.players ? ctx.players.get(ctx.socket.id) : null;
+    const who = player ? player.name : (ctx.context === 'server' ? 'Sunucu' : 'Oyuncu');
+    return {
+      ok: true,
+      reply: `${who} zar atti: ${value} (1-${max})`,
+      broadcast: null
     };
   },
 
@@ -273,15 +384,61 @@ const HANDLERS = {
     if (!system || typeof system.spawnManual !== 'function') {
       return fail('Dusman sistemi bulunamadi.');
     }
+    const size = tileSize();
+    // Acik koordinat verildiyse HUD karo koordinatidir; varsayilan (issuer
+    // yani / sunucu merkezi) zaten dunya pikselidir.
+    let spawnX = Number(parsed.x);
+    let spawnY = Number(parsed.y);
+    if (!parsed.coordsDefaulted) {
+      const world = shared.tileToWorld(parsed.x, parsed.y, size);
+      spawnX = world.x;
+      spawnY = world.y;
+    }
     const now = Date.now();
-    const created = system.spawnManual(enemyName, parsed.count, parsed.x, parsed.y, now);
+    const created = system.spawnManual(enemyName, parsed.count, spawnX, spawnY, now);
     if (typeof system.emitState === 'function' && ctx.io) {
       system.emitState(ctx.io, now);
     }
-    const baseReply = `${enemyName} x${created.length} doguruldu (${Math.round(parsed.x)}, ${Math.round(parsed.y)}).`;
+    const tile = shared.worldToTile(spawnX, spawnY, size);
+    const baseReply = `${enemyName} x${created.length} doguruldu (${tile.x}, ${tile.y}).`;
     return {
       ok: true,
       reply: parsed.warning ? `${parsed.warning} ${baseReply}` : baseReply,
+      broadcast: null
+    };
+  },
+
+  'reset-server': async (ctx, parsed) => {
+    if (parsed.context !== 'server') return fail('Bilinmeyen komut: /reset-server');
+    const now = Date.now();
+    if (resetRequestedAt && now - resetRequestedAt <= RESET_CONFIRM_WINDOW_MS) {
+      resetRequestedAt = 0;
+      if (typeof ctx.resetServer === 'function') {
+        await ctx.resetServer();
+      } else {
+        if (ctx.world && typeof ctx.world.reset === 'function') ctx.world.reset();
+        if (ctx.store && typeof ctx.store.resetDrops === 'function') ctx.store.resetDrops();
+        const repo = ctx.repository;
+        if (repo && typeof repo.resetWorldState === 'function') {
+          await repo.resetWorldState();
+        }
+      }
+      adminStoreOf(ctx).reset();
+      if (ctx.io && typeof ctx.io.emit === 'function' && ctx.world) {
+        ctx.io.emit('worldReset', { at: now });
+        ctx.io.emit('worldState', ctx.world.snapshot());
+      }
+      return {
+        ok: true,
+        reply: 'Sunucu sifirlandi: dunya, kalici dunya verisi ve yetki listesi temizlendi.',
+        broadcast: null,
+        serverReset: true
+      };
+    }
+    resetRequestedAt = now;
+    return {
+      ok: true,
+      reply: 'Dikkat: Bu komut dunyayi, yerdeki esyalari, kalici dunya verisini ve yetki listesini sifirlar. Onaylamak icin 15 saniye icinde tekrar /reset-server yazin.',
       broadcast: null
     };
   }

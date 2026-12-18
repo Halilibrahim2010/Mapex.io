@@ -45,6 +45,11 @@ for (const alias of ['/hb', '/g', '/t']) {
 }
 check('istemcide /exit bilinmeyen komut', !parse('/exit', 'client').ok);
 check('sunucuda /exit gecerli', parse('/exit', 'server').ok);
+check('/roll varsayilan 100', parse('/roll').ok && parse('/roll').max === 100);
+check('/roll 20 gecerli', parse('/roll 20').ok && parse('/roll 20').max === 20);
+check('/roll 0 ve metin reddedilir', !parse('/roll 0').ok && !parse('/roll abc').ok);
+check('/top parametresiz calisir, fazla arguman reddedilir',
+  parse('/top').ok && !parse('/top fazla').ok);
 
 // --- 2. Toggle komutlari ----------------------------------------------------
 for (const name of ['hitbox', 'grid', 'ray', 'ai']) {
@@ -193,7 +198,10 @@ const giveBad = await DebugCommands.run({ ...baseCtx, socket: clientSocket, cont
 check('bilinmeyen esya kullanim verir', giveBad && !giveBad.ok && giveBad.reply.includes('/give'));
 
 const tp = await DebugCommands.run({ ...baseCtx, socket: null, context: 'server' }, '/tp Ahmet 12 34');
-check('sunucu /tp oyuncuyu isinlar', tp.ok && players.get('s1').x === 12 && players.get('s1').y === 34 && tp.broadcast?.event === 'playerTeleport');
+check('sunucu /tp oyuncuyu karo koordinatina isinlar',
+  tp.ok && players.get('s1').x === 12 * 32 && players.get('s1').y === -34 * 32
+  && tp.broadcast?.event === 'playerTeleport' && tp.reply.includes('(12, 34)'),
+  `${players.get('s1').x},${players.get('s1').y} | ${tp.reply}`);
 const tpBeside = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/tp Mehmet');
 check('istemci /tp baska oyuncunun yanina isinlar',
   tpBeside.ok && players.get('s1').x === 400 + shared.TELEPORT_BESIDE_OFFSET && players.get('s1').y === 500);
@@ -206,6 +214,23 @@ const spawnBaseY = players.get('s1').y;
 check('istemci /spawn sahibinin +40px yaninda dogurur',
   created.length === 2
   && created.every((e) => Math.hypot(e.x - spawnBaseX, e.y - spawnBaseY) <= 100));
+
+const whoReply = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/who');
+check('/who cevrimici oyunculari listeler',
+  whoReply.ok && whoReply.reply.includes('Ahmet') && whoReply.reply.includes('Mehmet')
+  && parse('/who').ok && !parse('/who ekstra').ok, whoReply.reply);
+const whereSelf = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/where');
+check('/where kendi karo konumunu gosterir',
+  whereSelf.ok && whereSelf.reply.includes('(14, -16)'), whereSelf.reply);
+const whereServer = await DebugCommands.run({ ...baseCtx, socket: null, context: 'server' }, '/where Mehmet');
+check('sunucu /where oyuncu ister ve konumu gosterir',
+  whereServer.ok && whereServer.reply.includes('(13, -16)')
+  && !parse('/where', 'server').ok, whereServer.reply);
+const statsReply = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/stats');
+check('/stats istatistik ve basarim sayisi gosterir',
+  statsReply.ok && statsReply.reply.includes('Kesilen Ağaç') && statsReply.reply.includes('Basarim:'),
+  statsReply.reply);
+check('/stats sunucu baglaminda isim ister', !parse('/stats', 'server').ok && parse('/stats Ahmet', 'server').ok);
 
 const timeSet = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/time night');
 const timeGet = await DebugCommands.run({ ...baseCtx, socket: clientSocket, context: 'client' }, '/time');

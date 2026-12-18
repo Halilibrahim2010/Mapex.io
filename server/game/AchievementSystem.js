@@ -1,0 +1,190 @@
+// Başarım takibi: tanımlar shared/achievements.json'dan gelir. Sunucu
+// yetkilidir; hangi başarımın açıldığını burada izlenir ve onUnlock kancasıyla
+// altın ödenir + istemciye duyurulur.
+const GameData = require('./GameData');
+
+const DAY_LENGTH_MS = 15 * 60 * 1000;
+
+function currentDay(clock) {
+  const now = clock && typeof clock.now === 'function' ? clock.now() : Date.now();
+  const start = (10 / 24) * DAY_LENGTH_MS; // GameClock START_HOUR = 10
+  return Math.floor((now - start) / DAY_LENGTH_MS);
+}
+
+class AchievementSystem {
+  constructor() {
+    const raw = GameData.achievementsDefs() || {};
+    this.defs = Array.isArray(raw.achievements) ? raw.achievements : [];
+    this.byId = new Map(this.defs.map((def) => [def.id, def]));
+    this.players = new Map(); // socketId -> state
+    this.onUnlock = null;
+  }
+
+  register(socketId, clock, unlockedIds = []) {
+    if (!socketId) return null;
+    if (this.players.has(socketId)) return this.players.get(socketId);
+    const state = {
+      unlocked: new Set(Array.isArray(unlockedIds) ? unlockedIds : []),
+      killsByName: {},
+      trees: 0,
+      crafts: 0,
+      days: 0,
+      dayMarker: currentDay(clock),
+      alive: true,
+      pack: null
+    };
+    this.players.set(socketId, state);
+    return state;
+  }
+
+  unregister(socketId) {
+    this.players.delete(socketId);
+  }
+
+  _state(socketId) {
+    return socketId ? this.players.get(socketId) || null : null;
+  }
+
+  _unlock(socketId, state, def) {
+    if (!def || !state || state.unlocked.has(def.id)) return null;
+    state.unlocked.add(def.id);
+    if (typeof this.onUnlock === 'function') {
+      try { this.onUnlock(socketId, def); } catch (error) { /* oyunu durdurmasın */ }
+    }
+    return def;
+  }
+
+  _unlockByTrigger(socketId, state, trigger, predicate, counterValue) {
+    for (const def of this.defs) {
+      if (def.trigger !== trigger || state.unlocked.has(def.id)) continue;
+      if (predicate && !predicate(def)) continue;
+      const needed = Number(def.count ?? def.days ?? 1) || 1;
+      if ((Number(counterValue) || 0) >= needed) this._unlock(socketId, state, def);
+    }
+  }
+
+  recordChop(socketId, kind, clock) {
+    const state = this._state(socketId);
+    if (!state) return null;
+    if (kind === 'tree') state.trees += 1;
+    for (const def of this.defs) {
+      if (def.trigger !== 'chop' || state.unlocked.has(def.id)) continue;
+      const wanted = def.source || 'tree';
+      if (wanted !== kind) continue;
+      if (state.trees >= (Number(def.count) || 1)) this._unlock(socketId, state, def);
+    }
+    return null;
+  }
+
+  recordKillEnemy(socketId, enemy) {
+    const state = this._state(socketId);
+    if (!state || !enemy) return null;
+    const name = enemy.name;
+    if (!name) return null;
+    state.killsByName[name] = (state.killsByName[name] || 0) + 1;
+    let unlocked = null;
+
+    // Tek canavar avı (ve genel sayaç).
+    const totalKills = Object.values(state.killsByName).reduce((a, b) => a + b, 0);
+    for (const def of this.defs) {
+      if (state.unlocked.has(def.id)) continue;
+      if (def.trigger === 'kill_enemy') {
+        const needed = Number(def.count) || 1;
+        if (totalKills >= needed) unlocked = this._unlock(socketId, state, def) || unlocked;
+      } else if (def.trigger === 'kill_each_enemy') {
+        const names = GameData.enemyNames();
+        const perType = Number(def.countPerType) || 3;
+        if (names.length && names.every((n) => (state.killsByName[n] || 0) >= perType)) {
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+      } else if (def.trigger === 'kill_pack') {
+        if (def.enemy && def.enemy !== name) continue;
+        const groupId = enemy.groupId || null;
+        const groupSize = Number(enemy.groupSize) || 0;
+        if (!groupId || groupSize < 2) continue;
+        if (!state.pack || state.pack.groupId !== groupId || state.pack.enemy !== name) {
+          state.pack = { groupId, enemy: name, count: 0, target: groupSize };
+        }
+        state.pack.count += 1;
+        state.pack.target = Math.max(state.pack.target, groupSize);
+        if (state.pack.count >= state.pack.target) {
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+      }
+    }
+    return unlocked;
+  }
+
+  recordCraft(socketId) {
+    const state = this._state(socketId);
+    if (!state) return null;
+    state.crafts += 1;
+    let unlocked = null;
+    for (const def of this.defs) {
+      if (def.trigger !== 'craft' || state.unlocked.has(def.id)) continue;
+      if (state.crafts >= (Number(def.count) || 1)) {
+        unlocked = this._unlock(socketId, state, def) || unlocked;
+      }
+    }
+    return unlocked;
+  }
+
+  recordPlayerKill(socketId) {
+    const state = this._state(socketId);
+    if (!state) return null;
+    let unlocked = null;
+    for (const def of this.defs) {
+      if (def.trigger !== 'kill_player' || state.unlocked.has(def.id)) continue;
+      unlocked = this._unlock(socketId, state, def) || unlocked;
+    }
+    return unlocked;
+  }
+
+  // Ölüm: hayatta kalma günleri ve sürü avı ilerlemesi sıfırlanır.
+  recordDeath(socketId, clock) {
+    const state = this._state(socketId);
+    if (!state) return;
+    state.alive = false;
+    state.days = 0;
+    state.dayMarker = currentDay(clock);
+    state.pack = null;
+  }
+
+  recordRespawn(socketId, clock) {
+    const state = this._state(socketId);
+    if (!state) return;
+    state.alive = true;
+    state.days = 0;
+    state.dayMarker = currentDay(clock);
+    state.pack = null;
+  }
+
+  // Her tick'te çağrılır: gün dönümlerini sayar ve 5 gün başarımını açar.
+  tick(clock) {
+    const day = currentDay(clock);
+    for (const [socketId, state] of this.players) {
+      if (!state.alive) {
+        state.dayMarker = day;
+        continue;
+      }
+      if (day > state.dayMarker) {
+        state.days += day - state.dayMarker;
+        state.dayMarker = day;
+        for (const def of this.defs) {
+          if (def.trigger !== 'survive_days' || state.unlocked.has(def.id)) continue;
+          if (state.days >= (Number(def.days) || 5)) this._unlock(socketId, state, def);
+        }
+      } else if (day < state.dayMarker) {
+        // Saat geri alındı (/time): referansı hizala, hileyle gün sayma.
+        state.dayMarker = day;
+      }
+    }
+  }
+
+  unlockedOf(socketId) {
+    const state = this._state(socketId);
+    return state ? Array.from(state.unlocked) : [];
+  }
+}
+
+module.exports = { AchievementSystem, currentDay };

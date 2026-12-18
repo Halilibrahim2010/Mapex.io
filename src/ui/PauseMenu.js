@@ -47,8 +47,15 @@ export class PauseMenu {
       if (this.scene.dead) return;
       // Sohbet açıkken ESC sohbeti kapatır: pause menü açılmaz.
       if (this.scene.chatOpen) return;
+      if (this.scene.helpOpen || this.scene.shopOpen) return;
+      if (this.scene.chestOpen) {
+        if (this.scene.closeChest) this.scene.closeChest();
+        return;
+      }
       if (performance.now() - (this.scene.escConsumedAt || 0) < 150) return;
-      if (this.scene.inventoryOpen == true) {
+      if (this.scene.achievementsOpen) {
+        this.scene.toggleAchievements();
+      } else if (this.scene.inventoryOpen == true) {
         this.scene.toggleInventory();
       } else {
         this.toggle();
@@ -93,7 +100,9 @@ export class PauseMenu {
       { label: 'Devam Et', action: () => self.close() },
       { label: 'Ayarlar', action: () => { self.close(); if (self.scene.settingsPanel) self.scene.settingsPanel.openPanel(() => self.toggle()); } },
       { label: 'Envanter', action: () => { self.close(); self.callbacks.onOpenInventory(); } },
-      { label: 'Zanaat', action: () => self.setInfo('Zanaat yakında eklenecek') },
+      { label: 'Başarımlar', action: () => { self.close(); if (self.callbacks.onOpenAchievements) self.callbacks.onOpenAchievements(); } },
+      { label: 'Dükkan', action: () => { self.close(); if (self.callbacks.onOpenShop) self.callbacks.onOpenShop(); } },
+      { label: 'Nasıl Oynanır?', action: () => { self.close(); if (self.callbacks.onOpenHelp) self.callbacks.onOpenHelp(); } },
       { label: 'Ana Menü', action: () => { window.location.reload(); } }
     ];
 

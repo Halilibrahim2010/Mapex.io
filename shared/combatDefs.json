@@ -54,6 +54,14 @@
   },
   "effects": {
     "hitFlashColor": 16724787,
-    "hitFlashDurationMs": 120
+    "hitFlashDurationMs": 120,
+    "damageText": {
+      "enabled": true,
+      "risePx": 34,
+      "durationMs": 650,
+      "fontSize": "16px",
+      "enemyColor": "#ffe066",
+      "playerColor": "#ff6b6b"
+    }
   }
 }

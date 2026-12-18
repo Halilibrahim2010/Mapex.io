@@ -1,13 +1,15 @@
 // Oyun sahnesi: yalnızca sistemleri kurar ve her frame onları çalıştırır.
 // Oyun mantığı sistemlerde (world/, systems/, ui/) yaşar; sahne ince kalır.
-import { getGameData, statsList, getCharacters, getCombatDefs } from '../core/ObjectDefs.js';
+import { getGameData, statsList, getCharacters, getCombatDefs, getEventsDefs, getFishingDefs, getObjectDef as getGameItemDef } from '../core/ObjectDefs.js';
 import { consumeStartRequest } from '../core/StartRequest.js';
 import { WorldGenerator } from '../core/WorldGenerator.js';
 import { safeSpawnPoint } from '../world/SpawnPoint.js';
 import { TerrainSystem } from '../systems/TerrainSystem.js';
 import { InteractionSystem } from '../systems/InteractionSystem.js';
 import { DropSystem } from '../systems/DropSystem.js';
+import { PlacedSystem } from '../systems/PlacedSystem.js';
 import { AmbienceSystem } from '../systems/AmbienceSystem.js';
+import { WeatherSystem } from '../systems/WeatherSystem.js';
 import { EnemySystem } from '../systems/EnemySystem.js';
 import { NetworkManager } from '../network/NetworkManager.js';
 import { MovementSync } from '../network/MovementSync.js';
@@ -29,6 +31,12 @@ import { getSettings, onSettingsChange, keyCodeName } from '../core/GameSettings
 import { ChatService } from '../chat/ChatService.js';
 import { ChatBox } from '../chat/ChatBox.js';
 import { ChatNotice } from '../chat/ChatNotice.js';
+import { EventBanner } from '../ui/EventBanner.js';
+import { AchievementsPanel } from '../ui/AchievementsPanel.js';
+import { HelpPanel } from '../ui/HelpPanel.js';
+import { ChestPanel } from '../ui/ChestPanel.js';
+import { ShopPanel } from '../ui/ShopPanel.js';
+import { Minimap } from '../ui/Minimap.js';
 import { DebugOverlay } from '../debug/DebugOverlay.js';
 import { applySessionState } from '../account/index.js';
 
@@ -66,6 +74,8 @@ export class MainScene extends Phaser.Scene {
     this.inventoryOpen = false;
     this.settingsOpen = false;
     this.chatOpen = false;
+    this.achievementsOpen = false;
+    this.unlockedAchievements = new Set();
     this.sfx = new SoundFX();
 
     this.generator = new WorldGenerator(data.chunkSize, data.tileSize);
@@ -83,6 +93,7 @@ export class MainScene extends Phaser.Scene {
     this.ground = new GroundLayer(this, this.generator, this.terrain, this._removedSet(GROUND_KIND));
     this.layer = new ObjectLayer(this, this.generator, this.terrain, this.removedByKind);
     this.drops = new DropSystem(this);
+    this.placed = new PlacedSystem(this);
     this.interactions = new InteractionSystem(this, this.layer);
     this.enemySystem = new EnemySystem(this);
     this.inventory = new Inventory();
@@ -95,13 +106,25 @@ export class MainScene extends Phaser.Scene {
 
     this.hud = new Hud(this);
     this.hud.create();
+    // Üst şeritler: etkinlik / görev / başarım bildirimleri.
+    this.eventBanner = new EventBanner(this);
+    // Mini harita (oyun başlayınca görünür olur; M ile aç/kapa).
+    this.minimap = new Minimap(this);
+    this.minimap.create();
     if (this.player) {
       this.hud.setEnergy(this.player.energy, this.player.maxEnergy);
     }
     this.pauseMenu = new PauseMenu(this, {
       onOpenInventory: () => this.toggleInventory(),
+      onOpenAchievements: () => this.toggleAchievements(),
+      onOpenHelp: () => this.openHelp(),
+      onOpenShop: () => this.openShop(true),
       onStateChange: (open) => { this.menuOpen = open; }
     });
+    this.achievementsPanel = new AchievementsPanel(this);
+    this.helpPanel = new HelpPanel(this);
+    this.chestPanel = new ChestPanel(this);
+    this.shopPanel = new ShopPanel(this);
     this.deathScreen = new DeathScreen(this, {
       onMainMenu: () => window.location.reload(),
       onRespawn: () => this.respawnPlayer()
@@ -109,6 +132,8 @@ export class MainScene extends Phaser.Scene {
     this.dayNight = new DayNightCycle(this);
     this.dayNight.create();
     this.ambience = new AmbienceSystem(this, this.terrain);
+    this.weather = new WeatherSystem(this);
+    this.weather.create();
     this.settingsPanel = new SettingsPanel(this);
 
     this._bindInput();
@@ -119,6 +144,7 @@ export class MainScene extends Phaser.Scene {
       const w = gameSize.width;
       const h = gameSize.height;
       if (this.dayNight) this.dayNight.refreshSize(w, h);
+      if (this.minimap) this.minimap.layout(w, h);
       if (this.inventoryView) this.inventoryView.layoutHotbar(w, h);
       if (this._layoutChatUi) this._layoutChatUi();
       // Ekran ölçüsü değişti: sunucuya yeni görünür alanı bildir.
@@ -160,7 +186,26 @@ export class MainScene extends Phaser.Scene {
     if (this.dead) return;
     if (this.chatBox && this.chatBox.handleKeydown(event)) return;
     if (this._handleInventoryKeys(event)) return;
+    if (this.achievementsOpen && (event.key === 'k' || event.key === 'K')) {
+      this.toggleAchievements();
+      return;
+    }
+    if (this.achievementsOpen && event.key === 'Escape') {
+      this.toggleAchievements();
+      this.escConsumedAt = performance.now();
+      return;
+    }
+    // Başarımlar paneli açıkken diğer oyun tuşları çalışmaz.
+    if (this.achievementsOpen) return;
     if (!this.chatOpen && !this.menuOpen && !this.settingsOpen) {
+      if ((event.key === 'k' || event.key === 'K') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        this.toggleAchievements();
+        return;
+      }
+      if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        if (this.minimap) this.minimap.toggle();
+        return;
+      }
       if (event.key >= '1' && event.key <= '5') {
         const index = parseInt(event.key, 10) - 1;
         if (this.inventoryView && this.inventoryView.hotbar) {
@@ -189,7 +234,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   _pointerDown(pointer) {
-    if (this.dead || this.menuOpen || this.inventoryOpen || this.settingsOpen || this.chatOpen) return;
+    if (this.dead || this.menuOpen || this.inventoryOpen || this.settingsOpen || this.chatOpen || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen) return;
     const point = this._worldPoint(pointer);
     const cursorX = point.x + CURSOR_TIP_OFFSET_X;
     const cursorY = point.y + CURSOR_TIP_OFFSET_Y;
@@ -200,6 +245,14 @@ export class MainScene extends Phaser.Scene {
       if (this.interactions.holdTarget) this.interactions.cancel();
       this.spawnClickEffect(cursorX, cursorY);
       this._attackEnemy(enemy);
+      return;
+    }
+    // Başka bir oyuncuya tıklandıysa (PvP) yakınsa yumruk at.
+    const remote = this._pickRemotePlayerAt(point.x, point.y);
+    if (remote) {
+      if (this.interactions.holdTarget) this.interactions.cancel();
+      this.spawnClickEffect(cursorX, cursorY);
+      this._attackRemotePlayer(remote);
       return;
     }
     this.spawnClickEffect(cursorX, cursorY);
@@ -237,6 +290,47 @@ export class MainScene extends Phaser.Scene {
     this.lastAttackAt = now;
     this.player.faceToward(worldX);
     this.player.triggerAttack();
+    return true;
+  }
+
+  // Tıklanan noktadaki en yakın uzak oyuncu (PvP hedefi).
+  _pickRemotePlayerAt(worldX, worldY) {
+    const remotes = this.network && this.network.remotePlayers;
+    if (!remotes || !remotes.size) return null;
+    const rx = 46;
+    const ry = 62;
+    let best = null;
+    let bestScore = Infinity;
+    for (const remote of remotes.values()) {
+      if (!remote || !remote.sprite) continue;
+      if (Number(remote.health) <= 0) continue;
+      const nx = (worldX - remote.sprite.x) / rx;
+      const ny = (worldY - remote.sprite.y) / ry;
+      const score = nx * nx + ny * ny;
+      if (score <= 1 && score < bestScore) {
+        bestScore = score;
+        best = remote;
+      }
+    }
+    return best;
+  }
+
+  _attackRemotePlayer(remote) {
+    if (!remote || !this.player || !this.network || !this.network.sendAttackPlayer) return false;
+    const attack = (getCombatDefs().player || {}).attack || {};
+    const range = Number(attack.range) || 95;
+    const now = this.time.now;
+    const tx = remote.sprite ? remote.sprite.x : remote.x;
+    const ty = remote.sprite ? remote.sprite.y : remote.y;
+    this.player.faceToward(tx);
+    if (Math.hypot(tx - this.player.x, ty - this.player.y) > range) return false;
+    if (now - this.lastAttackAt < this._punchCooldownMs()) return false;
+    const cost = this._punchEnergyCost();
+    if (!this.player.canSpendEnergy(cost)) return false;
+    if (!this.player.spendEnergy(cost)) return false;
+    this.lastAttackAt = now;
+    this.player.triggerAttack(attack.animationDurationMs);
+    this.network.sendAttackPlayer(remote.id);
     return true;
   }
 
@@ -288,6 +382,10 @@ export class MainScene extends Phaser.Scene {
       if (this.craftingView) this.craftingView.close();
       this.inventoryOpen = false;
     }
+    if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
+    if (this.chestPanel && this.chestPanel.isOpen) this.chestPanel.close();
+    if (this.helpPanel && this.helpPanel.isOpen) this.helpPanel.close();
+    if (this.shopPanel && this.shopPanel.isOpen) this.shopPanel.close();
     if (this.settingsPanel && this.settingsPanel.open) {
       // Ayarlar pause menüsünden açıldıysa geri dönüş pause menüyü tekrar
       // açmasın: önce geri çağrıyı kaldır, sonra kapat.
@@ -295,6 +393,21 @@ export class MainScene extends Phaser.Scene {
       this.settingsPanel.closePanel();
     }
     if (this.pauseMenu && this.pauseMenu.isOpen) this.pauseMenu.close();
+    const deathDef = (getEventsDefs() || {}).death;
+    if (deathDef && this.eventBanner) {
+      this.eventBanner.push({
+        id: deathDef.id,
+        kind: deathDef.kind || 'notice',
+        title: deathDef.title || '',
+        text: deathDef.text || '',
+        durationMs: deathDef.durationMs || 7000
+      });
+    }
+    // Sunucu/yerel sunucu envanterin yarısını yere düşürsün (çift ölüm
+    // bildirimi sunucuda engellenir, yerel modda da güvenli).
+    if (this.network && this.network.sendDeath && this.player) {
+      this.network.sendDeath(this.player.x, this.player.y);
+    }
     if (this.cameras && this.cameras.main && this.cameras.main.flash) {
       this.cameras.main.flash(320, 150, 0, 0);
     }
@@ -359,6 +472,8 @@ export class MainScene extends Phaser.Scene {
       this.hud.setHealth(this.player.health, this.player.maxHealth);
     }
     this.player.activateInput();
+    if (this.minimap) this.minimap.restore();
+    this._scheduleHintEvent();
     this.playerNameText = this.add.text(this.player.x, this.player.y, this.playerName, {
       fontFamily: "Monocraft",
       fontSize: '20px',
@@ -378,6 +493,303 @@ export class MainScene extends Phaser.Scene {
     this.pauseMenu.bindEscapeKey();
     this._bindKeyActions();
     this._startChat();
+  }
+
+  // 15 saniye içinde ağaç kesilmediyse üstte kalıcı görev şeridi göster.
+  // Ağaç kesilince (inventoryState.stats.chopped > 0) şerit tamamlanır.
+  _scheduleHintEvent() {
+    const defs = getEventsDefs() || {};
+    const hint = defs.firstChopHint;
+    if (!hint) return;
+    this._hasChoppedTree = false;
+    this.stats = this.stats || {};
+    const delay = Math.max(0, Number(hint.delayMs) || 15000);
+    const show = () => {
+      if (!this.isStarted || this.dead) return;
+      if (this._hasChoppedTree || (Number(this.stats.chopped) || 0) > 0) return;
+      if (this.eventBanner) {
+        this.eventBanner.push({
+          id: hint.id || 'firstChopHint',
+          kind: hint.kind || 'goal',
+          title: hint.title || '',
+          text: hint.text || '',
+          durationMs: hint.durationMs
+        });
+      }
+    };
+    if (this.time && typeof this.time.delayedCall === 'function') {
+      this.time.delayedCall(delay, show);
+    } else {
+      setTimeout(show, delay);
+    }
+  }
+
+  // Başarımlar paneli: oyunu durdurur, K/ESC veya tekrar çağrı ile kapanır.
+  toggleAchievements() {
+    if (!this.achievementsPanel) return;
+    if (this.achievementsPanel.isOpen) {
+      this.achievementsPanel.close();
+      this.achievementsOpen = false;
+      return;
+    }
+    if (this.inventoryOpen) this.toggleInventory();
+    if (this.menuOpen) this.closeMenu();
+    this.achievementsPanel.setUnlocked(Array.from(this.unlockedAchievements));
+    this.achievementsPanel.show();
+    this.achievementsOpen = true;
+  }
+
+  // Yere konan sandığı açar (E): panel sunucudan gelen içerikle dolar.
+  openChest(id) {
+    if (!this.chestPanel || !id) return;
+    if (this.menuOpen) this.closeMenu();
+    if (this.inventoryOpen) this.toggleInventory();
+    if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
+    this.chestPanel.open(id);
+  }
+
+  closeChest() {
+    if (this.chestPanel && this.chestPanel.isOpen) this.chestPanel.close();
+  }
+
+  // Dükkan paneli: B tuşu ya da duraklatma menüsünden açılır.
+  openShop(fromPause = false) {
+    if (!this.shopPanel) return;
+    if (this.menuOpen) this.closeMenu();
+    if (this.inventoryOpen) this.toggleInventory();
+    if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
+    if (this.chestPanel && this.chestPanel.isOpen) this.chestPanel.close();
+    this.shopPanel.onClose = fromPause
+      ? () => { if (this.pauseMenu && !this.dead) this.pauseMenu.open(); }
+      : null;
+    this.shopPanel.show();
+  }
+
+  closeShop() {
+    if (this.shopPanel && this.shopPanel.isOpen) this.shopPanel.close();
+  }
+
+  onShopResult(data) {
+    if (this.shopPanel && this.shopPanel.isOpen) this.shopPanel.handleResult(data);
+  }
+
+  // "Nasıl Oynanır?" paneli: duraklatma menüsünden açılır, kapanınca menüye döner.
+  openHelp() {
+    if (!this.helpPanel) return;
+    if (this.inventoryOpen) this.toggleInventory();
+    if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
+    this.helpPanel.onClose = () => {
+      if (this.pauseMenu && !this.dead) this.pauseMenu.open();
+    };
+    this.helpPanel.show();
+  }
+
+  // Sunucudan ilk giriş bildirimi geldiğinde kontrolleri anlatan şeridi göster.
+  onWelcome(data) {
+    if (!data || data.firstJoin === false) return;
+    const defs = getEventsDefs() || {};
+    const join = defs.firstJoin;
+    if (!join || !this.eventBanner) return;
+    const push = () => {
+      if (!this.eventBanner) return;
+      this.eventBanner.push({
+        id: join.id || 'controls',
+        kind: join.kind || 'notice',
+        title: join.title || '',
+        text: join.text || '',
+        durationMs: join.durationMs || 8000
+      });
+    };
+    const delay = Math.max(0, Number(join.delayMs) || 0);
+    if (delay > 0 && this.time && typeof this.time.delayedCall === 'function') {
+      this.time.delayedCall(delay, push);
+    } else {
+      push();
+    }
+  }
+
+  // Başarım açıldı: üstte şerit + arpej sesi + HUD ekonomisi.
+  showAchievement(data) {
+    if (!data || !data.id) return;
+    this.unlockedAchievements.add(data.id);
+    if (this.achievementsPanel) {
+      this.achievementsPanel.setUnlocked(Array.from(this.unlockedAchievements));
+    }
+    const defs = getEventsDefs() || {};
+    const notice = defs.achievementNotice || {};
+    const gold = Number(data.gold) || 0;
+    const text = gold > 0
+      ? `${data.name || data.id} — ${data.desc || ''} (+${gold} altın)`.trim()
+      : `${data.name || data.id} — ${data.desc || ''}`.trim();
+    if (this.eventBanner) {
+      this.eventBanner.push({
+        id: `ach:${data.id}`,
+        kind: 'achievement',
+        title: 'Başarım Kazanıldı!',
+        text,
+        durationMs: notice.durationMs || 7500
+      });
+    }
+    if (this.sfx && this.sfx.achievement) this.sfx.achievement();
+    if (data.economy) {
+      if (this.session && typeof this.session.applyState === 'function') {
+        this.session.applyState({ economy: data.economy });
+      }
+      if (this.hud) {
+        this.hud.setSession(this.session || { economy: data.economy });
+      }
+    }
+  }
+
+  // Seviye atlandı: üst şerit + ses + HUD/oturum tazeleme.
+  showLevelUp(data) {
+    if (!data) return;
+    const defs = getEventsDefs() || {};
+    const def = defs.levelUp || { kind: 'notice', title: 'Seviye Atladın!', text: 'Yeni seviye: {level}', durationMs: 6000 };
+    const level = Number(data.level) || 1;
+    if (this.eventBanner) {
+      this.eventBanner.push({
+        id: `level:${level}`,
+        kind: def.kind || 'notice',
+        title: def.title || '',
+        text: String(def.text || 'Yeni seviye: {level}').replace('{level}', String(level)),
+        durationMs: def.durationMs || 6000
+      });
+    }
+    if (this.sfx && this.sfx.levelUp) this.sfx.levelUp();
+    else if (this.sfx && this.sfx.achievement) this.sfx.achievement();
+    // Seviye ödülü: can tavanı playerHealthUpdate ile gelir; enerji tavanı burada.
+    if (this.player && Number(data.maxEnergy) > 0) {
+      const nextMax = Number(data.maxEnergy);
+      const diff = Math.max(0, nextMax - Number(this.player.maxEnergy || 0));
+      this.player.maxEnergy = nextMax;
+      if (this.player.setEnergy) {
+        this.player.setEnergy(Math.min(nextMax, Number(this.player.energy || 0) + diff), nextMax);
+      }
+    }
+    if (data.economy) {
+      if (this.session && typeof this.session.applyState === 'function') {
+        this.session.applyState({ economy: data.economy });
+      }
+      if (this.hud) this.hud.setSession(this.session || { economy: data.economy });
+    }
+  }
+
+  // Hasar sayısı: dünya üzerinde yükselip kaybolan kısa bir yazı.
+  spawnDamageText(x, y, amount, kind = 'enemy') {
+    const value = Math.round(Number(amount) || 0);
+    if (value <= 0) return;
+    const effects = (getCombatDefs() || {}).effects || {};
+    const cfg = effects.damageText || {};
+    if (cfg.enabled === false) return;
+    if (!this.add || !this.tweens) return;
+    const text = this.add.text(x, y, `-${value}`, {
+      fontFamily: 'Monocraft',
+      fontSize: cfg.fontSize || '16px',
+      fontStyle: 'bold',
+      color: kind === 'player' ? (cfg.playerColor || '#ff6b6b') : (cfg.enemyColor || '#ffe066'),
+      stroke: '#000000',
+      strokeThickness: 3
+    }).setOrigin(0.5).setDepth(9000);
+    this.tweens.add({
+      targets: text,
+      y: y - (Number(cfg.risePx) || 34),
+      alpha: 0,
+      duration: Math.max(150, Number(cfg.durationMs) || 650),
+      ease: 'Cubic.easeOut',
+      onComplete: () => { if (text && text.destroy) text.destroy(); }
+    });
+  }
+
+  // Gündüz/gece geçişlerinde kısa ortam bildirimi gösterir.
+  _updateEnvironmentBanners() {
+    if (!this.isStarted || !this.dayNight || !this.eventBanner) return;
+    const isNight = this.dayNight.nightness > 0.55;
+    if (this._wasNight === null || this._wasNight === undefined) {
+      this._wasNight = isNight;
+      return;
+    }
+    if (isNight === this._wasNight) return;
+    this._wasNight = isNight;
+    const defs = getEventsDefs() || {};
+    const def = isNight ? defs.nightFalls : defs.dayBreaks;
+    if (def) this.eventBanner.push({ ...def });
+  }
+
+  // Can %30'un altındayken düzenli kalp atışı sesi çalar.
+  _updateLowHealthWarning(delta) {
+    if (!this.isStarted || this.dead || !this.player) return;
+    const max = Number(this.player.maxHealth) > 0 ? Number(this.player.maxHealth) : 100;
+    const health = Number(this.player.health) || 0;
+    if (health > 0 && health / max < 0.3) {
+      this._heartbeatTimer = (this._heartbeatTimer || 0) + (Number(delta) || 0);
+      if (this._heartbeatTimer >= 1100) {
+        this._heartbeatTimer = 0;
+        if (this.sfx && this.sfx.heartbeat) this.sfx.heartbeat();
+      }
+    } else {
+      this._heartbeatTimer = 0;
+    }
+  }
+
+  // Hız/zırh gibi geçici etkilerin kalan süresini HUD'da gösterir.
+  _updateBuffDisplay() {
+    if (!this.hud || !this.hud.setBuffs || !this.player) return;
+    const now = this.time && Number.isFinite(this.time.now) ? this.time.now : Date.now();
+    const effects = [];
+    if (this.player.speedBoostUntil > now) {
+      const sec = Math.ceil((this.player.speedBoostUntil - now) / 1000);
+      effects.push(`Hız x${Number(this.player.speedBoostMultiplier || 1).toFixed(1)} (${sec} sn)`);
+    }
+    const wallNow = Date.now();
+    if (this.player.armorUntil > wallNow) {
+      const sec = Math.ceil((this.player.armorUntil - wallNow) / 1000);
+      effects.push(`Zırh %${Math.round((1 - Number(this.player.armorMultiplier || 1)) * 100)} (${sec} sn)`);
+    }
+    this.hud.setBuffs(effects);
+  }
+
+  // Açık sandık uzaklaşınca kendiliğinden kapanır.
+  _updateChestDistance() {
+    if (!this.chestPanel || !this.chestPanel.isOpen || !this.player || !this.placed) return;
+    const id = this.chestPanel.id;
+    const record = this.placed.records.get(id);
+    if (!record) {
+      this.chestPanel.close();
+      return;
+    }
+    if (Math.hypot(this.player.x - record.x, this.player.y - record.y) > 130) {
+      this.chestPanel.close();
+    }
+  }
+
+  // /reset-server: dünyayı baştan kur (kesilen nesneler ve düşenler temizlenir).
+  applyWorldReset() {
+    this.removedByKind = {};
+    if (this.layer && typeof this.layer.reset === 'function') this.layer.reset();
+    if (this.ground && typeof this.ground.reset === 'function') this.ground.reset();
+    if (this.chestPanel && this.chestPanel.isOpen) this.chestPanel.close();
+    if (this.drops) this.drops.applyState([]);
+    if (this.placed) this.placed.clear();
+    if (this.enemySystem) this.enemySystem.clear();
+    if (this.minimap) this.minimap.redraw();
+    const defs = getEventsDefs() || {};
+    const resetDef = defs.worldReset || {
+      id: 'worldReset',
+      kind: 'notice',
+      title: 'Dünya Sıfırlandı',
+      text: 'Sunucu yeniden başlatıldı; her şey baştan.',
+      durationMs: 6000
+    };
+    if (this.eventBanner) {
+      this.eventBanner.push({
+        id: resetDef.id,
+        kind: resetDef.kind || 'notice',
+        title: resetDef.title || '',
+        text: resetDef.text || '',
+        durationMs: resetDef.durationMs || 6000
+      });
+    }
   }
 
   // Sohbet: servis (ag), pencere (sol altta) ve bildirimler (ustte) birlikte kurulur.
@@ -406,7 +818,14 @@ export class MainScene extends Phaser.Scene {
       this.session.applyState(state);
       if (state.displayName) this.playerName = state.displayName;
     }
+    if (Array.isArray(state.achievements)) {
+      this.unlockedAchievements = new Set(state.achievements);
+      if (this.achievementsPanel) {
+        this.achievementsPanel.setUnlocked(state.achievements);
+      }
+    }
     if (this.hud) this.hud.setSession(state.economy ? state : this.session);
+    if (this.shopPanel && this.shopPanel.isOpen) this.shopPanel.refresh();
     if (this.sessionBarRefresh) this.sessionBarRefresh();
   }
 
@@ -426,23 +845,61 @@ export class MainScene extends Phaser.Scene {
 
   // Aksiyon tuşları Ayarlar'dan gelir; ayar değişince tuşlar canlı yeniden bağlanır.
   _bindKeyActions() {
+    const blocked = () => this.menuOpen || this.settingsOpen || this.chatOpen
+      || this.chestOpen || this.helpOpen || this.shopOpen;
     this._keyHandlers = {
       inventory: () => {
-        if (!this.menuOpen && !this.settingsOpen && !this.chatOpen) this.toggleInventory();
+        if (!blocked()) this.toggleInventory();
       },
       pickup: () => {
-        if (this.menuOpen || this.settingsOpen || this.chatOpen) return;
+        if (blocked()) return;
         this.interactions.pickUpNearby(this.drops);
       },
       dropItem: () => {
-        if (this.menuOpen || this.settingsOpen || this.chatOpen) return;
+        if (blocked()) return;
         const entry = this.inventoryView.selectedEntry;
         if (this.inventoryView.isOpen && entry) this.dropItem(entry.slot.itemId, 1);
+      },
+      placeItem: () => {
+        if (blocked() || this.inventoryOpen) return;
+        this.placeSelectedItem();
+      },
+      useItem: () => {
+        if (blocked() || this.inventoryOpen) return;
+        this.useSelectedItem();
+      },
+      shop: () => {
+        if (this.menuOpen || this.settingsOpen || this.chatOpen || this.chestOpen
+          || this.helpOpen) return;
+        if (this.shopOpen) {
+          this.closeShop();
+          return;
+        }
+        this.openShop(false);
       }
     };
     this._attachAllKeys();
+    // Hotbar hızlı seçimi: 1-5 rakamları her zaman aynı slota atlar.
+    if (!this._hotbarKeyAttached && this.input && this.input.keyboard) {
+      this._hotbarKeyAttached = true;
+      this.input.keyboard.on('keydown', (event) => this._handleHotbarKey(event));
+    }
     // Ayar değişince tuşları yeniden bağla (panel kapandığında temizlenir).
     this._settingsUnsubscribe = onSettingsChange(() => this._rebindKeys());
+  }
+
+  // 1..5 tuşları: hotbar slotunu seçer, elindeki eşyayı günceller.
+  _handleHotbarKey(event) {
+    if (!event || !event.code) return;
+    const match = /^(?:Digit|Numpad)([1-5])$/.exec(event.code);
+    if (!match) return;
+    if (this.menuOpen || this.settingsOpen || this.chatOpen || this.inventoryOpen
+      || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen || this.dead) return;
+    if (this.chatBox && this.chatBox.isOpen) return;
+    if (!this.inventoryView || !this.inventoryView.hotbar) return;
+    const index = Number(match[1]) - 1;
+    this.inventoryView.selectHotbar(index);
+    if (this.player) this.player.setHeldItem(this.inventoryView.selectedHotbarItem);
   }
 
   // Tuş event adları Phaser'da 'keydown-<KeyCodes adı>' biçimindedir.
@@ -498,6 +955,146 @@ export class MainScene extends Phaser.Scene {
     this.network.sendDrop(itemId, count, x, y);
   }
 
+  // Seçili hotbar eşyası yerleştirilebilirse (ör. kamp ateşi) oyuncunun
+  // önüne koyar. Su üstüne konamaz. Doğrulama sunucuda da yapılır.
+  placeSelectedItem() {
+    if (!this.player || !this.network || !this.network.sendPlace) return false;
+    const itemId = (this.inventoryView && this.inventoryView.selectedHotbarItem)
+      || (this.inventoryView && this.inventoryView.selectedEntry && this.inventoryView.selectedEntry.slot.itemId);
+    if (!itemId) return false;
+    const itemDef = this.inventoryDefOf(itemId);
+    if (!itemDef || !itemDef.placeable) return false;
+    const side = this.player.facingLeft ? -48 : 48;
+    const x = Math.round(this.player.x + side);
+    const y = Math.round(this.player.y + 10);
+    if (this.terrain && this.terrain.isWaterAt(x, y)) {
+      if (this.eventBanner) {
+        const msg = (getEventsDefs() || {}).placeWater || {
+          id: 'placeWater', kind: 'notice', text: 'Suyun üstüne bir şey koyamazsın.', durationMs: 3500
+        };
+        this.eventBanner.push({ ...msg });
+      }
+      return false;
+    }
+    this.network.sendPlace(itemId, x, y);
+    return true;
+  }
+
+  // Seçili hotbar eşyası tüketilebilir ya da aletse (olta) kullanır; seçim
+  // yoksa envanterdeki ilk tüketilebilir eşyayı, o da yoksa olta arar.
+  useSelectedItem() {
+    if (!this.player) return false;
+    if (Number(this.player.health) <= 0) return false;
+    const defOf = (itemId) => this.inventoryDefOf(itemId);
+    const isConsumable = (itemId) => Boolean(defOf(itemId) && defOf(itemId).consume);
+    const isFishingRod = (itemId) => {
+      const def = defOf(itemId);
+      return Boolean(def && def.tool && def.tool.action === 'fish');
+    };
+    let itemId = (this.inventoryView && this.inventoryView.selectedHotbarItem) || null;
+    if (itemId && isFishingRod(itemId)) return this.tryFish();
+    if (!itemId || !isConsumable(itemId)) {
+      const entries = this.inventoryItems();
+      const first = entries.find((entry) => entry && entry.slot && isConsumable(entry.slot.itemId));
+      itemId = first ? first.slot.itemId : null;
+      if (!itemId) {
+        const rodEntry = entries.find((entry) => entry && entry.slot && isFishingRod(entry.slot.itemId));
+        if (rodEntry) return this.tryFish();
+        return false;
+      }
+    }
+    if (!this.network || !this.network.sendConsume) return false;
+    this.network.sendConsume(itemId);
+    return true;
+  }
+
+  // Su kenarında olta at: yakında su yoksa kısa bir uyarı gösterilir.
+  tryFish() {
+    if (!this.player || !this.network || !this.network.sendFish) return false;
+    if (Number(this.player.health) <= 0) return false;
+    const now = this.time && Number.isFinite(this.time.now) ? this.time.now : Date.now();
+    if (now - (this._lastFishCastAt || 0) < 900) return false;
+    const defs = getFishingDefs ? getFishingDefs() : {};
+    const range = Number(defs.range) > 0 ? Number(defs.range) : 96;
+    const terrain = this.terrain;
+    let nearWater = false;
+    if (terrain && typeof terrain.isWaterAt === 'function') {
+      for (let i = 0; i < 8 && !nearWater; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        nearWater = terrain.isWaterAt(
+          this.player.x + Math.cos(angle) * range,
+          this.player.y + Math.sin(angle) * range
+        );
+      }
+    }
+    if (!nearWater) {
+      const defs2 = getEventsDefs() || {};
+      const msg = defs2.fishNoWater || {
+        id: 'fishNoWater', kind: 'notice', title: 'Olta',
+        text: 'Balık tutmak için su kenarına yaklaş.', durationMs: 3000
+      };
+      if (this.eventBanner) this.eventBanner.push({ ...msg });
+      return false;
+    }
+    this._lastFishCastAt = now;
+    if (this.sfx && this.sfx.fishCast) this.sfx.fishCast();
+    this.network.sendFish();
+    return true;
+  }
+
+  // Düşman ödülü altını: kısa bildirim şeridi + toplama sesi.
+  onGoldGained(data) {
+    if (!data || !(Number(data.amount) > 0)) return;
+    const defs = getEventsDefs() || {};
+    const template = defs.goldGained || {
+      id: 'goldGained', kind: 'notice', title: 'Altın Kazandın!',
+      text: '+{amount} altın', durationMs: 2400
+    };
+    if (this.eventBanner) {
+      this.eventBanner.push({
+        id: template.id || 'goldGained',
+        kind: template.kind || 'notice',
+        title: template.title || 'Altın Kazandın!',
+        text: String(template.text || '+{amount} altın').replace('{amount}', String(Math.floor(Number(data.amount)))),
+        durationMs: template.durationMs || 2400
+      });
+    }
+    if (this.sfx && this.sfx.pickup) this.sfx.pickup();
+    if (this.hud && this.session && data.economy && typeof this.session.applyState === 'function') {
+      this.session.applyState({ economy: data.economy });
+      this.hud.setSession(this.session);
+    }
+  }
+
+  // Sunucudan balık tutuldu bildirimi: kısa bildirim şeridi.
+  onFishCaught(data) {
+    if (!data) return;
+    const defs = getEventsDefs() || {};
+    const template = defs.fishCaught || {
+      id: 'fishCaught', kind: 'notice', title: 'Balık Tuttun!',
+      text: '{item} yakaladın.', durationMs: 3500
+    };
+    const name = data.name || data.itemId || 'Balık';
+    if (this.eventBanner) {
+      this.eventBanner.push({
+        id: template.id || 'fishCaught',
+        kind: template.kind || 'notice',
+        title: template.title || 'Balık Tuttun!',
+        text: String(template.text || '{item} yakaladın.').replace('{item}', name),
+        durationMs: template.durationMs || 3500
+      });
+    }
+  }
+
+  inventoryDefOf(itemId) {
+    // ObjectDefs'ten nesne tanımını al (döngüsel import olmadan).
+    try {
+      return getGameItemDef(itemId);
+    } catch (error) {
+      return null;
+    }
+  }
+
   toggleInventory() {
     if (this.inventoryView.isOpen) {
       this.inventoryView.close();
@@ -508,7 +1105,10 @@ export class MainScene extends Phaser.Scene {
     if (this.menuOpen) this.closeMenu();
     this.inventoryOpen = true;
     this.inventoryView.open(this.inventoryItems());
-    // Üretim düğmesi envanterin altına eklenir; basınca sağda paneller açılır.
+    // Üretim ve Sırala düğmeleri envanterin altına yan yana eklenir.
+    this.inventoryView.addSortButton(() => {
+      if (this.network && this.network.sendSortInventory) this.network.sendSortInventory();
+    });
     this.inventoryView.addCraftButton(() => this.toggleCrafting());
   }
 
@@ -548,11 +1148,21 @@ export class MainScene extends Phaser.Scene {
     if (!state) return;
     this.inventory.applyState(state.slots);
     this.stats = state.stats || {};
+    if ((Number(this.stats.chopped) || 0) > 0) {
+      this._hasChoppedTree = true;
+      const hint = (getEventsDefs() || {}).firstChopHint;
+      if (hint && this.eventBanner) {
+        this.eventBanner.completeGoal(hint.id || 'firstChopHint');
+      }
+    }
     if (state.drops) this.drops.applyState(state.drops);
+    if (this.chestPanel && this.chestPanel.isOpen) this.chestPanel.refresh();
+    if (this.shopPanel && this.shopPanel.isOpen) this.shopPanel.onInventoryChange();
     this.refreshUi();
     // Üretim sonucu geldi: bekleyen üretim varsa slotları boşalt.
-    if (this._pendingCraft && this.craftingView && this.craftingView.isOpen) {
-      this.craftingView.onCrafted();
+    if (this._pendingCraft) {
+      if (this.craftingView && this.craftingView.isOpen) this.craftingView.onCrafted();
+      if (this.sfx && this.sfx.craft) this.sfx.craft();
     }
     this._pendingCraft = null;
   }
@@ -561,6 +1171,7 @@ export class MainScene extends Phaser.Scene {
     if (!state) return;
     for (const item of state.removed || []) this.handleRemoteObjectRemoved(item.kind, item.id);
     if (state.drops) this.drops.applyState(state.drops);
+    if (state.placed && this.placed) this.placed.applyState(state.placed);
     if (state.enemies && this.enemySystem) {
       this.enemySystem.sync({
         t: state.serverTime,
@@ -605,7 +1216,7 @@ export class MainScene extends Phaser.Scene {
   // --- Frame döngüsü ---
 
   update(time, delta) {
-    if (this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen) {
+    if (this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen && !this.achievementsOpen) {
       // Katmanlar önce tazelenir: çarpışma çözümü güncel collider'larla yapılmalı.
       this._updateLayers();
       this.player.update(delta);
@@ -614,13 +1225,23 @@ export class MainScene extends Phaser.Scene {
       this._syncNetwork();
       this._updateDepth();
     }
+    if (this.network && this.network.socket && typeof this.network.socket.tick === 'function') {
+      this.network.socket.tick(delta);
+    }
     if (this.enemySystem) this.enemySystem.update(delta);
     this.interactions.updateHover(this.drops);
     this.updateClickEffects();
     this.ground.updateWater(time);
     this.dayNight.update(delta);
+    this._updateEnvironmentBanners();
+    this._updateLowHealthWarning(delta);
+    this._updateChestDistance();
+    this._updateBuffDisplay();
     this.ambience.update(delta);
+    if (this.weather) this.weather.update(delta);
+    if (this.minimap && this.isStarted) this.minimap.update(delta);
     if (this.inventoryView.isOpen) this.refreshUi();
+    if (this.eventBanner) this.eventBanner.update();
     this._updateChat();
     if (this.deathScreen) this.deathScreen.update(delta);
     if (this.debugOverlay) this.debugOverlay.update();

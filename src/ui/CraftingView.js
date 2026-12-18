@@ -24,6 +24,8 @@ export class CraftingView {
     this.slots = [null, null, null, null];
     this.slotCells = [];
     this.recipeRows = [];
+    this.recipePage = 0;
+    this.recipeNav = null;
     this.resultIcon = null;
     this.resultText = null;
     this.craftButton = null;
@@ -41,6 +43,7 @@ export class CraftingView {
     this.open = true;
     this.slots = [null, null, null, null];
     this.selectedRecipeId = null;
+    this.recipePage = 0;
     try {
       this.recipeList = craftingRecipes();
     } catch (error) {
@@ -122,12 +125,100 @@ export class CraftingView {
     this.refresh();
   }
 
+  _hasIngredients(recipe) {
+    const inventory = this.scene.inventory;
+    if (!inventory || !recipe || !Array.isArray(recipe.inputs)) return false;
+    return recipe.inputs.every((input) => {
+      if (!input || !input.itemId) return true;
+      return inventory.count(input.itemId) >= Math.max(1, Number(input.count) || 1);
+    });
+  }
+
   _buildRecipeRows(group, cx, upperY, panelW, upperH, d) {
     this.recipeRows = [];
-    const listTop = upperY - upperH / 2 + 44;
+    this._recipeRowObjects = [];
+    this._recipeGroup = group;
+    this._recipeLayout = { cx, upperY, panelW, upperH, d };
+    this.recipeNav = group;
+
     const rowH = 44;
     const maxRows = Math.max(1, Math.floor((upperH - 56) / rowH));
-    const rows = this.recipeList.slice(0, maxRows);
+    const pageCount = Math.max(1, Math.ceil(this.recipeList.length / maxRows));
+    this.recipePage = Math.max(0, Math.min(pageCount - 1, this.recipePage || 0));
+    this.recipePageMaxRows = maxRows;
+
+    // Sayfa gezinme düğmeleri (tarif listesi uzunsa): ‹ sayfa/toplam ›
+    const navY = upperY - upperH / 2 + 22;
+    const prev = this.scene.add
+      .text(cx + panelW / 2 - 72, navY, '‹', {
+        fontFamily: 'Monocraft', fontSize: '22px', fontStyle: 'bold', color: '#ffe9b0'
+      })
+      .setOrigin(0.5).setDepth(d).setScrollFactor(0).setInteractive({ useHandCursor: true });
+    const next = this.scene.add
+      .text(cx + panelW / 2 - 18, navY, '›', {
+        fontFamily: 'Monocraft', fontSize: '22px', fontStyle: 'bold', color: '#ffe9b0'
+      })
+      .setOrigin(0.5).setDepth(d).setScrollFactor(0).setInteractive({ useHandCursor: true });
+    const pageText = this.scene.add
+      .text(cx + panelW / 2 - 45, navY, '', {
+        fontFamily: 'Monocraft', fontSize: '11px', color: '#c1c19d'
+      })
+      .setOrigin(0.5).setDepth(d).setScrollFactor(0);
+    group.add(prev);
+    group.add(next);
+    group.add(pageText);
+    prev.on('pointerdown', () => this._changeRecipePage(-1));
+    next.on('pointerdown', () => this._changeRecipePage(1));
+    this._recipeNav = { prev, next, pageText, pageCount, maxRows };
+
+    // Fare tekerleği ile de sayfa değiştirilebilir.
+    this._onWheel = (pointer, gameObjects, deltaX, deltaY) => {
+      if (!this.open) return;
+      if (pointer && pointer.x !== undefined) {
+        const cam = this.scene.cameras.main;
+        const insideX = pointer.x >= cx - panelW / 2 && pointer.x <= cx + panelW / 2;
+        const top = upperY - upperH / 2;
+        const insideY = pointer.y >= top && pointer.y <= top + upperH;
+        if (insideX && insideY) this._changeRecipePage(deltaY > 0 ? 1 : -1);
+      }
+    };
+    this.scene.input.on('wheel', this._onWheel);
+
+    this._renderRecipeRows();
+  }
+
+  _changeRecipePage(step) {
+    const nav = this._recipeNav;
+    if (!nav || nav.pageCount <= 1) return;
+    const nextPage = Math.max(0, Math.min(nav.pageCount - 1, this.recipePage + step));
+    if (nextPage === this.recipePage) return;
+    this.recipePage = nextPage;
+    this._renderRecipeRows();
+  }
+
+  _renderRecipeRows() {
+    const layout = this._recipeLayout;
+    if (!layout) return;
+    const { cx, upperY, panelW, upperH, d } = layout;
+    const group = this._recipeGroup;
+    for (const obj of this._recipeRowObjects || []) {
+      if (obj && obj.destroy) obj.destroy();
+    }
+    this._recipeRowObjects = [];
+    this.recipeRows = [];
+
+    const listTop = upperY - upperH / 2 + 44;
+    const rowH = 44;
+    const maxRows = this._recipeNav ? this._recipeNav.maxRows : 3;
+    const pageCount = this._recipeNav ? this._recipeNav.pageCount : 1;
+    if (this._recipeNav) {
+      this._recipeNav.pageText.setText(`${this.recipePage + 1}/${pageCount}`);
+      this._recipeNav.prev.setAlpha(this.recipePage > 0 ? 1 : 0.3);
+      this._recipeNav.next.setAlpha(this.recipePage < pageCount - 1 ? 1 : 0.3);
+    }
+
+    const start = this.recipePage * maxRows;
+    const rows = this.recipeList.slice(start, start + maxRows);
     if (!rows.length) {
       const empty = this.scene.add
         .text(cx, listTop + 20, "Tarif yok", {
@@ -139,10 +230,12 @@ export class CraftingView {
         .setDepth(d)
         .setScrollFactor(0);
       group.add(empty);
+      this._recipeRowObjects.push(empty);
       return;
     }
     rows.forEach((recipe, i) => {
       const y = listTop + i * rowH + rowH / 2;
+      const craftable = this._hasIngredients(recipe);
       const bg = this.scene.add
         .rectangle(cx, y, panelW - 16, rowH - 6, 0x241a10)
         .setDepth(d)
@@ -167,7 +260,7 @@ export class CraftingView {
           {
             fontFamily: "Monocraft",
             fontSize: "15px",
-            color: "#ffe9b0",
+            color: craftable ? "#a8e06a" : "#ffe9b0",
           },
         )
         .setOrigin(0, 0.5)
@@ -198,6 +291,7 @@ export class CraftingView {
       });
       bg.on("pointerdown", () => this.selectRecipe(recipe.id));
       this.recipeRows.push({ bg, recipeId: recipe.id });
+      this._recipeRowObjects.push(bg, icon, label, sub);
     });
   }
 
@@ -450,6 +544,12 @@ export class CraftingView {
       this.group = null;
     }
     this.recipeRows = [];
+    this._recipeRowObjects = [];
+    this._recipeNav = null;
+    if (this._onWheel) {
+      this.scene.input.off('wheel', this._onWheel);
+      this._onWheel = null;
+    }
     this.slotCells = [];
     this.resultIcon = null;
     this.resultText = null;

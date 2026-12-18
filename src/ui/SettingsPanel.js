@@ -6,7 +6,7 @@ import { UI_DEPTH } from './uiDepth.js';
 import { getSettings, setVolume, setBinding, setChatText, keyCodeName } from '../core/GameSettings.js';
 
 const PANEL_W = 460;
-const PANEL_H = 620;
+const PANEL_H = 680;
 const TRACK_W = 220;   // kaydırıcı rayının genişliği
 const TRACK_H = 8;
 const HIT_H = 26;      // rayın tıklama/sürükleme alanı: kolay tutulsun
@@ -19,6 +19,9 @@ const KEY_ACTIONS = [
   { action: 'pickup', label: 'Eşya Al' },
   { action: 'inventory', label: 'Envanter' },
   { action: 'dropItem', label: 'Eşya Bırak' },
+  { action: 'placeItem', label: 'Eşya Yerleştir' },
+  { action: 'useItem', label: 'Eşya Kullan' },
+  { action: 'shop', label: 'Dükkan' },
   { action: 'timeSkip', label: 'Zaman Hızlandır' },
   { action: 'chatOpen', label: 'Sohbeti Aç' },
   { action: 'chatSend', label: 'Mesaj Gönder' }
@@ -69,34 +72,34 @@ export class SettingsPanel {
       fontFamily: 'Monocraft', fontSize: '30px', fontStyle: 'bold', color: '#c8f7bf'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 2).setScrollFactor(0));
 
-    let y = ch / 2 - PANEL_H / 2 + 84;
+    let y = ch / 2 - PANEL_H / 2 + 70;
     this._addSlider('Ana Ses', 'master', y);
-    y += 60;
+    y += 56;
     this._addSlider('Ortam Sesleri', 'ambience', y);
-    y += 78;
+    y += 68;
 
     group.add(scene.add.text(cw / 2, y, 'TUŞ ATAMALARI', {
       fontFamily: 'Monocraft', fontSize: '16px', color: '#4cd964'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 2).setScrollFactor(0));
-    y += 40;
+    y += 34;
 
     for (const ka of KEY_ACTIONS) {
       this._addKeyRow(ka.label, ka.action, y);
-      y += 48;
+      y += 34;
     }
 
-    y += 20;
+    y += 12;
     group.add(scene.add.text(cw / 2, y, 'SOHBET', {
       fontFamily: 'Monocraft', fontSize: '16px', color: '#4cd964'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 2).setScrollFactor(0));
-    y += 30;
+    y += 24;
 
     for (const field of CHAT_TEXT_FIELDS) {
       this._addTextRow(field.label, field.key, y);
-      y += 38;
+      y += 32;
     }
 
-    this._addBackButton(cw / 2, ch / 2 + PANEL_H / 2 - 36);
+    this._addBackButton(cw / 2, ch / 2 + PANEL_H / 2 - 34);
 
     // Kaydırıcı sürüklemesi sahne seviyesinde izlenir: kol bırakılana kadar
     // hangi kaydırıcının tutulduğunu aktifSlider tutar.

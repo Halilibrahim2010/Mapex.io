@@ -96,6 +96,15 @@ export class InteractionSystem {
         return;
       }
     }
+    // Yere konan nesne (ör. kamp ateşi) yakındaysa hover etiketi onu gösterir.
+    const placed = this.scene.placed;
+    if (placed && typeof placed.nearestRecord === 'function') {
+      const record = placed.nearestRecord();
+      if (record) {
+        this.showHover('placed', { x: record.x, y: record.y }, record.def.stackLabel || record.def.name);
+        return;
+      }
+    }
     const record = this.nearestPickup(60);
     if (!record) {
       this.hideHover();
@@ -108,9 +117,10 @@ export class InteractionSystem {
     return getObjectDef(itemId);
   }
 
-  // E tuşu: önce yerdeki eşya, sonra dünyadaki toplanabilir nesne.
+  // E tuşu: önce yerdeki eşya, sonra yere konan nesne, en son toplanabilir nesne.
   pickUpNearby(drops) {
     if (drops && drops.pickupNearest()) return true;
+    if (this.scene.placed && this.scene.placed.pickupNearest()) return true;
     return this.pickNearest(60);
   }
 
@@ -150,11 +160,22 @@ export class InteractionSystem {
     this.scene.movementSync.setHold(this._holdSnapshot());
   }
 
+  // Elindeki alet kesme hızını artırıyorsa (ör. Taş Balta) etkin süre kısalır.
+  _holdTime(record) {
+    const base = Number(record.def.harvest.holdTime) || 0;
+    const heldId = this.scene.player && this.scene.player.heldItemId;
+    const heldDef = heldId ? getObjectDef(heldId) : null;
+    const mult = heldDef && heldDef.tool && heldDef.tool.action === 'chop'
+      ? Number(heldDef.tool.speedMultiplier) || 1
+      : 1;
+    return mult > 1 ? base / mult : base;
+  }
+
   _holdSnapshot() {
     if (!this.holdTarget) return { id: null, progress: 0, x: 0, y: 0 };
     const record = this.layer.get(this.holdTarget);
     if (!record) return { id: null, progress: 0, x: 0, y: 0 };
-    const ratio = Math.min(1, record.progress / record.def.harvest.holdTime);
+    const ratio = Math.min(1, record.progress / Math.max(0.001, this._holdTime(record)));
     return { id: this.holdTarget, progress: Math.round(ratio * 100) / 100, x: record.data.x, y: record.data.y };
   }
 
@@ -210,7 +231,7 @@ export class InteractionSystem {
     record.progress += dt;
     this._drawProgressBar(record);
     this._broadcastHold();
-    if (record.progress >= harvest.holdTime) {
+    if (record.progress >= this._holdTime(record)) {
       this._break(record);
       this.holdTarget = null;
       this.chopBar.clear();
@@ -243,7 +264,7 @@ export class InteractionSystem {
     const h = 6;
     const x = record.data.x - w / 2;
     const y = record.data.y - 74;
-    const progress = Math.min(1, record.progress / record.def.harvest.holdTime);
+    const progress = Math.min(1, record.progress / Math.max(0.001, this._holdTime(record)));
     g.fillStyle(0x000000, 0.55).fillRoundedRect(x - 1, y - 1, w + 2, h + 2, 3);
     g.fillStyle(0x3a2a18, 1).fillRoundedRect(x, y, w, h, 2);
     g.fillStyle(0x7ec850, 1).fillRoundedRect(x, y, Math.max(2, w * progress), h, 2);
@@ -270,6 +291,10 @@ export class InteractionSystem {
     }
     for (const stump of this.layer.stumps) {
       this._pushOutOfCircle(player, stump.x, stump.y, stump.collider);
+    }
+    // Oyuncuların yerleştirdiği duvar/çit gibi katı yapılar.
+    if (this.scene.placed && typeof this.scene.placed.resolveCollisions === 'function') {
+      this.scene.placed.resolveCollisions();
     }
   }
 

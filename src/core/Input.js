@@ -76,7 +76,7 @@ export class PlayerInput {
   }
 
   getVector() {
-    if (!this.active || this.scene.chatOpen || (this.scene.chatBox && this.scene.chatBox.isOpen) || this.scene.menuOpen || this.scene.inventoryOpen || this.scene.settingsOpen || this.scene.dead) {
+    if (!this.active || this.scene.chatOpen || (this.scene.chatBox && this.scene.chatBox.isOpen) || this.scene.menuOpen || this.scene.inventoryOpen || this.scene.settingsOpen || this.scene.achievementsOpen || this.scene.helpOpen || this.scene.chestOpen || this.scene.shopOpen || this.scene.dead) {
       return { moveX: 0, moveY: 0, sprint: false };
     }
 

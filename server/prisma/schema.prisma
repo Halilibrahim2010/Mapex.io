@@ -68,9 +68,23 @@ model UserProgress {
   health    Int?     @default(100)
   maxHealth Int?     @default(100) @map("max_health")
   charId    Int?     @default(1) @map("char_id")
+  achievements Json  @default("[]")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("user_progress")
+}
+
+// --- Kalıcı dünya durumu (tek satır: id = 1) -------------------------------
+model WorldState {
+  id        Int      @id
+  removed   Json     @default("[]")
+  drops     Json     @default("[]")
+  placed    Json     @default("[]")
+  dropSeq   Int      @default(0) @map("drop_seq")
+  placedSeq Int      @default(0) @map("placed_seq")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("world_state")
 }
 
 // --- 3. Envanter sistemi ---------------------------------------------------

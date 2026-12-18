@@ -24,7 +24,7 @@ function check(label, condition, detail) {
 // NetworkManager'ı ile aynı sözleşme).
 function connect({ name, token, char = 1 } = {}) {
   return new Promise((resolve) => {
-    const socket = io(URL, { auth: { version: '1.2.0' }, forceNew: true, reconnection: false });
+    const socket = io(URL, { auth: { version: '1.3.0' }, forceNew: true, reconnection: false });
     const store = {
       socket, sessionState: null, inventoryState: null,
       playerTeleport: [], playerHealthUpdate: [], playerNameSet: []

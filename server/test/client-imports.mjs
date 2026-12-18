@@ -39,6 +39,13 @@ const modules = [
   'src/account/AuthApi.js',
   'src/account/SessionProvider.js',
   'src/ui/AccountRules.js',
+  'src/ui/EventBanner.js',
+  'src/ui/AchievementsPanel.js',
+  'src/ui/HelpPanel.js',
+  'src/ui/ChestPanel.js',
+  'src/ui/ShopPanel.js',
+  'src/ui/Minimap.js',
+  'src/network/LocalServer.js',
   'src/scenes/PreloadScene.js',
   'src/scenes/MainScene.js'
 ];

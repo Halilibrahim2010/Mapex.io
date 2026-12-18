@@ -23,6 +23,7 @@ class GuestSession extends UserSession {
     // Bellek içi ekonomi: misafirin altını vardır ama yalnızca bu oturumda.
     this._economy = { gold: 0, gems: 0, level: 1, xp: 0 };
     this._items = new Map();
+    this.achievements = [];
   }
 
   get isGuest() { return true; }
@@ -52,6 +53,35 @@ class GuestSession extends UserSession {
   addGold(amount) {
     this._economy.gold = Math.max(0, this._economy.gold + Math.floor(amount || 0));
     return this._economy.gold;
+  }
+
+  async spendGold(amount, reason) {
+    const cost = Math.floor(Number(amount) || 0);
+    if (cost <= 0) return { ok: false, error: 'Geçersiz tutar.' };
+    if (Number(this._economy.gold || 0) < cost) return { ok: false, error: 'Yetersiz bakiye.' };
+    this._economy.gold = Number(this._economy.gold || 0) - cost;
+    return { ok: true, balance: this._economy.gold, reason: reason || 'spend' };
+  }
+
+  async syncAchievements(ids) {
+    this.achievements = Array.isArray(ids) ? Array.from(new Set(ids)) : [];
+    return true;
+  }
+
+  async addXp(amount, reason, xpPerLevel = 100) {
+    const gain = Math.max(0, Math.floor(Number(amount) || 0));
+    if (gain <= 0) return { ok: false };
+    const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
+    const previousLevel = Number(this._economy.level || 1);
+    this._economy.xp = Number(this._economy.xp || 0) + gain;
+    this._economy.level = Math.max(1, Math.floor(this._economy.xp / perLevel) + 1);
+    return {
+      ok: true,
+      xp: this._economy.xp,
+      level: this._economy.level,
+      leveledUp: this._economy.level > previousLevel,
+      reason: reason || 'xp'
+    };
   }
 }
 

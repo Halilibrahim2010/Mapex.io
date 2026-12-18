@@ -62,6 +62,32 @@ export class InventoryView {
     return `${base} (x${count})`;
   }
 
+  // Eşyanın kısa etki açıklaması (hover ipucu için, JSON tanımından türetilir).
+  describeOf(itemId) {
+    const def = getObjectDef(itemId);
+    if (!def) return '';
+    const parts = [];
+    if (def.consume) {
+      if (Number(def.consume.health) > 0) parts.push(`+${Number(def.consume.health)} can`);
+      if (Number(def.consume.energy) > 0) parts.push(`+${Number(def.consume.energy)} enerji`);
+      if (def.consume.speedBoost) {
+        const sec = Math.round((Number(def.consume.speedBoost.durationMs) || 0) / 1000);
+        parts.push(`hız x${Number(def.consume.speedBoost.multiplier || 1).toFixed(1)} (${sec} sn)`);
+      }
+      if (def.consume.damageReduction) {
+        const sec = Math.round((Number(def.consume.damageReduction.durationMs) || 0) / 1000);
+        parts.push(`hasar -%${Math.round((1 - Number(def.consume.damageReduction.multiplier || 1)) * 100)} (${sec} sn)`);
+      }
+    }
+    if (def.weapon && Number(def.weapon.damageBonus) > 0) parts.push(`+${Number(def.weapon.damageBonus)} hasar`);
+    if (def.tool && def.tool.action === 'chop' && Number(def.tool.speedMultiplier) > 1) {
+      parts.push(`kesme x${Number(def.tool.speedMultiplier).toFixed(1)}`);
+    }
+    if (def.tool && def.tool.action === 'fish') parts.push('su kenarında G ile balık tut');
+    if (def.placeable) parts.push('F ile yerleştir');
+    return parts.join(', ');
+  }
+
   _createHoverText(depth) {
     if (this._hoverText && this._hoverText.active) return this._hoverText;
     this._hoverText = this.scene.add
@@ -136,13 +162,26 @@ export class InventoryView {
       group.add(countText);
       bg.on("pointerover", () => { if (this.selectedHotbarIndex !== i) bg.setTint(0x9fe8a8); });
       bg.on("pointerout", () => { if (this.selectedHotbarIndex !== i) bg.clearTint(); });
+      const keyText = this.scene.add
+        .text(x - slot / 2 + 5, startY - slot / 2 + 4, String(i + 1), {
+          fontFamily: "Monocraft",
+          fontSize: "12px",
+          fontStyle: "bold",
+          color: "#ffe9a8",
+          stroke: "#000000",
+          strokeThickness: 2,
+        })
+        .setOrigin(0, 0)
+        .setDepth(depth + 1)
+        .setScrollFactor(0);
+      group.add(keyText);
       bg.on("pointerdown", () => {
         this.selectHotbar(i);
         if (this.scene.player) {
           this.scene.player.setHeldItem(this.selectedHotbarItem);
         }
       });
-      slots.push({ bg, icon, countText });
+      slots.push({ bg, icon, countText, keyText });
     }
 
     group.add(this._createHoverText(depth + 1));
@@ -202,6 +241,8 @@ export class InventoryView {
       if (s.icon) s.icon.setPosition(x, startY - 4);
       if (s.countText)
         s.countText.setPosition(x + slot / 2 - 4, startY + slot / 2 - 6);
+      if (s.keyText)
+        s.keyText.setPosition(x - slot / 2 + 5, startY - slot / 2 + 4);
     }
     // Arka plan her zaman slot dizisinin ortasında durur.
     if (this.hotbar.bg) this.hotbar.bg.setPosition(w / 2, startY);
@@ -362,36 +403,52 @@ export class InventoryView {
     this.refresh(items);
   }
 
-  // Envanterin altına "Üretim" düğmesi: üretim panellerini açar/kapar.
-  // Sahne toggleInventory içinde bağlar; pencere kapanınca düğme de gider.
-  addCraftButton(onPress) {
-    if (!this.window) return;
-    this._removeCraftButton();
+  // Envanterin altına "Üretim" / "Sırala" düğmeleri: yan yana dururlar.
+  // Sahne toggleInventory içinde bağlar; pencere kapanınca düğmeler de gider.
+  _addActionButton(labelText, onPress, side) {
+    if (!this.window) return null;
     const { group, panelBounds } = this.window;
     const d = UI_DEPTH + 1;
-    const bw = 180;
+    const bw = 150;
     const bh = 44;
-    const bx = panelBounds.x + panelBounds.w / 2;
+    const bx = panelBounds.x + panelBounds.w / 2 + side * 78;
     const by = panelBounds.y + panelBounds.h + bh / 2 + 10;
     const bg = this.scene.add.rectangle(bx, by, bw, bh, 0x435d2d)
       .setDepth(d).setScrollFactor(0).setInteractive();
     group.add(bg);
-    const label = this.scene.add.text(bx, by, 'Üretim', {
+    const label = this.scene.add.text(bx, by, labelText, {
       fontFamily: 'Monocraft', fontSize: '20px', fontStyle: 'bold', color: '#d8f2a5'
     }).setOrigin(0.5).setDepth(d).setScrollFactor(0);
     group.add(label);
     bg.on('pointerover', () => bg.setFillStyle(0x536f35));
     bg.on('pointerout', () => bg.setFillStyle(0x435d2d));
     bg.on('pointerdown', () => { if (onPress) onPress(); });
-    this._craftButton = { bg, label };
+    return { bg, label };
+  }
+
+  _removeOneButton(key) {
+    const button = this[key];
+    if (!button) return;
+    if (button.bg) button.bg.destroy();
+    if (button.label) button.label.destroy();
+    this[key] = null;
+  }
+
+  addCraftButton(onPress) {
+    if (!this.window) return;
+    this._removeOneButton('_craftButton');
+    this._craftButton = this._addActionButton('Üretim', onPress, -1);
+  }
+
+  addSortButton(onPress) {
+    if (!this.window) return;
+    this._removeOneButton('_sortButton');
+    this._sortButton = this._addActionButton('Sırala', onPress, 1);
   }
 
   _removeCraftButton() {
-    if (this._craftButton) {
-      if (this._craftButton.bg) this._craftButton.bg.destroy();
-      if (this._craftButton.label) this._craftButton.label.destroy();
-      this._craftButton = null;
-    }
+    this._removeOneButton('_craftButton');
+    this._removeOneButton('_sortButton');
   }
 
   _createCell(group, index, x, y, slot, d) {
@@ -637,7 +694,8 @@ export class InventoryView {
       if (this.selectedIndex !== index) bg.setStrokeStyle(2, 0x4cd964, 0.6);
       const hover = this._hoverText;
       if (!hover) return;
-      hover.setText(this.stackLabelOf(slotData.itemId, slotData.count));
+      const desc = this.describeOf(slotData.itemId);
+      hover.setText(this.stackLabelOf(slotData.itemId, slotData.count) + (desc ? ` — ${desc}` : ''));
       hover.setPosition(bg.x, bg.y - 46).setVisible(true);
     });
     bg.on("pointerout", () => {

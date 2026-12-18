@@ -30,7 +30,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.energyRegenAt = 0;
     this.exhausted = false;
     this.sprinting = false;
+    this.speedBoostUntil = 0;
+    this.speedBoostMultiplier = 1;
     this._lastEnergyUpdate = null;
+    this._lastSprintDeniedAt = 0;
     scene.add.existing(this);
 
     this.setDepth(8);
@@ -89,7 +92,12 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   }
 
   takeDamage(amount) {
-    this.setHealth(this.health - amount, this.maxHealth);
+    let damage = Math.max(0, Number(amount) || 0);
+    if (this.armorUntil && Number(this.armorUntil) > Date.now()) {
+      const mult = Number(this.armorMultiplier);
+      if (Number.isFinite(mult) && mult > 0 && mult < 1) damage *= mult;
+    }
+    this.setHealth(this.health - damage, this.maxHealth);
     return this.health;
   }
 
@@ -151,6 +159,16 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       moving && wantsSprint && !this.exhausted && this.energy > 0
     );
 
+    // Koşmaya çalışıp enerjisi yetmeyen oyuncuya kısa sesli geri bildirim.
+    if (moving && wantsSprint && !sprinting && (this.exhausted || this.energy <= 0)) {
+      if (now - this._lastSprintDeniedAt >= 800) {
+        this._lastSprintDeniedAt = now;
+        if (this.scene && this.scene.sfx && this.scene.sfx.sprintDenied) {
+          this.scene.sfx.sprintDenied();
+        }
+      }
+    }
+
     if (sprinting) {
       this.energy = Math.max(
         0,
@@ -181,6 +199,19 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       this.scene.hud.setEnergy(this.energy, this.maxEnergy);
     }
     return sprinting;
+  }
+
+  // Geçici hız artışı (ör. Rüzgar İksiri): süre boyunca yürüme/koşma hızlanır.
+  applySpeedBoost(multiplier, durationMs) {
+    const mult = Math.max(1, Number(multiplier) || 1);
+    const ms = Math.max(0, Number(durationMs) || 0);
+    if (mult <= 1 || ms <= 0) return;
+    const now = this._now();
+    const active = now < this.speedBoostUntil;
+    this.speedBoostUntil = Math.max(this.speedBoostUntil, now) + ms;
+    this.speedBoostMultiplier = active
+      ? Math.max(this.speedBoostMultiplier, mult)
+      : mult;
   }
 
   setCharacter(charKey) {
@@ -233,7 +264,9 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     const sprinting = this._updateEnergy(deltaMs, moving, Boolean(sprint));
 
     // Hareket hesaplama; göl varsa eksen bazında engelle (suya girilemez).
-    this.mover.speed = sprinting ? this.sprintSpeed : this.walkSpeed;
+    const now = this._now();
+    const boost = now < this.speedBoostUntil ? this.speedBoostMultiplier : 1;
+    this.mover.speed = (sprinting ? this.sprintSpeed : this.walkSpeed) * boost;
     const { newX, newY } = this.mover.update(this.x, this.y, moveX, moveY);
     const [finalX, finalY] = this._resolveWater(newX, newY);
     this.setPosition(finalX, finalY);

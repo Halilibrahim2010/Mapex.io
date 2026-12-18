@@ -11,6 +11,9 @@ const DEFAULTS = {
     pickup: 'E',       // eşya al
     inventory: 'I',    // envanter
     dropItem: 'Q',     // eşya bırak
+    placeItem: 'F',    // seçili yerleştirilebilir eşyayı yere koy
+    useItem: 'G',      // seçili tüketilebilir eşyayı kullan (ye/iç)
+    shop: 'B',         // dükkan panelini aç/kapat
     timeSkip: '"',     // zaman hızlandır (tırnak tuşu)
     chatOpen: 'ENTER', // sohbet penceresini aç
     chatSend: 'ENTER'  // açık sohbette mesajı gönder
