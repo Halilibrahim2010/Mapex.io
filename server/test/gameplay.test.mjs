@@ -327,6 +327,43 @@ check('worldToTile: (0,0) negatif sifir uretmez',
   check('taş balta kesme hızını artırıyor',
     Boolean(axeDef && axeDef.tool && axeDef.tool.action === 'chop'
       && Number(axeDef.tool.speedMultiplier) > 1), axeDef && axeDef.tool);
+  // Kullanıcı tanımlı silah görselleri ve üretim tarifleri.
+  const weaponTextures = {
+    wood_sword: 'assets/weapons/001.png',
+    stone_sword: 'assets/weapons/002.png',
+    wood_knife: 'assets/weapons/016.png',
+    stone_knife: 'assets/weapons/017.png',
+    wood_axe: 'assets/weapons/031.png',
+    stone_axe: 'assets/weapons/032.png'
+  };
+  for (const [id, texture] of Object.entries(weaponTextures)) {
+    const def = GameData.def(id);
+    check(`${id} doğru silah görselini kullanıyor`,
+      Boolean(def && def.sprite && def.sprite.textures[0] === texture),
+      def && def.sprite && def.sprite.textures);
+    check(`${id} üretim tarifi var`, Boolean(CraftingData.getRecipe(id)));
+  }
+  const barrelDef = GameData.def('barrel');
+  check('fıçı depolama ve yerleştirme tanımına sahip',
+    Boolean(barrelDef && barrelDef.storage && barrelDef.storage.slots > 0
+      && barrelDef.placeable && barrelDef.placeable.collider
+      && CraftingData.getRecipe('barrel')), barrelDef && barrelDef.storage);
+  const chestBoxDef = GameData.def('chest');
+  check('sandık tahta kutu görseli ve çarpışma kutusu kullanıyor',
+    Boolean(chestBoxDef && chestBoxDef.sprite
+      && chestBoxDef.sprite.textures[0] === 'assets/Objects/Box/3.png'
+      && chestBoxDef.placeable && chestBoxDef.placeable.collider),
+    chestBoxDef && chestBoxDef.sprite && chestBoxDef.sprite.textures);
+  const breakableCrate = GameData.def('crate');
+  check('dünyadaki kırılabilir sandık Box 3/4/5 görsellerini kullanıyor',
+    Boolean(breakableCrate && breakableCrate.sprite
+      && breakableCrate.sprite.textures.join(',') === [
+        'assets/Objects/Box/3.png',
+        'assets/Objects/Box/4.png',
+        'assets/Objects/Box/5.png'
+      ].join(',')
+      && breakableCrate.variants.length === 3),
+    breakableCrate && breakableCrate.sprite && breakableCrate.sprite.textures);
   const rodDef = GameData.def('fishing_rod');
   check('olta alet tanımına ve tarife sahip',
     Boolean(rodDef && rodDef.tool && rodDef.tool.action === 'fish' && CraftingData.getRecipe('fishing_rod')));
@@ -407,6 +444,70 @@ check('worldToTile: (0,0) negatif sifir uretmez',
     chopped && { drops: chopped.drops.length, removed: chopped.removed });
   check('sandık düşenleri kaynak konumunda',
     chopped.drops.every((d) => d.x === 50 && d.y === 60));
+}
+
+// --- 4a-bis. Animasyon tanımları, toplu/atomik toplama ve doğuş aralığı ----
+{
+  const animDefs = GameData.animationsDefs() || {};
+  check('ölüm animasyonu #9 (96-107) ve doğuş animasyonu #10 (108-119) tanımlı',
+    Boolean(animDefs.death && animDefs.respawn)
+      && animDefs.death.start === 96 && animDefs.death.end === 107
+      && animDefs.respawn.start === 108 && animDefs.respawn.end === 119
+      && animDefs.death.repeat === 0 && animDefs.respawn.repeat === 0,
+    { death: animDefs.death, respawn: animDefs.respawn });
+
+  const bulkWorld = new GameWorld();
+  const bulkStore = new InventoryStore(bulkWorld);
+  bulkStore.stats.assign('sb', 'tracker-b');
+  const bulkInv = bulkStore.of('tracker-b');
+  for (let i = 0; i < 10; i++) bulkWorld.drops.push({ id: `w${i}`, itemId: 'wood', x: 5, y: 6, at: 1 });
+  bulkWorld.drops.push({ id: 'stone1', itemId: 'stone', x: 5, y: 6, at: 1 });
+  const bulkResult = bulkStore.takeDrop('sb', 'w0');
+  check('aynı türden 10 düşen tek çağrıda toplandı',
+    Boolean(bulkResult) && bulkResult.collectedItemId === 'wood'
+      && bulkResult.collectedCount === 10 && bulkResult.removedIds.length === 10
+      && bulkInv.slots[0] && bulkInv.slots[0].itemId === 'wood' && bulkInv.slots[0].count === 10,
+    bulkResult && { count: bulkResult.collectedCount, removed: bulkResult.removedIds.length });
+  check('farklı türdeki düşen toplanmadı',
+    bulkWorld.drops.length === 1 && bulkWorld.drops[0].id === 'stone1');
+
+  // Dolu envanterde atomik geri alma: hiçbir eşya alınmaz, hiçbiri kaldırılmaz.
+  const rollbackWorld = new GameWorld();
+  const rollbackStore = new InventoryStore(rollbackWorld);
+  rollbackStore.stats.assign('sr', 'tracker-r');
+  const rollbackInv = rollbackStore.of('tracker-r');
+  for (let i = 0; i < 14; i++) rollbackInv.slots[i] = { itemId: 'stone', count: 99 };
+  rollbackInv.slots[14] = { itemId: 'wood', count: 95 };
+  const snapshotBefore = JSON.stringify(rollbackInv.slots);
+  for (let i = 0; i < 6; i++) rollbackWorld.drops.push({ id: `rw${i}`, itemId: 'wood', x: 0, y: 0, at: 1 });
+  const rollbackResult = rollbackStore.takeDrops('sr', ['rw0', 'rw1', 'rw2', 'rw3', 'rw4', 'rw5']);
+  check('dolu envanterde toplu toplama tamamen geri alındı',
+    Boolean(rollbackResult) && rollbackResult.full === true
+      && rollbackResult.removedIds.length === 0
+      && JSON.stringify(rollbackInv.slots) === snapshotBefore
+      && rollbackWorld.drops.length === 6,
+    rollbackResult && { full: rollbackResult.full, removed: rollbackResult.removedIds.length, drops: rollbackWorld.drops.length });
+
+  const respawn = require('../game/Respawn.js');
+  const rangePoints = [];
+  for (let i = 0; i < 100; i++) rangePoints.push(respawn.pickRespawnPoint({ random: Math.random }));
+  check('rastgele doğuş noktası [-100, 100] karo → [-3200, 3200] piksel',
+    rangePoints.every((p) => Number.isInteger(p.x) && Number.isInteger(p.y)
+      && p.x % 32 === 0 && p.y % 32 === 0
+      && Number.isInteger(p.tileX) && Number.isInteger(p.tileY)
+      && p.tileX >= -100 && p.tileX <= 100 && p.tileY >= -100 && p.tileY <= 100
+      && p.x >= -3200 && p.x <= 3200 && p.y >= -3200 && p.y <= 3200));
+  let blockedCalls = 0;
+  const blockedPoint = respawn.pickRespawnPoint({
+    random: () => 0.5,
+    isBlocked: () => { blockedCalls++; return blockedCalls < 3; },
+    attempts: 5
+  });
+  check('doğuş noktası engelli konumdan kaçınır',
+    blockedCalls >= 3
+      && blockedPoint.x % 32 === 0 && blockedPoint.y % 32 === 0
+      && blockedPoint.x >= -3200 && blockedPoint.x <= 3200
+      && blockedPoint.y >= -3200 && blockedPoint.y <= 3200);
 }
 
 // --- 4b. Dükkan tanımları ve altın harcama --------------------------------

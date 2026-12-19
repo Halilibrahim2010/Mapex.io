@@ -1,6 +1,6 @@
 import { getAnimationsDefs } from '../core/ObjectDefs.js';
 
-// Tüm karakter animasyonları shared/animationsDefs.json'dan üretilir.
+// Tüm karakter animasyonları shared/creatures.json (animations)'dan üretilir.
 // Örn. 12. sprite dizisi yumruk, 11. sprite dizisi fırlatma (throw) animasyonudur.
 export function createCharAnims(scene, charKey) {
   const defs = getAnimationsDefs();

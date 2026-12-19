@@ -1,0 +1,183 @@
+// Birleşik test çalıştırıcısı: tüm birim/başsız testler + izole sunucu
+// gerektiren uçtan uca testler. Sunucuyu kendisi geçici bir portta ve geçici
+// admin kopyasıyla başlatır; shared/adminSettings.json'a dokunulmaz.
+//
+// Kullanım:
+//   node test/run-all.mjs          # hepsi
+//   node test/run-all.mjs --unit   # yalnızca sunucu gerektirmeyenler
+//   node test/run-all.mjs --e2e    # yalnızca sunucu gerektirenler
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const serverDir = path.join(__dirname, '..');
+const root = path.join(serverDir, '..');
+
+const UNIT_TESTS = [
+  'assets.test.mjs',
+  'client-imports.mjs',
+  'gameplay.test.mjs',
+  'world-collision.test.mjs',
+  'events-ui.test.mjs',
+  'weather.test.mjs',
+  'blood-moon.test.mjs',
+  'menu.test.mjs',
+  'time-skip.test.mjs',
+  'settings.test.mjs',
+  'commands.test.mjs',
+  'auth.test.mjs',
+  'chat.test.mjs',
+  'pickup-feedback.test.mjs',
+  'ui-layout.test.mjs',
+  'inventory-controls.test.mjs'
+];
+
+const E2E_TESTS = [
+  'flow.test.js',
+  'e2e-harvest.mjs',
+  'e2e-sync.mjs',
+  'e2e-chat.mjs',
+  'e2e-chat-clients.mjs',
+  'e2e-auth.mjs',
+  'e2e-commands.mjs',
+  'e2e-gameplay.mjs',
+  'http-assets.mjs',
+  'auth-http.mjs'
+];
+
+const args = new Set(process.argv.slice(2));
+const runUnit = !args.has('--e2e') || args.has('--unit');
+const runE2e = !args.has('--unit') || args.has('--e2e');
+
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+function runTest(file, env) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const child = spawn(process.execPath, [path.join(__dirname, file)], {
+      cwd: serverDir,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output = '';
+    child.stdout.on('data', (d) => { output += d.toString(); });
+    child.stderr.on('data', (d) => { output += d.toString(); });
+    child.on('close', (code) => {
+      resolve({ file, code: code || 0, output, ms: Date.now() - started });
+    });
+  });
+}
+
+function waitForServer(url, timeoutMs = 8000) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const attempt = async () => {
+      try {
+        const res = await fetch(url + '/');
+        if (res.status < 500) return resolve();
+      } catch (error) { /* henüz açılmadı */ }
+      if (Date.now() - started > timeoutMs) return reject(new Error('sunucu başlatılamadı: ' + url));
+      setTimeout(attempt, 100);
+    };
+    attempt();
+  });
+}
+
+async function startServer(port, adminFile) {
+  const child = spawn(process.execPath, [path.join(serverDir, 'server.js')], {
+    cwd: serverDir,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      MAPEX_ADMIN_FILE: adminFile,
+      MAPEX_ALLOW_TEST_HOOKS: '1'
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  let log = '';
+  child.stdout.on('data', (d) => { log += d.toString(); });
+  child.stderr.on('data', (d) => { log += d.toString(); });
+  const url = `http://localhost:${port}`;
+  try {
+    await waitForServer(url);
+  } catch (error) {
+    child.kill();
+    throw new Error(error.message + '\n' + log);
+  }
+  return { child, url, getLog: () => log };
+}
+
+async function main() {
+  let failed = 0;
+  const summary = [];
+  const envBase = { ...process.env };
+
+  if (runUnit) {
+    console.log('\n== Birim / başsız testler ==');
+    for (const file of UNIT_TESTS) {
+      const result = await runTest(file, envBase);
+      summary.push(result);
+      console.log(`${result.code === 0 ? 'PASS' : 'FAIL'}  ${file} (${result.ms} ms)`);
+      if (result.code !== 0) {
+        failed++;
+        console.log(result.output);
+      }
+    }
+  }
+
+  if (runE2e) {
+    console.log('\n== Uçtan uca testler (izole sunucu) ==');
+    const port = await getFreePort();
+    const adminFile = path.join(os.tmpdir(), `mapex-runner-admin-${process.pid}.json`);
+    const sourceAdmin = path.join(root, 'shared', 'adminSettings.json');
+    let initialAdmin = { admins: [], blocked: [] };
+    try {
+      initialAdmin = JSON.parse(fs.readFileSync(sourceAdmin, 'utf8'));
+    } catch (error) { /* varsayılan */ }
+    fs.writeFileSync(adminFile, JSON.stringify(initialAdmin, null, 2) + '\n');
+    const server = await startServer(port, adminFile);
+    const env = {
+      ...envBase,
+      SERVER_URL: server.url,
+      BASE_URL: server.url,
+      MAPEX_ADMIN_FILE: adminFile,
+      MAPEX_ALLOW_TEST_HOOKS: '1'
+    };
+    try {
+      for (const file of E2E_TESTS) {
+        const result = await runTest(file, env);
+        summary.push(result);
+        console.log(`${result.code === 0 ? 'PASS' : 'FAIL'}  ${file} (${result.ms} ms)`);
+        if (result.code !== 0) {
+          failed++;
+          console.log(result.output);
+        }
+      }
+    } finally {
+      try { server.child.kill(); } catch (error) { /* yoksay */ }
+      try { fs.unlinkSync(adminFile); } catch (error) { /* yoksay */ }
+    }
+  }
+
+  const total = summary.length;
+  console.log(`\n${total - failed}/${total} test dosyası geçti`);
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((error) => {
+  console.error('Test çalıştırıcı hatası:', error.message);
+  process.exit(1);
+});

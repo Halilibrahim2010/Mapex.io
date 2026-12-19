@@ -2,9 +2,7 @@
 // etkileşimi + çarpışma çözümü. Hedef türleri JSON'daki "interaction"
 // alanından gelir (hold | pickup); kodda tür adı geçmez.
 import { getObjectDef } from '../core/ObjectDefs.js';
-
-const FEET_OFFSET = 34;
-const PLAYER_RADIUS = 12;
+import { FEET_OFFSET, PLAYER_RADIUS, PICKUP_RANGE } from '../core/SharedRules.js';
 
 export class InteractionSystem {
   constructor(scene, layer) {
@@ -75,7 +73,7 @@ export class InteractionSystem {
     return true;
   }
 
-  pickNearest(maxRange = 60) {
+  pickNearest(maxRange = PICKUP_RANGE) {
     return this.pick(this.nearestPickup(maxRange));
   }
 
@@ -105,7 +103,7 @@ export class InteractionSystem {
         return;
       }
     }
-    const record = this.nearestPickup(60);
+    const record = this.nearestPickup(PICKUP_RANGE);
     if (!record) {
       this.hideHover();
       return;
@@ -121,7 +119,7 @@ export class InteractionSystem {
   pickUpNearby(drops) {
     if (drops && drops.pickupNearest()) return true;
     if (this.scene.placed && this.scene.placed.pickupNearest()) return true;
-    return this.pickNearest(60);
+    return this.pickNearest(PICKUP_RANGE);
   }
 
   // --- Kesme (hold) etkileşimi ---

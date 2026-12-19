@@ -1,8 +1,7 @@
 // Yerdeki eşyalar: sunucunun "drops" listesi tek doğruluk kaynağıdır.
 // Sunucu desdeği eşyalar burada çizilir, E tuşuyla toplanınca sunucuya bildirilir.
 import { getObjectDef } from '../core/ObjectDefs.js';
-
-const PICKUP_RANGE = 60;
+import { PICKUP_RANGE } from '../core/SharedRules.js';
 // Kendi bıraktığımız eşya hemen geri alınmasın (sunucu onayı gelene kadar).
 const STAGED_LIFETIME_MS = 900;
 
@@ -11,6 +10,7 @@ export class DropSystem {
     this.scene = scene;
     this.records = new Map(); // dropId → { id, itemId, x, y, sprite, readyAt }
     this.staged = []; // sunucu onayı bekleyen yerel eşyalar
+    this.pendingStaged = []; // toplanma isteği sunucuya giden geçici eşyalar
   }
 
   // Sunucuya sorulmadan gösterilen geçici eşya: görsel geri bildirim.
@@ -63,7 +63,9 @@ export class DropSystem {
   applyState(drops) {
     for (const id of Array.from(this.records.keys())) this.remove(id);
     for (const entry of this.staged) entry.sprite.destroy();
+    for (const entry of this.pendingStaged) entry.sprite.destroy();
     this.staged = [];
+    this.pendingStaged = [];
     for (const drop of drops || []) this.spawn(drop);
   }
 
@@ -156,26 +158,87 @@ export class DropSystem {
     return nearest;
   }
 
-  // E tuşu: en yakın eşyayı alma isteği (onay sunucudan gelir).
+  // Aynı türden yakındaki (toplanabilir menzildeki) sunucu kayıtlarının
+  // kimlikleri: sunucu bunları tek atomik istekte toplar.
+  _nearbySameItemIds(record) {
+    const player = this.scene.player;
+    if (!player || !record) return [record.id];
+    const now = performance.now();
+    const ids = [];
+    for (const other of this.records.values()) {
+      if (!other || other.itemId !== record.itemId) continue;
+      if (other.readyAt !== undefined && now < other.readyAt) continue;
+      if (Math.hypot(player.x - other.x, player.y - other.y) >= PICKUP_RANGE) continue;
+      ids.push(other.id);
+    }
+    if (!ids.includes(record.id)) ids.unshift(record.id);
+    return ids;
+  }
+
+  // E tuşu: en yakın eşyayı (ve aynı türden yakındaki tüm düşenleri) alma
+  // isteği. Nihai doğrulama ve atomik toplama sunucudadır.
   pickupNearest() {
     const staged = this._nearestIn(this.staged);
     if (staged) {
+      // Ses ve görsel kaldırma sunucu onayına bağlı: red gelirse geri alınır.
       this._removeStaged(staged);
-      this.scene.sfx.pickup();
       return true;
     }
     const record = this.nearest();
     if (!record) return false;
-    this.scene.network.sendPickupDrop(record.id);
-    this.scene.sfx.pickup();
+    const ids = this._nearbySameItemIds(record);
+    if (this.scene.network && this.scene.network.sendPickupDrop) {
+      this.scene.network.sendPickupDrop(record.id, ids);
+    }
     return true;
   }
 
   // Geçici eşyayı listeden çıkarır ve envantere eklenmesi için sunucuya bildirir.
+  // Görsel önce gizlenir; sunucu reddederse geri getirilir (rollback).
   _removeStaged(entry) {
     const index = this.staged.indexOf(entry);
     if (index !== -1) this.staged.splice(index, 1);
-    entry.sprite.destroy();
+    if (entry.sprite && entry.sprite.setVisible) entry.sprite.setVisible(false);
+    this.pendingStaged.push(entry);
     this.scene.network.sendPick(entry.itemId);
+  }
+
+  _playPickupSound() {
+    if (this.scene.sfx && this.scene.sfx.pickup) this.scene.sfx.pickup();
+  }
+
+  // Sunucudan gelen toplama sonucu (drop pickups): ses yalnızca onayda çalar,
+  // reddedilirse hiçbir şey değişmez (kayıtlar zaten yerinde kalır).
+  handlePickupResult(result) {
+    if (!result || !result.ok) return false;
+    this._playPickupSound();
+    return true;
+  }
+
+  // Geçici (staged) eşya toplama sonucu: başarıda sprite silinir, reddedilirse
+  // eşya yeniden görünür ve toplanabilir duruma döner.
+  handlePickResult(result) {
+    const itemId = result && result.itemId;
+    let index = -1;
+    for (let i = 0; i < this.pendingStaged.length; i++) {
+      if (!itemId || this.pendingStaged[i].itemId === itemId) { index = i; break; }
+    }
+    if (index === -1) {
+      if (result && result.ok) this._playPickupSound();
+      return Boolean(result && result.ok);
+    }
+    const entry = this.pendingStaged[index];
+    if (result && result.ok) {
+      this.pendingStaged.splice(index, 1);
+      if (entry.sprite) entry.sprite.destroy();
+      this._playPickupSound();
+      return true;
+    }
+    // Reddedildi: eşyayı sahneye geri al (kayıp yok).
+    this.pendingStaged.splice(index, 1);
+    if (entry.sprite && entry.sprite.setVisible) entry.sprite.setVisible(true);
+    entry.readyAt = performance.now() + 200;
+    this.staged.push(entry);
+    return false;
   }
 }

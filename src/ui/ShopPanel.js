@@ -1,5 +1,5 @@
 // Dükkan paneli: altınla eşya satın alma ve envanterdeki eşyaları altına
-// satma. Ürün listesi, fiyatlar ve satış değerleri shared/shopDefs.json'dan
+// satma. Ürün listesi, fiyatlar ve satış değerleri shared/economy.json (shop)'dan
 // gelir; tüm işlemler sunucuda doğrulanır.
 import { UI_DEPTH } from './uiDepth.js';
 import { getShopDefs, getShopSellDefs, getObjectDef } from '../core/ObjectDefs.js';

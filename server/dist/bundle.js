@@ -5236,6 +5236,12 @@ var require_read = __commonJS({
       req._body = true;
       var encoding = opts.encoding !== null ? opts.encoding : null;
       var verify = opts.verify;
+      if (verify && encoding !== null && !iconv.encodingExists(encoding)) {
+        return next(createError(415, 'unsupported charset "' + encoding.toUpperCase() + '"', {
+          charset: encoding.toLowerCase(),
+          type: "charset.unsupported"
+        }));
+      }
       try {
         stream = contentstream(req, debug, opts.inflate);
         length = stream.length;
@@ -5245,12 +5251,6 @@ var require_read = __commonJS({
       }
       opts.length = length;
       opts.encoding = verify ? null : encoding;
-      if (opts.encoding === null && encoding !== null && !iconv.encodingExists(encoding)) {
-        return next(createError(415, 'unsupported charset "' + encoding.toUpperCase() + '"', {
-          charset: encoding.toLowerCase(),
-          type: "charset.unsupported"
-        }));
-      }
       debug("read body");
       getBody(stream, opts, function(error, body) {
         if (error) {
@@ -5271,6 +5271,17 @@ var require_read = __commonJS({
             next(createError(400, _error));
           });
           return;
+        }
+        if (stream !== req) {
+          if (typeof req.unpipe === "function") {
+            req.unpipe(stream);
+          } else {
+            unpipe(req);
+          }
+          stream.on("error", function() {
+          });
+          destroy(stream, true);
+          req.resume();
         }
         if (verify) {
           try {
@@ -16118,6 +16129,7 @@ var require_utils = __commonJS({
     var defineProperty = require_es_define_property();
     var has = Object.prototype.hasOwnProperty;
     var isArray = Array.isArray;
+    var objectToString = Object.prototype.toString;
     var overflowChannel = getSideChannel();
     var markOverflow = function markOverflow2(obj, maxIndex) {
       overflowChannel.set(obj, maxIndex);
@@ -16132,6 +16144,25 @@ var require_utils = __commonJS({
     var setMaxIndex = function setMaxIndex2(obj, maxIndex) {
       overflowChannel.set(obj, maxIndex);
     };
+    var conflictChannel = getSideChannel();
+    var markConflict = function markConflict2(obj, maxIndex) {
+      conflictChannel.set(obj, maxIndex);
+      return obj;
+    };
+    var isConflict = function isConflict2(obj) {
+      return conflictChannel.has(obj);
+    };
+    var getConflictIndex = function getConflictIndex2(obj) {
+      return conflictChannel.get(obj);
+    };
+    var namedOverflowChannel = getSideChannel();
+    var markNamedOverflow = function markNamedOverflow2(obj) {
+      namedOverflowChannel.set(obj, true);
+    };
+    var isIndexKey = function isIndexKey2(key) {
+      var index = parseInt(key, 10);
+      return String(index) === key && index >= 0;
+    };
     var hexTable = (function() {
       var array = [];
       for (var i = 0; i < 256; ++i) {
@@ -16139,15 +16170,27 @@ var require_utils = __commonJS({
       }
       return array;
     })();
+    var arrayIndices = function arrayIndices2(arr) {
+      var keys = Object.keys(arr);
+      var indices = [];
+      for (var i = 0; i < keys.length; ++i) {
+        var index = parseInt(keys[i], 10);
+        if (String(index) === keys[i] && index >= 0 && index < arr.length) {
+          indices[indices.length] = index;
+        }
+      }
+      return indices;
+    };
     var compactQueue = function compactQueue2(queue) {
       while (queue.length > 1) {
         var item = queue.pop();
         var obj = item.obj[item.prop];
         if (isArray(obj)) {
           var compacted = [];
-          for (var j = 0; j < obj.length; ++j) {
-            if (typeof obj[j] !== "undefined") {
-              compacted[compacted.length] = obj[j];
+          var indices = arrayIndices(obj);
+          for (var j = 0; j < indices.length; ++j) {
+            if (typeof obj[indices[j]] !== "undefined") {
+              compacted[compacted.length] = obj[indices[j]];
             }
           }
           item.obj[item.prop] = compacted;
@@ -16156,9 +16199,10 @@ var require_utils = __commonJS({
     };
     var arrayToObject = function arrayToObject2(source, options) {
       var obj = options && options.plainObjects ? { __proto__: null } : {};
-      for (var i = 0; i < source.length; ++i) {
-        if (typeof source[i] !== "undefined") {
-          obj[i] = source[i];
+      var indices = arrayIndices(source);
+      for (var i = 0; i < indices.length; ++i) {
+        if (typeof source[indices[i]] !== "undefined") {
+          obj[indices[i]] = source[indices[i]];
         }
       }
       return obj;
@@ -16175,64 +16219,168 @@ var require_utils = __commonJS({
         obj[key] = value;
       }
     };
-    var merge = function merge2(target, source, options) {
-      if (!source) {
+    var maxNumericIndex = function maxNumericIndex2(obj, min) {
+      var max = min;
+      var keys = Object.keys(obj);
+      for (var i = 0; i < keys.length; ++i) {
+        var num = parseInt(keys[i], 10);
+        if (String(num) === keys[i] && num > max) {
+          max = num;
+        }
+      }
+      return max;
+    };
+    var countElements = function countElements2(arr) {
+      var count = 0;
+      for (var i = 0; i < arr.length; ++i) {
+        if (has.call(arr, i)) {
+          count += 1;
+        }
+      }
+      return count;
+    };
+    var limitedPair = function limitedPair2(first, second, options) {
+      var pair = [first, second];
+      if (options && typeof options.arrayLimit === "number" && pair.length > options.arrayLimit) {
+        if (options.throwOnLimitExceeded) {
+          throw new RangeError("Array limit exceeded. Only " + options.arrayLimit + " element" + (options.arrayLimit === 1 ? "" : "s") + " allowed in an array.");
+        }
+        return markOverflow(arrayToObject(pair, options), 1);
+      }
+      return pair;
+    };
+    var isOpaqueObject = function isOpaqueObject2(value) {
+      return !!value && typeof value === "object" && !isArray(value) && objectToString.call(value) !== "[object Object]";
+    };
+    var mergeIntoOverflow = function mergeIntoOverflow2(merge2, target, source, options, merging) {
+      var keys = Object.keys(source);
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        var item = source[key];
+        if (has.call(target, key)) {
+          var targetItem = target[key];
+          if (targetItem && typeof targetItem === "object" && item && typeof item === "object") {
+            setProperty(target, key, merge2(targetItem, item, options, merging));
+          } else {
+            var next = getMaxIndex(target) + 1;
+            target[next] = item;
+            setMaxIndex(target, next);
+          }
+        } else {
+          setProperty(target, key, item);
+          if (!isIndexKey(key)) {
+            markNamedOverflow(target);
+          } else if (parseInt(key, 10) > getMaxIndex(target)) {
+            setMaxIndex(target, parseInt(key, 10));
+          }
+        }
+      }
+      return target;
+    };
+    var arrayLikeOverflowTarget = function arrayLikeOverflowTarget2(target, source, options) {
+      if (!isArray(source)) {
+        if (!isOverflow(source) || isConflict(target)) {
+          return void 0;
+        }
+        if (isArray(target)) {
+          return markOverflow(arrayToObject(target, options), target.length - 1);
+        }
+      }
+      return isOverflow(target) && !namedOverflowChannel.has(target) ? target : void 0;
+    };
+    var mergeOnce = function mergeOnce2(merge2, target, source, options, merging) {
+      var inProgress = merging.get(target) || [];
+      for (var i = 0; i < inProgress.length; i++) {
+        if (inProgress[i] === source) {
+          return target;
+        }
+      }
+      inProgress[inProgress.length] = source;
+      merging.set(target, inProgress);
+      var merged = merge2(target, source, options, merging, true);
+      inProgress.length -= 1;
+      return merged;
+    };
+    var merge = function merge2(target, source, options, merging, entered) {
+      if (typeof source === "undefined") {
         return target;
       }
-      if (typeof source !== "object" && typeof source !== "function") {
+      if (source === null || typeof source !== "object" && typeof source !== "function" || isOpaqueObject(source)) {
         if (isArray(target)) {
           var nextIndex = target.length;
-          if (options && typeof options.arrayLimit === "number" && nextIndex >= options.arrayLimit) {
+          if (options && typeof options.arrayLimit === "number" && target.length >= options.arrayLimit && countElements(target) >= options.arrayLimit) {
             if (options.throwOnLimitExceeded) {
               throw new RangeError("Array limit exceeded. Only " + options.arrayLimit + " element" + (options.arrayLimit === 1 ? "" : "s") + " allowed in an array.");
             }
             return markOverflow(arrayToObject(target.concat(source), options), nextIndex);
           }
           target[nextIndex] = source;
-        } else if (target && typeof target === "object") {
+        } else if (target && typeof target === "object" && !isOpaqueObject(target)) {
           if (isOverflow(target)) {
             var newIndex = getMaxIndex(target) + 1;
             target[newIndex] = source;
             setMaxIndex(target, newIndex);
+          } else if (options && options.strictMerge && isConflict(target)) {
+            var nextConflict = getConflictIndex(target) + 1;
+            if (options.throwOnLimitExceeded && typeof options.arrayLimit === "number" && nextConflict >= options.arrayLimit) {
+              throw new RangeError("Array limit exceeded. Only " + options.arrayLimit + " element" + (options.arrayLimit === 1 ? "" : "s") + " allowed in an array.");
+            }
+            target[nextConflict] = source;
+            markConflict(target, nextConflict);
           } else if (options && options.strictMerge) {
-            return [target, source];
-          } else if (options && (options.plainObjects || options.allowPrototypes) || !has.call(Object.prototype, source)) {
+            var conflict = limitedPair(target, source, options);
+            return isArray(conflict) ? markConflict(conflict, 1) : conflict;
+          } else if (isOpaqueObject(source)) {
+            return limitedPair(target, source, options);
+          } else if (source !== null && source !== "" && (options && (options.plainObjects || options.allowPrototypes) || !has.call(Object.prototype, source))) {
             target[source] = true;
           }
         } else {
-          return [target, source];
+          return limitedPair(target, source, options);
         }
         return target;
       }
-      if (!target || typeof target !== "object") {
+      if (!target || typeof target !== "object" || isOpaqueObject(target)) {
         if (isOverflow(source)) {
+          var shift = has.call(source, 0) ? 1 : 0;
           var sourceKeys = Object.keys(source);
           var result = options && options.plainObjects ? { __proto__: null, 0: target } : { 0: target };
           for (var m = 0; m < sourceKeys.length; m++) {
             var oldKey = parseInt(sourceKeys[m], 10);
-            result[oldKey + 1] = source[sourceKeys[m]];
+            result[oldKey + shift] = source[sourceKeys[m]];
           }
-          return markOverflow(result, getMaxIndex(source) + 1);
+          return markOverflow(result, getMaxIndex(source) + shift);
         }
         var combined = [target].concat(source);
-        if (options && typeof options.arrayLimit === "number" && combined.length > options.arrayLimit) {
+        if (options && typeof options.arrayLimit === "number" && countElements(combined) > options.arrayLimit) {
           if (options.throwOnLimitExceeded) {
             throw new RangeError("Array limit exceeded. Only " + options.arrayLimit + " element" + (options.arrayLimit === 1 ? "" : "s") + " allowed in an array.");
           }
           return markOverflow(arrayToObject(combined, options), combined.length - 1);
         }
+        if (options && options.strictMerge && !isArray(source)) {
+          markConflict(combined, combined.length - 1);
+        }
         return combined;
       }
-      var mergeTarget = target;
-      if (isArray(target) && !isArray(source)) {
-        mergeTarget = arrayToObject(target, options);
+      if (merging && !entered) {
+        return mergeOnce(merge2, target, source, options, merging);
+      }
+      var overflowTarget = arrayLikeOverflowTarget(target, source, options);
+      if (overflowTarget) {
+        return mergeIntoOverflow(merge2, overflowTarget, source, options, merging);
+      }
+      var mergeTarget = isArray(target) && !isArray(source) ? arrayToObject(target, options) : target;
+      if (mergeTarget !== target && isConflict(target)) {
+        markConflict(mergeTarget, target.length - 1);
       }
       if (isArray(target) && isArray(source)) {
-        source.forEach(function(item, i) {
+        Object.keys(source).forEach(function(i) {
+          var item = source[i];
           if (has.call(target, i)) {
             var targetItem = target[i];
             if (targetItem && typeof targetItem === "object" && item && typeof item === "object") {
-              target[i] = merge2(targetItem, item, options);
+              target[i] = merge2(targetItem, item, options, merging);
             } else {
               target[target.length] = item;
             }
@@ -16240,7 +16388,7 @@ var require_utils = __commonJS({
             target[i] = item;
           }
         });
-        if (options && typeof options.arrayLimit === "number" && target.length > options.arrayLimit) {
+        if (options && typeof options.arrayLimit === "number" && target.length > options.arrayLimit && countElements(target) > options.arrayLimit) {
           if (options.throwOnLimitExceeded) {
             throw new RangeError("Array limit exceeded. Only " + options.arrayLimit + " element" + (options.arrayLimit === 1 ? "" : "s") + " allowed in an array.");
           }
@@ -16251,17 +16399,23 @@ var require_utils = __commonJS({
       return Object.keys(source).reduce(function(acc, key) {
         var value = source[key];
         if (has.call(acc, key)) {
-          setProperty(acc, key, merge2(acc[key], value, options));
+          setProperty(acc, key, merge2(acc[key], value, options, merging));
         } else {
           setProperty(acc, key, value);
         }
         if (isOverflow(source) && !isOverflow(acc)) {
-          markOverflow(acc, getMaxIndex(source));
+          markOverflow(acc, maxNumericIndex(acc, getMaxIndex(source)));
         }
         if (isOverflow(acc)) {
-          var keyNum = parseInt(key, 10);
-          if (String(keyNum) === key && keyNum >= 0 && keyNum > getMaxIndex(acc)) {
-            setMaxIndex(acc, keyNum);
+          markNamedOverflow(acc);
+          if (isIndexKey(key) && parseInt(key, 10) > getMaxIndex(acc)) {
+            setMaxIndex(acc, parseInt(key, 10));
+          }
+        }
+        if (isConflict(acc)) {
+          var conflictKey = parseInt(key, 10);
+          if (String(conflictKey) === key && conflictKey > getConflictIndex(acc)) {
+            markConflict(acc, conflictKey);
           }
         }
         return acc;
@@ -16274,6 +16428,9 @@ var require_utils = __commonJS({
       }, target);
     };
     var decode = function(str, defaultDecoder, charset) {
+      if (typeof str === "string" && str.indexOf("%") === -1) {
+        return str.indexOf("+") === -1 ? str : str.replace(/\+/g, " ");
+      }
       var strWithoutPlus = str.replace(/\+/g, " ");
       if (charset === "iso-8859-1") {
         return strWithoutPlus.replace(/%[0-9a-f]{2}/gi, unescape);
@@ -16284,25 +16441,100 @@ var require_utils = __commonJS({
         return strWithoutPlus;
       }
     };
+    var hasToPrimitive = typeof Symbol === "function" && typeof Symbol.toPrimitive === "symbol";
+    var arrayJoin = Array.prototype.join;
+    var arrayToString = Array.prototype.toString;
+    var toCoercible = function toCoercible2(value, joining) {
+      if (typeof value === "symbol") {
+        return Symbol.prototype.toString.call(value);
+      }
+      if (!value || typeof value !== "object" && typeof value !== "function") {
+        return value;
+      }
+      if (hasToPrimitive && value[Symbol.toPrimitive] != null) {
+        return value;
+      }
+      if (isArray(value) && value.toString === arrayToString && value.join === arrayJoin) {
+        var ancestors = joining || getSideChannel();
+        if (ancestors.has(value)) {
+          return "";
+        }
+        ancestors.set(value, true);
+        var copy;
+        for (var i = 0; i < value.length; i += 1) {
+          var item = value[i];
+          var coerced = toCoercible2(item, ancestors);
+          if (!copy && coerced !== item) {
+            copy = [];
+            for (var j = 0; j < i; j += 1) {
+              copy[j] = value[j];
+            }
+          }
+          if (copy) {
+            copy[i] = coerced;
+          }
+        }
+        ancestors["delete"](value);
+        return copy || value;
+      }
+      if (typeof value.toString === "function") {
+        return value;
+      }
+      var valueOf = value.valueOf;
+      if (typeof valueOf === "function") {
+        var primitive = valueOf.call(value);
+        if (!primitive || typeof primitive !== "object" && typeof primitive !== "function") {
+          return String(primitive);
+        }
+      }
+      return objectToString.call(value);
+    };
     var limit = 1024;
+    var reservedChar = /[^\w.-]/;
+    var isUnreserved = function isUnreserved2(c) {
+      return c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c === 45 || c === 46 || c === 95;
+    };
     var encode = function encode2(str, defaultEncoder, charset, kind, format) {
-      if (str.length === 0) {
+      if (str.length === 0 && (typeof str === "string" || isArray(str))) {
         return str;
       }
       var string = str;
       if (typeof str === "symbol") {
         string = Symbol.prototype.toString.call(str);
       } else if (typeof str !== "string") {
-        string = String(str);
+        string = String(toCoercible(str));
       }
       if (charset === "iso-8859-1") {
-        return escape(string).replace(/%u[0-9a-f]{4}/gi, function($0) {
-          return "%26%23" + parseInt($0.slice(2), 16) + "%3B";
-        });
+        return escape(string).replace(/%u(D[89AB][0-9A-F]{2})%u(D[C-F][0-9A-F]{2})|%u([0-9A-F]{4})/gi, function($0, high, low, unit) {
+          var codePoint;
+          if (high) {
+            codePoint = 65536 + (parseInt(high, 16) - 55296 << 10) + (parseInt(low, 16) - 56320);
+          } else {
+            codePoint = parseInt(unit, 16);
+            if (codePoint >= 55296 && codePoint <= 57343) {
+              codePoint = 65533;
+            }
+          }
+          return "%26%23" + codePoint + "%3B";
+        }).replace(/\+/g, "%2B");
       }
-      var out = "";
-      for (var j = 0; j < string.length; j += limit) {
-        var segment = string.length >= limit ? string.slice(j, j + limit) : string;
+      var start = 0;
+      if (string.length > 16) {
+        start = string.search(reservedChar);
+        if (start === -1) {
+          start = string.length;
+        }
+      } else {
+        while (start < string.length && isUnreserved(string.charCodeAt(start))) {
+          start += 1;
+        }
+      }
+      if (start === string.length) {
+        return string;
+      }
+      var out = string.slice(0, start);
+      for (var j = start; j < string.length; j += limit) {
+        var segment = string.slice(j, j + limit);
         if (j + limit < string.length) {
           var last = segment.charCodeAt(segment.length - 1);
           if (last >= 55296 && last <= 56319) {
@@ -16310,30 +16542,37 @@ var require_utils = __commonJS({
             j -= 1;
           }
         }
-        var arr = [];
+        var arr = string.length >= limit ? [] : null;
         for (var i = 0; i < segment.length; ++i) {
           var c = segment.charCodeAt(i);
+          var piece;
           if (c === 45 || c === 46 || c === 95 || c === 126 || c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || format === formats.RFC1738 && (c === 40 || c === 41)) {
-            arr[arr.length] = segment.charAt(i);
-            continue;
+            piece = segment.charAt(i);
+          } else if (c < 128) {
+            piece = hexTable[c];
+          } else if (c < 2048) {
+            piece = hexTable[192 | c >> 6] + hexTable[128 | c & 63];
+          } else if (c < 55296 || c >= 57344) {
+            piece = hexTable[224 | c >> 12] + hexTable[128 | c >> 6 & 63] + hexTable[128 | c & 63];
+          } else {
+            var next = segment.charCodeAt(i + 1);
+            if (c <= 56319 && next >= 56320 && next <= 57343) {
+              i += 1;
+              c = 65536 + ((c & 1023) << 10 | next & 1023);
+              piece = hexTable[240 | c >> 18] + hexTable[128 | c >> 12 & 63] + hexTable[128 | c >> 6 & 63] + hexTable[128 | c & 63];
+            } else {
+              piece = "%EF%BF%BD";
+            }
           }
-          if (c < 128) {
-            arr[arr.length] = hexTable[c];
-            continue;
+          if (arr) {
+            arr[arr.length] = piece;
+          } else {
+            out += piece;
           }
-          if (c < 2048) {
-            arr[arr.length] = hexTable[192 | c >> 6] + hexTable[128 | c & 63];
-            continue;
-          }
-          if (c < 55296 || c >= 57344) {
-            arr[arr.length] = hexTable[224 | c >> 12] + hexTable[128 | c >> 6 & 63] + hexTable[128 | c & 63];
-            continue;
-          }
-          i += 1;
-          c = 65536 + ((c & 1023) << 10 | segment.charCodeAt(i) & 1023);
-          arr[arr.length] = hexTable[240 | c >> 18] + hexTable[128 | c >> 12 & 63] + hexTable[128 | c >> 6 & 63] + hexTable[128 | c & 63];
         }
-        out += arr.join("");
+        if (arr) {
+          out += arr.join("");
+        }
       }
       return out;
     };
@@ -16365,10 +16604,23 @@ var require_utils = __commonJS({
       }
       return !!(obj.constructor && typeof obj.constructor.isBuffer === "function" && obj.constructor.isBuffer(obj));
     };
+    var isPrimitive = function isPrimitive2(value) {
+      return value === null || typeof value !== "object" && typeof value !== "function";
+    };
+    var appendOverflow = function appendOverflow2(target, offset, source) {
+      var keys = Object.keys(source);
+      for (var i = 0; i < keys.length; ++i) {
+        target[offset + parseInt(keys[i], 10)] = source[keys[i]];
+      }
+      return markOverflow(target, offset + getMaxIndex(source));
+    };
     var combine = function combine2(a, b, arrayLimit, plainObjects, throwOnLimitExceeded) {
       if (isOverflow(a)) {
         if (throwOnLimitExceeded) {
           throw new RangeError("Array limit exceeded. Only " + arrayLimit + " element" + (arrayLimit === 1 ? "" : "s") + " allowed in an array.");
+        }
+        if (isOverflow(b)) {
+          return appendOverflow(a, getMaxIndex(a) + 1, b);
         }
         var bValues = isArray(b) ? b : [b];
         var newIndex = getMaxIndex(a);
@@ -16379,7 +16631,11 @@ var require_utils = __commonJS({
         setMaxIndex(a, newIndex);
         return a;
       }
-      var result = [].concat(a, b);
+      if (isOverflow(b)) {
+        var head = [].concat(a);
+        return appendOverflow(arrayToObject(head, { plainObjects }), head.length, b);
+      }
+      var result = isPrimitive(a) && isPrimitive(b) ? [a, b] : [].concat(a, b);
       if (result.length > arrayLimit) {
         if (throwOnLimitExceeded) {
           throw new RangeError("Array limit exceeded. Only " + arrayLimit + " element" + (arrayLimit === 1 ? "" : "s") + " allowed in an array.");
@@ -16407,10 +16663,13 @@ var require_utils = __commonJS({
       encode,
       isBuffer,
       isOverflow,
+      isPrimitive,
       isRegExp,
       markOverflow,
       maybeMap,
-      merge
+      merge,
+      setProperty,
+      toCoercible
     };
   }
 });
@@ -16441,6 +16700,36 @@ var require_stringify = __commonJS({
       push.apply(arr, isArray(valueOrArray) ? valueOrArray : [valueOrArray]);
     };
     var toISO = Date.prototype.toISOString;
+    var arrayJoin = Array.prototype.join;
+    var arrayToString = Array.prototype.toString;
+    var serializeJoinedDates = function serializeJoinedDates2(value, serializeDate, ancestors) {
+      if (value instanceof Date) {
+        return serializeDate(value);
+      }
+      if (!isArray(value) || value.toString !== arrayToString || value.join !== arrayJoin) {
+        return value;
+      }
+      var joining = ancestors || getSideChannel();
+      if (joining.has(value)) {
+        return "";
+      }
+      joining.set(value, true);
+      var copy;
+      for (var i = 0; i < value.length; i += 1) {
+        var serialized = serializeJoinedDates2(value[i], serializeDate, joining);
+        if (!copy && serialized !== value[i]) {
+          copy = [];
+          for (var j = 0; j < i; j += 1) {
+            copy[j] = value[j];
+          }
+        }
+        if (copy) {
+          copy[i] = serialized;
+        }
+      }
+      joining["delete"](value);
+      return copy || value;
+    };
     var defaultFormat = formats["default"];
     var defaults = {
       addQueryPrefix: false,
@@ -16470,27 +16759,25 @@ var require_stringify = __commonJS({
     var isNonNullishPrimitive = function isNonNullishPrimitive2(v) {
       return typeof v === "string" || typeof v === "number" || typeof v === "boolean" || typeof v === "symbol" || typeof v === "bigint";
     };
-    var sentinel = {};
+    var cannotCycle = function cannotCycle2(value, filter) {
+      return typeof filter !== "function" && (!value || typeof value !== "object" && typeof value !== "function");
+    };
+    var encodeKeysOnly = function encodeKeysOnly2(encoder, encodedValue) {
+      return function(str, defaultEncoder, charset, type, format) {
+        return type === "value" && str === encodedValue ? str : encoder(str, defaultEncoder, charset, type, format);
+      };
+    };
     var stringify = function stringify2(object, prefix, generateArrayPrefix, commaRoundTrip, allowEmptyArrays, strictNullHandling, skipNulls, encodeDotInKeys, encoder, filter, sort, allowDots, serializeDate, format, formatter, encodeValuesOnly, charset, sideChannel, depth, currentDepth) {
       var obj = object;
       if (currentDepth > depth) {
         throw new RangeError("Input depth exceeded depth option of " + depth);
       }
-      var tmpSc = sideChannel;
+      var ancestor = cannotCycle(object, filter) ? void 0 : sideChannel.get(object);
       var step = 0;
-      var findFlag = false;
-      while ((tmpSc = tmpSc.get(sentinel)) !== void 0 && !findFlag) {
-        var pos = tmpSc.get(object);
-        step += 1;
-        if (typeof pos !== "undefined") {
-          if (pos === step) {
-            throw new RangeError("Cyclic object value");
-          } else {
-            findFlag = true;
-          }
-        }
-        if (typeof tmpSc.get(sentinel) === "undefined") {
-          step = 0;
+      if (ancestor && ancestor.depth > 0) {
+        step = currentDepth - ancestor.depth;
+        if (ancestor.step === step) {
+          throw new RangeError("Cyclic object value");
         }
       }
       obj = typeof filter === "function" ? filter(prefix, obj) : obj;
@@ -16498,10 +16785,7 @@ var require_stringify = __commonJS({
         obj = serializeDate(obj);
       } else if (generateArrayPrefix === "comma" && isArray(obj)) {
         obj = utils.maybeMap(obj, function(value2) {
-          if (value2 instanceof Date) {
-            return serializeDate(value2);
-          }
-          return value2;
+          return serializeJoinedDates(value2, serializeDate);
         });
       }
       if (obj === null) {
@@ -16523,34 +16807,32 @@ var require_stringify = __commonJS({
       }
       var objKeys;
       if (generateArrayPrefix === "comma" && isArray(obj)) {
-        if (encodeValuesOnly && encoder) {
+        if (encoder) {
           obj = utils.maybeMap(obj, function(v) {
-            return v == null ? v : encoder(v);
+            return v == null ? v : encoder(v, defaults.encoder, charset, "value", format);
           });
         }
-        objKeys = [{ value: obj.length > 0 ? obj.join(",") || null : void 0 }];
+        objKeys = [{ value: obj.length > 0 ? obj.length === 1 && obj[0] == null ? null : utils.toCoercible(obj).join(",") : void 0 }];
       } else if (isArray(filter)) {
         objKeys = filter;
       } else {
         var keys = Object.keys(obj);
         objKeys = sort ? keys.sort(sort) : keys;
       }
-      var encodedPrefix = encodeDotInKeys ? String(prefix).replace(/\./g, "%2E") : String(prefix);
+      var encodedPrefix = String(prefix);
       var adjustedPrefix = commaRoundTrip && isArray(obj) && obj.length === 1 ? encodedPrefix + "[]" : encodedPrefix;
       if (allowEmptyArrays && isArray(obj) && obj.length === 0 && Object.keys(obj).length === 0) {
-        return adjustedPrefix + "[]";
+        return formatter(encoder && !encodeValuesOnly ? encoder(adjustedPrefix, defaults.encoder, charset, "key", format) : adjustedPrefix) + "[]";
       }
+      sideChannel.set(object, { depth: currentDepth, step });
       for (var j = 0; j < objKeys.length; ++j) {
         var key = objKeys[j];
         var value = typeof key === "object" && key && typeof key.value !== "undefined" ? key.value : obj[key];
-        if (skipNulls && value === null) {
+        if (key == null || skipNulls && value === null) {
           continue;
         }
         var encodedKey = allowDots && encodeDotInKeys ? String(key).replace(/\./g, "%2E") : String(key);
         var keyPrefix = isArray(obj) ? typeof generateArrayPrefix === "function" ? generateArrayPrefix(adjustedPrefix, encodedKey) : adjustedPrefix : adjustedPrefix + (allowDots ? "." + encodedKey : "[" + encodedKey + "]");
-        sideChannel.set(object, step);
-        var valueSideChannel = getSideChannel();
-        valueSideChannel.set(sentinel, sideChannel);
         pushToArray(values, stringify2(
           value,
           keyPrefix,
@@ -16560,7 +16842,7 @@ var require_stringify = __commonJS({
           strictNullHandling,
           skipNulls,
           encodeDotInKeys,
-          generateArrayPrefix === "comma" && encodeValuesOnly && isArray(obj) ? null : encoder,
+          generateArrayPrefix === "comma" && encoder && isArray(obj) ? !encodeValuesOnly && encodeKeysOnly(encoder, value) || null : encoder,
           filter,
           sort,
           allowDots,
@@ -16569,10 +16851,15 @@ var require_stringify = __commonJS({
           formatter,
           encodeValuesOnly,
           charset,
-          valueSideChannel,
+          sideChannel,
           depth,
           currentDepth + 1
         ));
+      }
+      if (ancestor) {
+        sideChannel.set(object, ancestor);
+      } else {
+        sideChannel["delete"](object);
       }
       return values;
     };
@@ -16606,14 +16893,14 @@ var require_stringify = __commonJS({
         filter = opts.filter;
       }
       var arrayFormat;
-      if (opts.arrayFormat in arrayPrefixGenerators) {
+      if (has.call(arrayPrefixGenerators, opts.arrayFormat)) {
         arrayFormat = opts.arrayFormat;
       } else if ("indices" in opts) {
         arrayFormat = opts.indices ? "indices" : "repeat";
       } else {
         arrayFormat = defaults.arrayFormat;
       }
-      if ("commaRoundTrip" in opts && typeof opts.commaRoundTrip !== "boolean") {
+      if (typeof opts.commaRoundTrip !== "undefined" && typeof opts.commaRoundTrip !== "boolean") {
         throw new TypeError("`commaRoundTrip` must be a boolean, or absent");
       }
       var allowDots = typeof opts.allowDots === "undefined" ? opts.encodeDotInKeys === true ? true : defaults.allowDots : !!opts.allowDots;
@@ -16649,7 +16936,7 @@ var require_stringify = __commonJS({
         filter = options.filter;
         obj = filter("", obj);
       } else if (isArray(options.filter)) {
-        filter = options.filter;
+        filter = options.filter.slice();
         objKeys = filter;
       }
       var keys = [];
@@ -16685,7 +16972,7 @@ var require_stringify = __commonJS({
           options.skipNulls,
           options.encodeDotInKeys,
           options.encode ? options.encoder : null,
-          options.filter,
+          filter,
           options.sort,
           options.allowDots,
           options.serializeDate,
@@ -16716,9 +17003,54 @@ var require_stringify = __commonJS({
 var require_parse = __commonJS({
   "node_modules/qs/lib/parse.js"(exports2, module2) {
     "use strict";
+    var getSideChannel = require_side_channel();
     var utils = require_utils();
     var has = Object.prototype.hasOwnProperty;
     var isArray = Array.isArray;
+    var getPrototypeOf = Object.getPrototypeOf;
+    var fromCharCode = String.fromCharCode;
+    var isPlainContainer = function isPlainContainer2(value) {
+      if (!value || typeof value !== "object") {
+        return false;
+      }
+      if (isArray(value)) {
+        return true;
+      }
+      var proto = getPrototypeOf(value);
+      return proto === Object.prototype || proto === null;
+    };
+    var emptyCopyOf = function emptyCopyOf2(value, options) {
+      if (isArray(value)) {
+        var arr = [];
+        arr.length = value.length;
+        return arr;
+      }
+      return options.plainObjects || getPrototypeOf(value) === null ? { __proto__: null } : {};
+    };
+    var copyInput = function copyInput2(input, options) {
+      var copies = getSideChannel();
+      var result = {};
+      var queue = [{ source: input, target: result }];
+      for (var i = 0; i < queue.length; ++i) {
+        var source = queue[i].source;
+        var target = queue[i].target;
+        var keys = Object.keys(source);
+        for (var j = 0; j < keys.length; ++j) {
+          var value = source[keys[j]];
+          if (isPlainContainer(value)) {
+            if (!copies.has(value)) {
+              var copy = emptyCopyOf(value, options);
+              copies.set(value, copy);
+              queue[queue.length] = { source: value, target: copy };
+            }
+            utils.setProperty(target, keys[j], copies.get(value));
+          } else {
+            utils.setProperty(target, keys[j], value);
+          }
+        }
+      }
+      return result;
+    };
     var defaults = {
       allowDots: false,
       allowEmptyArrays: false,
@@ -16744,8 +17076,29 @@ var require_parse = __commonJS({
       throwOnLimitExceeded: false
     };
     var interpretNumericEntities = function(str) {
-      return str.replace(/&#(\d+);/g, function($0, numberStr) {
-        return String.fromCharCode(parseInt(numberStr, 10));
+      var skipLowSurrogate = false;
+      return str.replace(/&#(\d+);(?=(?:&#(\d+);)?)/g, function($0, numberStr, nextStr) {
+        if (skipLowSurrogate) {
+          skipLowSurrogate = false;
+          return "";
+        }
+        var c = parseInt(numberStr, 10);
+        if (c > 1114111) {
+          return "\uFFFD";
+        }
+        if (c > 65535) {
+          c -= 65536;
+          return fromCharCode(55296 | c >> 10, 56320 | c & 1023);
+        }
+        if (c >= 55296 && c <= 57343) {
+          var next = nextStr ? parseInt(nextStr, 10) : 0;
+          if (c <= 56319 && next >= 56320 && next <= 57343) {
+            skipLowSurrogate = true;
+            return fromCharCode(c, next);
+          }
+          return "\uFFFD";
+        }
+        return fromCharCode(c);
       });
     };
     var parseArrayValue = function(val, options, currentArrayLength) {
@@ -16763,22 +17116,70 @@ var require_parse = __commonJS({
         }
         return val.split(",");
       }
-      if (options.throwOnLimitExceeded && currentArrayLength >= options.arrayLimit) {
+      if (options.throwOnLimitExceeded && currentArrayLength >= options.arrayLimit && currentArrayLength > 0) {
         throw new RangeError("Array limit exceeded. Only " + options.arrayLimit + " element" + (options.arrayLimit === 1 ? "" : "s") + " allowed in an array.");
       }
       return val;
     };
-    var isoSentinel = "utf8=%26%2310003%3B";
-    var charsetSentinel = "utf8=%E2%9C%93";
+    var combineDuplicate = function combineDuplicate2(existing, val, own, options) {
+      var values = isArray(val) ? val : [val];
+      if (own && isArray(existing) && !utils.isOverflow(val) && existing.length + values.length <= options.arrayLimit) {
+        var offset = existing.length;
+        for (var i = 0; i < values.length; ++i) {
+          if (has.call(values, i)) {
+            existing[offset + i] = values[i];
+          }
+        }
+        existing.length = offset + values.length;
+        return existing;
+      }
+      return utils.combine(existing, val, options.arrayLimit, options.plainObjects, options.throwOnLimitExceeded);
+    };
+    var isoSentinel = "utf8=%26%2310003%3b";
+    var charsetSentinel = "utf8=%e2%9c%93";
+    var topLevelDotsToBrackets = function topLevelDotsToBrackets2(key) {
+      var result = "";
+      var depth = 0;
+      for (var i = 0; i < key.length; i += 1) {
+        var cu = key.charCodeAt(i);
+        if (cu === 91) {
+          depth += 1;
+          result += "[";
+        } else if (cu === 93) {
+          if (depth > 0) {
+            depth -= 1;
+          }
+          result += "]";
+        } else if (cu === 46 && depth === 0 && i + 1 < key.length && key.charCodeAt(i + 1) !== 46 && key.charCodeAt(i + 1) !== 91) {
+          var start = i + 1;
+          var j = start;
+          while (j < key.length && key.charCodeAt(j) !== 46 && key.charCodeAt(j) !== 91) {
+            j += 1;
+          }
+          result += "[" + key.slice(start, j) + "]";
+          i = j - 1;
+        } else {
+          result += key.charAt(i);
+        }
+      }
+      return result;
+    };
     var parseValues = function parseQueryStringValues(str, options) {
       var obj = { __proto__: null };
+      var combined = { __proto__: null };
       var cleanStr = options.ignoreQueryPrefix ? str.replace(/^\?/, "") : str;
+      var rawStr = cleanStr;
       cleanStr = cleanStr.replace(/%5B/gi, "[").replace(/%5D/gi, "]");
       var limit = options.parameterLimit === Infinity ? void 0 : options.parameterLimit;
-      var parts = cleanStr.split(
-        options.delimiter,
-        options.throwOnLimitExceeded && typeof limit !== "undefined" ? limit + 1 : limit
-      );
+      var splitLimit = options.throwOnLimitExceeded && typeof limit !== "undefined" ? limit + 1 : limit;
+      var parts = cleanStr.split(options.delimiter, splitLimit);
+      var rawParts;
+      var hasLiteralBracketEquals = function(index) {
+        if (!rawParts) {
+          rawParts = rawStr.split(options.delimiter, splitLimit);
+        }
+        return rawParts.length !== parts.length || rawParts[index].indexOf("]=") !== -1;
+      };
       if (options.throwOnLimitExceeded && typeof limit !== "undefined" && parts.length > limit) {
         throw new RangeError("Parameter limit exceeded. Only " + limit + " parameter" + (limit === 1 ? "" : "s") + " allowed.");
       }
@@ -16788,9 +17189,10 @@ var require_parse = __commonJS({
       if (options.charsetSentinel) {
         for (i = 0; i < parts.length; ++i) {
           if (parts[i].indexOf("utf8=") === 0) {
-            if (parts[i] === charsetSentinel) {
+            var sentinel = parts[i].toLowerCase();
+            if (sentinel === charsetSentinel) {
               charset = "utf-8";
-            } else if (parts[i] === isoSentinel) {
+            } else if (sentinel === isoSentinel) {
               charset = "iso-8859-1";
             }
             skipIndex = i;
@@ -16803,53 +17205,63 @@ var require_parse = __commonJS({
           continue;
         }
         var part = parts[i];
+        var equalsPos = part.indexOf("=");
         var bracketEqualsPos = part.indexOf("]=");
-        var pos = bracketEqualsPos === -1 ? part.indexOf("=") : bracketEqualsPos + 1;
+        var pos = bracketEqualsPos === -1 || bracketEqualsPos + 1 === equalsPos || part.lastIndexOf("[", equalsPos) === -1 && !hasLiteralBracketEquals(i) ? equalsPos : bracketEqualsPos + 1;
+        var keyEnd = pos === -1 ? part.length : pos;
+        var isEmptyBracketKey = keyEnd > 1 && part.slice(keyEnd - 2, keyEnd) === "[]";
         var key;
         var val;
         if (pos === -1) {
           key = options.decoder(part, defaults.decoder, charset, "key");
+          if (key === null) {
+            continue;
+          }
           val = options.strictNullHandling ? null : "";
         } else {
           key = options.decoder(part.slice(0, pos), defaults.decoder, charset, "key");
-          if (key !== null) {
-            val = utils.maybeMap(
-              parseArrayValue(
-                part.slice(pos + 1),
-                options,
-                isArray(obj[key]) ? obj[key].length : 0
-              ),
-              function(encodedVal) {
-                return options.decoder(encodedVal, defaults.decoder, charset, "value");
-              }
-            );
+          if (key === null) {
+            continue;
           }
         }
-        if (val && options.interpretNumericEntities && charset === "iso-8859-1") {
-          val = interpretNumericEntities(String(val));
+        if (typeof key === "string" && options.decodeDotInKeys) {
+          key = key.replace(/%2e/g, "%2E");
         }
-        if (part.indexOf("[]=") > -1) {
+        if (pos !== -1) {
+          val = utils.maybeMap(
+            parseArrayValue(
+              part.slice(pos + 1),
+              options,
+              isArray(obj[key]) && (options.duplicates === "combine" || isEmptyBracketKey) ? obj[key].length : 0
+            ),
+            function(encodedVal) {
+              return options.decoder(encodedVal, defaults.decoder, charset, "value");
+            }
+          );
+        }
+        if (val && options.interpretNumericEntities && charset === "iso-8859-1") {
+          val = utils.maybeMap(val, function(value) {
+            return value ? interpretNumericEntities(String(value)) : value;
+          });
+        }
+        if (isEmptyBracketKey) {
           val = isArray(val) ? [val] : val;
         }
         if (options.comma && isArray(val) && val.length > options.arrayLimit) {
           val = utils.combine([], val, options.arrayLimit, options.plainObjects, options.throwOnLimitExceeded);
         }
-        if (key !== null) {
-          var existing = has.call(obj, key);
-          if (existing && (options.duplicates === "combine" || part.indexOf("[]=") > -1)) {
-            obj[key] = utils.combine(
-              obj[key],
-              val,
-              options.arrayLimit,
-              options.plainObjects,
-              options.throwOnLimitExceeded
-            );
-          } else if (!existing || options.duplicates === "last") {
-            obj[key] = val;
-          }
+        var existing = has.call(obj, key);
+        if (existing && (options.duplicates === "combine" || isEmptyBracketKey)) {
+          obj[key] = combineDuplicate(obj[key], val, obj[key] === combined[key], options);
+          combined[key] = obj[key];
+        } else if (!existing || options.duplicates === "last") {
+          obj[key] = val;
         }
       }
       return obj;
+    };
+    var stripWrappingBrackets = function stripWrappingBrackets2(key) {
+      return key.charAt(0) === "[" && key.charAt(key.length - 1) === "]" ? key.slice(1, -1) : key;
     };
     var parseObject = function(chain, val, options, valuesParsed) {
       var currentArrayLength = 0;
@@ -16858,6 +17270,9 @@ var require_parse = __commonJS({
         currentArrayLength = Array.isArray(val) && val[parentKey] ? val[parentKey].length : 0;
       }
       var leaf = valuesParsed ? val : parseArrayValue(val, options, currentArrayLength);
+      if (leaf !== val && isArray(leaf) && leaf.length > options.arrayLimit) {
+        leaf = utils.combine([], leaf, options.arrayLimit, options.plainObjects, options.throwOnLimitExceeded);
+      }
       for (var i = chain.length - 1; i >= 0; --i) {
         var obj;
         var root = chain[i];
@@ -16865,7 +17280,7 @@ var require_parse = __commonJS({
           if (utils.isOverflow(leaf)) {
             obj = leaf;
           } else {
-            obj = options.allowEmptyArrays && (leaf === "" || options.strictNullHandling && leaf === null) ? [] : utils.combine(
+            obj = options.allowEmptyArrays && (leaf === "" || options.strictNullHandling && leaf === null) ? [] : utils.isPrimitive(leaf) && options.arrayLimit >= 1 ? [leaf] : utils.combine(
               [],
               leaf,
               options.arrayLimit,
@@ -16875,12 +17290,12 @@ var require_parse = __commonJS({
           }
         } else {
           obj = options.plainObjects ? { __proto__: null } : {};
-          var cleanRoot = root.charAt(0) === "[" && root.charAt(root.length - 1) === "]" ? root.slice(1, -1) : root;
-          var decodedRoot = options.decodeDotInKeys ? cleanRoot.replace(/%2E/g, ".") : cleanRoot;
+          var cleanRoot = stripWrappingBrackets(root);
+          var decodedRoot = options.decodeDotInKeys ? cleanRoot.replace(/%2E/gi, ".") : cleanRoot;
           var index = parseInt(decodedRoot, 10);
           var isValidArrayIndex = !isNaN(index) && root !== decodedRoot && String(index) === decodedRoot && index >= 0 && options.parseArrays;
           if (!options.parseArrays && decodedRoot === "") {
-            obj = { 0: leaf };
+            obj[0] = leaf;
           } else if (isValidArrayIndex && index < options.arrayLimit) {
             obj = [];
             obj[index] = leaf;
@@ -16898,9 +17313,9 @@ var require_parse = __commonJS({
       return leaf;
     };
     var splitKeyIntoSegments = function splitKeyIntoSegments2(originalKey, options) {
-      var key = options.allowDots ? originalKey.replace(/\.([^.[]+)/g, "[$1]") : originalKey;
+      var key = options.allowDots ? topLevelDotsToBrackets(originalKey) : originalKey;
       if (options.depth <= 0) {
-        if (!options.plainObjects && has.call(Object.prototype, key)) {
+        if (!options.plainObjects && has.call(Object.prototype, stripWrappingBrackets(key))) {
           if (!options.allowPrototypes) {
             return;
           }
@@ -16957,6 +17372,9 @@ var require_parse = __commonJS({
         segments[segments.length] = "[" + key.slice(open) + "]";
       }
       return segments;
+    };
+    var isFlatKey = function isFlatKey2(key, options) {
+      return key !== "" && key !== "__proto__" && key.indexOf("[") === -1 && (!options.allowDots || key.indexOf(".") === -1) && (!options.decodeDotInKeys || key.indexOf("%") === -1) && (options.plainObjects || options.allowPrototypes || !has.call(Object.prototype, key));
     };
     var parseKeys = function parseQueryStringKeys(givenKey, val, options, valuesParsed) {
       if (!givenKey) {
@@ -17024,13 +17442,18 @@ var require_parse = __commonJS({
       if (str === "" || str === null || typeof str === "undefined") {
         return options.plainObjects ? { __proto__: null } : {};
       }
-      var tempObj = typeof str === "string" ? parseValues(str, options) : str;
+      var isString = typeof str === "string";
+      var tempObj = isString ? parseValues(str, options) : copyInput(str, options);
       var obj = options.plainObjects ? { __proto__: null } : {};
+      var merging = isString ? null : getSideChannel();
       var keys = Object.keys(tempObj);
       for (var i = 0; i < keys.length; ++i) {
         var key = keys[i];
-        var newObj = parseKeys(key, tempObj[key], options, typeof str === "string");
-        obj = utils.merge(obj, newObj, options);
+        if (isString && isFlatKey(key, options)) {
+          obj[key] = has.call(obj, key) ? utils.merge(obj[key], tempObj[key], options) : tempObj[key];
+        } else {
+          obj = utils.merge(obj, parseKeys(key, tempObj[key], options, isString), options, merging);
+        }
       }
       if (options.allowSparse === true) {
         return obj;
@@ -24194,10 +24617,12 @@ var require_transport = __commonJS({
       /**
        * Transport constructor.
        *
-       * @param {EngineRequest} req
+       * @param {EngineRequest} req - initial HTTP request
+       * @param {TransportOptions} opts - options
        */
-      constructor(req) {
+      constructor(req, opts = {}) {
         super();
+        this.opts = opts;
         this.writable = false;
         this._readyState = "open";
         this.discarded = false;
@@ -24301,11 +24726,8 @@ var require_polling = __commonJS({
       deflate: zlib_1.createDeflate
     };
     var Polling = class extends transport_1.Transport {
-      /**
-       * HTTP polling constructor.
-       */
-      constructor(req) {
-        super(req);
+      constructor() {
+        super(...arguments);
         this.closeTimeout = 30 * 1e3;
       }
       /**
@@ -24384,10 +24806,17 @@ var require_polling = __commonJS({
         this.dataReq = req;
         this.dataRes = res;
         const buffers = [];
-        let stringChunks = "";
         let contentLength = 0;
-        let exceededMaxHttpBufferSize = false;
+        let isAborted = false;
+        let timeoutTimer = setTimeout(() => {
+          isAborted = true;
+          res.writeHead(408).end();
+          this.onError("http request timeout");
+          cleanup();
+          req.destroy();
+        }, this.opts.httpRequestBodyTimeout);
         const cleanup = () => {
+          clearTimeout(timeoutTimer);
           req.removeListener("data", onData);
           req.removeListener("end", onEnd);
           req.removeListener("close", onClose);
@@ -24398,25 +24827,31 @@ var require_polling = __commonJS({
           this.onError("data request connection closed prematurely");
         };
         const onData = (chunk) => {
-          contentLength += isBinary ? chunk.length : Buffer.byteLength(chunk);
-          if (contentLength > this.maxHttpBufferSize) {
-            exceededMaxHttpBufferSize = true;
+          contentLength += chunk.length;
+          if (contentLength > this.opts.maxHttpBufferSize) {
+            isAborted = true;
             res.writeHead(413).end();
+            this.onError("payload too large");
             cleanup();
+            req.destroy();
             return;
           }
-          if (isBinary) {
-            buffers.push(chunk);
-          } else {
-            stringChunks += chunk;
+          buffers.push(chunk);
+          if (buffers.length > this.opts.maxBufferedChunks) {
+            isAborted = true;
+            res.writeHead(413).end();
+            this.onError("too many chunks");
+            cleanup();
+            req.destroy();
+            return;
           }
         };
         const onEnd = () => {
-          if (exceededMaxHttpBufferSize) {
+          if (isAborted) {
             return;
           }
-          const chunks = isBinary ? Buffer.concat(buffers, contentLength) : stringChunks;
-          this.onData(chunks);
+          const finalBuffer = Buffer.concat(buffers, contentLength);
+          this.onData(isBinary ? finalBuffer : finalBuffer.toString());
           const headers = {
             // text/html is required instead of text/plain to avoid an
             // unwanted download dialog on certain user-agents (GH-43)
@@ -24428,8 +24863,6 @@ var require_polling = __commonJS({
           cleanup();
         };
         req.on("close", onClose);
-        if (!isBinary)
-          req.setEncoding("utf8");
         req.on("data", onData);
         req.on("end", onEnd);
       }
@@ -24517,12 +24950,12 @@ var require_polling = __commonJS({
           this.res.end(data2);
           callback();
         };
-        if (!this.httpCompression || !options.compress) {
+        if (!this.opts.httpCompression || !options.compress) {
           respond(data);
           return;
         }
         const len = isString ? Buffer.byteLength(data) : data.length;
-        if (len < this.httpCompression.threshold) {
+        if (len < this.opts.httpCompression.threshold) {
           respond(data);
           return;
         }
@@ -24534,7 +24967,7 @@ var require_polling = __commonJS({
         debug("compressing");
         headers["Content-Encoding"] = encoding;
         this.res.writeHead(200, this.headers(this.req, headers));
-        const stream = compressionMethods[encoding](this.httpCompression);
+        const stream = compressionMethods[encoding](this.opts.httpCompression);
         let isErrored = false;
         let isDone = false;
         const done = () => {
@@ -24656,8 +25089,8 @@ var require_polling_jsonp = __commonJS({
       /**
        * JSON-P polling transport.
        */
-      constructor(req) {
-        super(req);
+      constructor(req, opts) {
+        super(req, opts);
         this.head = "___eio[" + (req._query.j || "").replace(/[^0-9]/g, "") + "](";
         this.foot = ");";
       }
@@ -24697,9 +25130,10 @@ var require_websocket = __commonJS({
        * WebSocket transport
        *
        * @param {EngineRequest} req
+       * @param {TransportOptions} opts
        */
-      constructor(req) {
-        super(req);
+      constructor(req, opts) {
+        super(req, opts);
         this._doSend = (data) => {
           this.socket.send(data, this._onSent);
         };
@@ -24729,7 +25163,6 @@ var require_websocket = __commonJS({
         this.socket.once("close", this.onClose.bind(this));
         this.socket.on("error", this.onError.bind(this));
         this.writable = true;
-        this.perMessageDeflate = null;
       }
       /**
        * Transport name
@@ -24762,7 +25195,7 @@ var require_websocket = __commonJS({
        */
       _canSendPreEncodedFrame(packet) {
         var _a, _b, _c;
-        return !this.perMessageDeflate && // @ts-expect-error use of untyped member
+        return !this.opts.perMessageDeflate && // @ts-expect-error use of untyped member
         typeof ((_b = (_a = this.socket) === null || _a === void 0 ? void 0 : _a._sender) === null || _b === void 0 ? void 0 : _b.sendFrame) === "function" && ((_c = packet.options) === null || _c === void 0 ? void 0 : _c.wsPreEncodedFrame) !== void 0;
       }
       doClose(fn) {
@@ -24789,8 +25222,8 @@ var require_webtransport = __commonJS({
     var engine_io_parser_1 = require_cjs();
     var debug = (0, debug_1.default)("engine:webtransport");
     var WebTransport = class extends transport_1.Transport {
-      constructor(session, stream, reader) {
-        super({ _query: { EIO: "4" } });
+      constructor(session, stream, reader, opts) {
+        super({ _query: { EIO: "4" } }, opts);
         this.session = session;
         const transformStream = (0, engine_io_parser_1.createPacketEncoderStream)();
         transformStream.readable.pipeTo(stream.writable).catch(() => {
@@ -24856,11 +25289,11 @@ var require_transports = __commonJS({
       websocket: websocket_1.WebSocket,
       webtransport: webtransport_1.WebTransport
     };
-    function polling(req) {
+    function polling(req, opts) {
       if ("string" === typeof req._query.j) {
-        return new polling_jsonp_1.JSONP(req);
+        return new polling_jsonp_1.JSONP(req, opts);
       } else {
-        return new polling_1.Polling(req);
+        return new polling_1.Polling(req, opts);
       }
     }
     polling.upgradesTo = ["websocket", "webtransport"];
@@ -24897,6 +25330,9 @@ var require_socket = __commonJS({
         this.packetsFn = [];
         this.sentCallbackFn = [];
         this.cleanupFn = [];
+        this.pingTimeoutTimer = null;
+        this.pingIntervalTimer = null;
+        this.hasRefreshedPingTimeout = false;
         this.id = id;
         this.server = server2;
         this.request = req;
@@ -24909,8 +25345,6 @@ var require_socket = __commonJS({
           }
         } else {
         }
-        this.pingTimeoutTimer = null;
-        this.pingIntervalTimer = null;
         this.setTransport(transport);
         this.onOpen();
       }
@@ -24952,6 +25386,11 @@ var require_socket = __commonJS({
         }
         debug(`received packet ${packet.type}`);
         this.emit("packet", packet);
+        if (this.protocol !== 3 && this.pingTimeoutTimer !== null && !this.hasRefreshedPingTimeout && packet.type !== "pong") {
+          debug("got packet while waiting for pong - refreshing ping timeout");
+          this.pingTimeoutTimer.refresh();
+          this.hasRefreshedPingTimeout = true;
+        }
         switch (packet.type) {
           case "ping":
             if (this.protocol !== 3) {
@@ -24970,6 +25409,7 @@ var require_socket = __commonJS({
             }
             debug("got pong");
             (0, timers_1.clearTimeout)(this.pingTimeoutTimer);
+            this.pingTimeoutTimer = null;
             (_b = this.pingIntervalTimer) === null || _b === void 0 ? void 0 : _b.refresh();
             this.emit("heartbeat");
             break;
@@ -25001,6 +25441,7 @@ var require_socket = __commonJS({
       schedulePing() {
         this.pingIntervalTimer = (0, timers_1.setTimeout)(() => {
           debug("writing ping packet - expecting pong within %sms", this.server.opts.pingTimeout);
+          this.hasRefreshedPingTimeout = false;
           this.sendPacket("ping");
           this.resetPingTimeout();
         }, this.server.opts.pingInterval);
@@ -25153,6 +25594,7 @@ var require_socket = __commonJS({
         });
         this.transport.close();
         (0, timers_1.clearTimeout)(this.pingTimeoutTimer);
+        this.pingTimeoutTimer = null;
       }
       /**
        * Called upon transport considered closed.
@@ -25334,12 +25776,37 @@ var require_constants = __commonJS({
 var require_buffer_util = __commonJS({
   "node_modules/ws/lib/buffer-util.js"(exports2, module2) {
     "use strict";
+    var { websocketMask, websocketUnmask } = require("http");
+    var {
+      types: { isAnyArrayBuffer }
+    } = require("util");
     var { EMPTY_BUFFER } = require_constants();
     var FastBuffer = Buffer[Symbol.species];
     function concat(list, totalLength) {
       if (list.length === 0) return EMPTY_BUFFER;
       if (list.length === 1) return list[0];
       const target = Buffer.allocUnsafe(totalLength);
+      let offset = 0;
+      for (let i = 0; i < list.length; i++) {
+        const buf = list[i];
+        target.set(buf, offset);
+        offset += buf.length;
+      }
+      if (offset < totalLength) {
+        return new FastBuffer(target.buffer, target.byteOffset, offset);
+      }
+      return target;
+    }
+    function concatSlow(list, totalLength) {
+      if (list.length === 0) return EMPTY_BUFFER;
+      if (list.length === 1) {
+        const buf = list[0];
+        if (buf.length === buf.buffer.byteLength) return buf;
+        const target2 = Buffer.allocUnsafeSlow(buf.length);
+        target2.set(buf);
+        return target2;
+      }
+      const target = Buffer.allocUnsafeSlow(totalLength);
       let offset = 0;
       for (let i = 0; i < list.length; i++) {
         const buf = list[i];
@@ -25371,7 +25838,7 @@ var require_buffer_util = __commonJS({
       toBuffer.readOnly = true;
       if (Buffer.isBuffer(data)) return data;
       let buf;
-      if (data instanceof ArrayBuffer) {
+      if (isAnyArrayBuffer(data)) {
         buf = new FastBuffer(data);
       } else if (ArrayBuffer.isView(data)) {
         buf = new FastBuffer(data.buffer, data.byteOffset, data.byteLength);
@@ -25383,12 +25850,22 @@ var require_buffer_util = __commonJS({
     }
     module2.exports = {
       concat,
+      concatSlow,
       mask: _mask,
       toArrayBuffer,
       toBuffer,
       unmask: _unmask
     };
-    if (!process.env.WS_NO_BUFFER_UTIL) {
+    if (websocketMask) {
+      module2.exports.mask = function(source, mask, output, offset, length) {
+        if (length < 24) _mask(source, mask, output, offset, length);
+        else websocketMask(source, mask, output, offset, length);
+      };
+      module2.exports.unmask = function(buffer, mask) {
+        if (buffer.length < 24) _unmask(buffer, mask);
+        else websocketUnmask(buffer, mask);
+      };
+    } else if (!process.env.WS_NO_BUFFER_UTIL) {
       try {
         const bufferUtil = require("bufferutil");
         module2.exports.mask = function(source, mask, output, offset, length) {
@@ -25470,6 +25947,7 @@ var require_permessage_deflate = __commonJS({
     var kCallback = /* @__PURE__ */ Symbol("callback");
     var kBuffers = /* @__PURE__ */ Symbol("buffers");
     var kError = /* @__PURE__ */ Symbol("error");
+    var windowBitsRegex = /^(?:[89]|1[0-5])$/;
     var zlibLimiter;
     var PerMessageDeflate = class {
       /**
@@ -25542,7 +26020,7 @@ var require_permessage_deflate = __commonJS({
       /**
        * Accept an extension negotiation offer/response.
        *
-       * @param {Array} configurations The extension negotiation offers/reponse
+       * @param {Array} configurations The extension negotiation offers/response
        * @return {Object} Accepted configuration
        * @public
        */
@@ -25616,9 +26094,19 @@ var require_permessage_deflate = __commonJS({
        * @private
        */
       acceptAsClient(response) {
+        if (response.length > 1) {
+          throw new Error("Multiple extension negotiation responses");
+        }
         const params = response[0];
-        if (this._options.clientNoContextTakeover === false && params.client_no_context_takeover) {
+        if (!params.client_no_context_takeover) {
+          if (this._options.clientNoContextTakeover) {
+            params.client_no_context_takeover = true;
+          }
+        } else if (this._options.clientNoContextTakeover === false) {
           throw new Error('Unexpected parameter "client_no_context_takeover"');
+        }
+        if (this._options.serverNoContextTakeover && !params.server_no_context_takeover) {
+          throw new Error('Missing parameter "server_no_context_takeover"');
         }
         if (!params.client_max_window_bits) {
           if (typeof this._options.clientMaxWindowBits === "number") {
@@ -25629,12 +26117,15 @@ var require_permessage_deflate = __commonJS({
             'Unexpected or invalid parameter "client_max_window_bits"'
           );
         }
+        if (typeof this._options.serverMaxWindowBits === "number" && (!params.server_max_window_bits || params.server_max_window_bits > this._options.serverMaxWindowBits)) {
+          throw new Error('Missing or invalid parameter "server_max_window_bits"');
+        }
         return params;
       }
       /**
        * Normalize parameters.
        *
-       * @param {Array} configurations The extension negotiation offers/reponse
+       * @param {Array} configurations The extension negotiation offers/response
        * @return {Array} The offers/response with normalized parameters
        * @private
        */
@@ -25648,26 +26139,24 @@ var require_permessage_deflate = __commonJS({
             value = value[0];
             if (key === "client_max_window_bits") {
               if (value !== true) {
-                const num = +value;
-                if (!Number.isInteger(num) || num < 8 || num > 15) {
+                if (!windowBitsRegex.test(value)) {
                   throw new TypeError(
                     `Invalid value for parameter "${key}": ${value}`
                   );
                 }
-                value = num;
+                value = +value;
               } else if (!this._isServer) {
                 throw new TypeError(
                   `Invalid value for parameter "${key}": ${value}`
                 );
               }
             } else if (key === "server_max_window_bits") {
-              const num = +value;
-              if (!Number.isInteger(num) || num < 8 || num > 15) {
+              if (!windowBitsRegex.test(value)) {
                 throw new TypeError(
                   `Invalid value for parameter "${key}": ${value}`
                 );
               }
-              value = num;
+              value = +value;
             } else if (key === "client_no_context_takeover" || key === "server_no_context_takeover") {
               if (value !== true) {
                 throw new TypeError(
@@ -25748,10 +26237,8 @@ var require_permessage_deflate = __commonJS({
             callback(err);
             return;
           }
-          const data2 = bufferUtil.concat(
-            this._inflate[kBuffers],
-            this._inflate[kTotalLength]
-          );
+          const concat = fin ? bufferUtil.concat : bufferUtil.concatSlow;
+          const data2 = concat(this._inflate[kBuffers], this._inflate[kTotalLength]);
           if (this._inflate._readableState.endEmitted) {
             this._inflate.close();
             this._inflate = null;
@@ -26119,7 +26606,10 @@ var require_receiver = __commonJS({
        * @private
        */
       _write(chunk, encoding, cb) {
-        if (this._opcode === 8 && this._state == GET_INFO) return cb();
+        if (this._errored || this._opcode === 8 && this._state === GET_INFO) {
+          cb();
+          return;
+        }
         if (this._maxBufferedChunks > 0 && this._buffers.length >= this._maxBufferedChunks) {
           cb(
             this.createError(
@@ -26145,7 +26635,15 @@ var require_receiver = __commonJS({
        */
       consume(n) {
         this._bufferedBytes -= n;
-        if (n === this._buffers[0].length) return this._buffers.shift();
+        if (n === this._buffers[0].length) {
+          const buf = this._buffers.shift();
+          if (!this._fin && !this._compressed && this._state === GET_DATA && buf.length !== buf.buffer.byteLength) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(buf);
+            return dst2;
+          }
+          return buf;
+        }
         if (n < this._buffers[0].length) {
           const buf = this._buffers[0];
           this._buffers[0] = new FastBuffer(
@@ -26153,9 +26651,19 @@ var require_receiver = __commonJS({
             buf.byteOffset + n,
             buf.length - n
           );
+          if (!this._fin && !this._compressed && this._state === GET_DATA) {
+            const dst2 = Buffer.allocUnsafeSlow(n);
+            dst2.set(new Uint8Array(buf.buffer, buf.byteOffset, n));
+            return dst2;
+          }
           return new FastBuffer(buf.buffer, buf.byteOffset, n);
         }
-        const dst = Buffer.allocUnsafe(n);
+        let dst;
+        if (!this._fin && !this._compressed && this._state === GET_DATA) {
+          dst = Buffer.allocUnsafeSlow(n);
+        } else {
+          dst = Buffer.allocUnsafe(n);
+        }
         do {
           const buf = this._buffers[0];
           const offset = dst.length - n;
@@ -26217,7 +26725,17 @@ var require_receiver = __commonJS({
           this._loop = false;
           return;
         }
-        const buf = this.consume(2);
+        let buf = this._buffers[0];
+        if (buf.length > 2) {
+          this._bufferedBytes -= 2;
+          this._buffers[0] = new FastBuffer(
+            buf.buffer,
+            buf.byteOffset + 2,
+            buf.length - 2
+          );
+        } else {
+          buf = this.consume(2);
+        }
         if ((buf[0] & 48) !== 0) {
           const error = this.createError(
             RangeError,
@@ -26451,6 +26969,7 @@ var require_receiver = __commonJS({
             unmask(data, this._mask);
           }
         }
+        this._mask = void 0;
         if (this._opcode > 7) {
           this.controlMessage(data, cb);
           return;
@@ -26783,12 +27302,15 @@ var require_sender = __commonJS({
           target[2] = target[3] = 0;
           target.writeUIntBE(dataLength, 4, 6);
         }
-        if (!options.mask) return [target, data];
+        if (!options.mask) {
+          return dataLength ? [target, data] : [target];
+        }
         target[1] |= 128;
         target[offset - 4] = mask[0];
         target[offset - 3] = mask[1];
         target[offset - 2] = mask[2];
         target[offset - 1] = mask[3];
+        if (!dataLength) return [target];
         if (skipMasking) return [target, data];
         if (merge) {
           applyMask(data, mask, target, offset, dataLength);
@@ -27545,6 +28067,7 @@ var require_websocket2 = __commonJS({
     var https = require("https");
     var http2 = require("http");
     var net = require("net");
+    var querystring = require("querystring");
     var tls = require("tls");
     var { randomBytes, createHash } = require("crypto");
     var { Duplex, Readable } = require("stream");
@@ -27602,21 +28125,38 @@ var require_websocket2 = __commonJS({
           this._isServer = false;
           this._redirects = 0;
           if (protocols === void 0) {
-            protocols = [];
+            if (!options || options.protocols === void 0) {
+              protocols = [];
+            } else if (Array.isArray(options.protocols)) {
+              protocols = options.protocols;
+            } else {
+              protocols = [options.protocols];
+            }
           } else if (!Array.isArray(protocols)) {
             if (typeof protocols === "object" && protocols !== null) {
               options = protocols;
-              protocols = [];
+              if (options.protocols === void 0) {
+                protocols = [];
+              } else if (Array.isArray(options.protocols)) {
+                protocols = options.protocols;
+              } else {
+                protocols = [options.protocols];
+              }
             } else {
               protocols = [protocols];
             }
           }
-          initAsClient(this, address, protocols, options);
+          options = initAsClient(this, address, protocols, options);
         } else {
-          this._autoPong = options.autoPong;
-          this._closeTimeout = options.closeTimeout;
           this._isServer = true;
         }
+        if (options.autoPong) {
+          this._autoPong = true;
+          this._autoPongComplete = () => autoPongComplete(this);
+          this._pendingAutoPongs = 0;
+          this._maxPendingAutoPongs = options.maxPendingAutoPongs | 0;
+        }
+        this._closeTimeout = options.closeTimeout;
       }
       /**
        * For historical reasons, the custom "nodebuffer" type is used by the default
@@ -27803,7 +28343,6 @@ var require_websocket2 = __commonJS({
           }
           return;
         }
-        this._readyState = _WebSocket.CLOSING;
         this._sender.close(code, data, !this._isServer, (err) => {
           if (err) return;
           this._closeFrameSent = true;
@@ -27811,6 +28350,7 @@ var require_websocket2 = __commonJS({
             this._socket.end();
           }
         });
+        this._readyState = _WebSocket.CLOSING;
         setCloseTimer(this);
       }
       /**
@@ -28027,6 +28567,7 @@ var require_websocket2 = __commonJS({
         maxBufferedChunks: 256 * 1024,
         maxFragments: 16 * 1024,
         maxPayload: 100 * 1024 * 1024,
+        maxPendingAutoPongs: 60,
         skipUTF8Validation: false,
         perMessageDeflate: true,
         followRedirects: false,
@@ -28035,14 +28576,13 @@ var require_websocket2 = __commonJS({
         socketPath: void 0,
         hostname: void 0,
         protocol: void 0,
+        protocols: void 0,
         timeout: void 0,
         method: "GET",
         host: void 0,
         path: void 0,
         port: void 0
       };
-      websocket._autoPong = opts.autoPong;
-      websocket._closeTimeout = opts.closeTimeout;
       if (!protocolVersions.includes(opts.protocolVersion)) {
         throw new RangeError(
           `Unsupported protocol version: ${opts.protocolVersion} (supported versions: ${protocolVersions.join(", ")})`
@@ -28058,10 +28598,9 @@ var require_websocket2 = __commonJS({
           throw new SyntaxError(`Invalid URL: ${address}`);
         }
       }
-      if (parsedUrl.protocol === "http:") {
-        parsedUrl.protocol = "ws:";
-      } else if (parsedUrl.protocol === "https:") {
-        parsedUrl.protocol = "wss:";
+      if (parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:") {
+        parsedUrl = new URL2(parsedUrl);
+        parsedUrl.protocol = parsedUrl.protocol === "http:" ? "ws:" : "wss:";
       }
       websocket._url = parsedUrl.href;
       const isSecure = parsedUrl.protocol === "wss:";
@@ -28130,12 +28669,19 @@ var require_websocket2 = __commonJS({
         }
       }
       if (parsedUrl.username || parsedUrl.password) {
-        opts.auth = `${parsedUrl.username}:${parsedUrl.password}`;
+        const username = querystring.unescape(parsedUrl.username);
+        const password = querystring.unescape(parsedUrl.password);
+        opts.auth = `${username}:${password}`;
       }
       if (isIpcUrl) {
-        const parts = opts.path.split(":");
-        opts.socketPath = parts[0];
-        opts.path = parts[1];
+        const i = opts.path.indexOf(":");
+        if (i === -1) {
+          opts.socketPath = opts.path;
+          opts.path = "";
+        } else {
+          opts.socketPath = opts.path.slice(0, i);
+          opts.path = opts.path.slice(i + 1);
+        }
       }
       let req;
       if (opts.followRedirects) {
@@ -28162,7 +28708,13 @@ var require_websocket2 = __commonJS({
         if (opts.auth && !options.headers.authorization) {
           options.headers.authorization = "Basic " + Buffer.from(opts.auth).toString("base64");
         }
-        req = websocket._req = request(opts);
+        try {
+          req = websocket._req = request(opts);
+        } catch (err) {
+          if (websocket._redirects === 0) throw err;
+          emitErrorAndClose(websocket, err);
+          return;
+        }
         if (websocket._redirects) {
           websocket.emit("redirect", websocket.url, req);
         }
@@ -28179,7 +28731,16 @@ var require_websocket2 = __commonJS({
         req = websocket._req = null;
         emitErrorAndClose(websocket, err);
       });
+      req.on("information", (info) => {
+        if (req[kAborted]) return;
+        abortHandshake(
+          websocket,
+          req,
+          `Unexpected server response: ${info.statusCode}`
+        );
+      });
       req.on("response", (res) => {
+        if (req[kAborted]) return;
         const location = res.headers.location;
         const statusCode = res.statusCode;
         if (location && opts.followRedirects && statusCode >= 300 && statusCode < 400) {
@@ -28206,6 +28767,7 @@ var require_websocket2 = __commonJS({
         }
       });
       req.on("upgrade", (res, socket, head) => {
+        if (req[kAborted]) return;
         websocket.emit("upgrade", res);
         if (websocket.readyState !== WebSocket.CONNECTING) return;
         req = websocket._req = null;
@@ -28279,6 +28841,7 @@ var require_websocket2 = __commonJS({
       } else {
         req.end();
       }
+      return opts;
     }
     function emitErrorAndClose(websocket, err) {
       websocket._readyState = WebSocket.CLOSING;
@@ -28330,8 +28893,13 @@ var require_websocket2 = __commonJS({
     function receiverOnConclude(code, reason) {
       const websocket = this[kWebSocket];
       websocket._closeFrameReceived = true;
-      websocket._closeMessage = reason;
       websocket._closeCode = code;
+      if (reason.length === 0) {
+        websocket._closeMessage = EMPTY_BUFFER;
+      } else {
+        websocket._closeMessage = Buffer.allocUnsafeSlow(reason.length);
+        websocket._closeMessage.set(reason);
+      }
       if (websocket._socket[kWebSocket] === void 0) return;
       websocket._socket.removeListener("data", socketOnData);
       process.nextTick(resume, websocket._socket);
@@ -28362,8 +28930,18 @@ var require_websocket2 = __commonJS({
     }
     function receiverOnPing(data) {
       const websocket = this[kWebSocket];
-      if (websocket._autoPong) websocket.pong(data, !this._isServer, NOOP);
+      if (websocket._autoPong && websocket.readyState === WebSocket.OPEN) {
+        if (websocket._maxPendingAutoPongs > 0 && websocket._pendingAutoPongs >= websocket._maxPendingAutoPongs) {
+          websocket.terminate();
+        } else {
+          websocket._pendingAutoPongs++;
+          websocket.pong(data, !this._isServer, websocket._autoPongComplete);
+        }
+      }
       websocket.emit("ping", data);
+    }
+    function autoPongComplete(websocket) {
+      websocket._pendingAutoPongs--;
     }
     function receiverOnPong(data) {
       this[kWebSocket].emit("pong", data);
@@ -28618,6 +29196,8 @@ var require_websocket_server = __commonJS({
        *     fragments
        * @param {Number} [options.maxPayload=104857600] The maximum allowed message
        *     size
+       * @param {Number} [options.maxPendingAutoPongs=60] The maximum number of
+       *     pending automatic pongs
        * @param {Boolean} [options.noServer=false] Enable no server mode
        * @param {String} [options.path] Accept only connections matching this path
        * @param {(Boolean|Object)} [options.perMessageDeflate=false] Enable/disable
@@ -28640,6 +29220,7 @@ var require_websocket_server = __commonJS({
           maxBufferedChunks: 256 * 1024,
           maxFragments: 16 * 1024,
           maxPayload: 100 * 1024 * 1024,
+          maxPendingAutoPongs: 60,
           skipUTF8Validation: false,
           perMessageDeflate: false,
           handleProtocols: null,
@@ -28665,8 +29246,10 @@ var require_websocket_server = __commonJS({
           this._server = http2.createServer((req, res) => {
             const body = http2.STATUS_CODES[426];
             res.writeHead(426, {
+              Connection: "Upgrade",
               "Content-Length": body.length,
-              "Content-Type": "text/plain"
+              "Content-Type": "text/plain",
+              Upgrade: "websocket"
             });
             res.end(body);
           });
@@ -28784,10 +29367,12 @@ var require_websocket_server = __commonJS({
         socket.on("error", socketOnError);
         const key = req.headers["sec-websocket-key"];
         const upgrade = req.headers.upgrade;
-        const version = +req.headers["sec-websocket-version"];
+        const version = req.headers["sec-websocket-version"];
         if (req.method !== "GET") {
           const message = "Invalid HTTP method";
-          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message);
+          abortHandshakeOrEmitwsClientError(this, req, socket, 405, message, {
+            Allow: "GET"
+          });
           return;
         }
         if (upgrade === void 0 || upgrade.toLowerCase() !== "websocket") {
@@ -28800,7 +29385,7 @@ var require_websocket_server = __commonJS({
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message);
           return;
         }
-        if (version !== 13 && version !== 8) {
+        if (version !== "13" && version !== "8") {
           const message = "Missing or invalid Sec-WebSocket-Version header";
           abortHandshakeOrEmitwsClientError(this, req, socket, 400, message, {
             "Sec-WebSocket-Version": "13, 8"
@@ -28844,7 +29429,7 @@ var require_websocket_server = __commonJS({
         }
         if (this.options.verifyClient) {
           const info = {
-            origin: req.headers[`${version === 8 ? "sec-websocket-origin" : "origin"}`],
+            origin: req.headers[`${version === "8" ? "sec-websocket-origin" : "origin"}`],
             secure: !!(req.socket.authorized || req.socket.encrypted),
             req
           };
@@ -29356,7 +29941,9 @@ var require_server = __commonJS({
             threshold: 1024
           },
           cors: false,
-          allowEIO3: false
+          allowEIO3: false,
+          maxBufferedChunks: 1e4,
+          httpRequestBodyTimeout: 3e4
         }, opts);
         if (opts.cookie) {
           this.opts.cookie = Object.assign({
@@ -29499,20 +30086,11 @@ var require_server = __commonJS({
           debug("no middleware to apply, skipping");
           return callback();
         }
-        const apply = (i) => {
-          debug("applying middleware n\xB0%d", i + 1);
-          this.middlewares[i](req, res, (err) => {
-            if (err) {
-              return callback(err);
-            }
-            if (i + 1 < this.middlewares.length) {
-              apply(i + 1);
-            } else {
-              callback();
-            }
-          });
-        };
-        apply(0);
+        let chain = Promise.resolve();
+        for (const middleware of this.middlewares) {
+          chain = chain.then(() => runMiddleware(middleware, req, res));
+        }
+        chain.then(() => callback(), callback);
       }
       /**
        * Closes all clients.
@@ -29580,12 +30158,6 @@ var require_server = __commonJS({
         debug('handshaking client "%s"', id);
         try {
           var transport = this.createTransport(transportName, req);
-          if ("polling" === transportName) {
-            transport.maxHttpBufferSize = this.opts.maxHttpBufferSize;
-            transport.httpCompression = this.opts.httpCompression;
-          } else if ("websocket" === transportName) {
-            transport.perMessageDeflate = this.opts.perMessageDeflate;
-          }
         } catch (e) {
           debug('error handshaking to transport "%s"', transportName);
           this.emit("connection_error", {
@@ -29664,7 +30236,7 @@ var require_server = __commonJS({
           return closeSession();
         }
         if (value.data === void 0) {
-          const transport = new webtransport_1.WebTransport(session, stream, reader);
+          const transport = new webtransport_1.WebTransport(session, stream, reader, {});
           const id = base64id_1.base64id.generateId();
           debug('handshaking client "%s" (WebTransport)', id);
           const socket = new socket_1.Socket(id, this, transport, null, 4);
@@ -29694,7 +30266,7 @@ var require_server = __commonJS({
           return closeSession();
         } else {
           debug("upgrading existing transport");
-          const transport = new webtransport_1.WebTransport(session, stream, reader);
+          const transport = new webtransport_1.WebTransport(session, stream, reader, {});
           client._maybeUpgrade(transport);
         }
       }
@@ -29716,11 +30288,13 @@ var require_server = __commonJS({
       4: "Forbidden",
       5: "Unsupported protocol version"
     };
-    var WebSocketResponse = class {
+    var WebSocketResponse = class extends events_1.EventEmitter {
       constructor(req, socket) {
+        super();
         this.req = req;
         this.socket = socket;
         req[kResponseHeaders] = {};
+        socket.once("close", () => this.emit("close"));
       }
       setHeader(name, value) {
         this.req[kResponseHeaders][name] = value;
@@ -29736,6 +30310,7 @@ var require_server = __commonJS({
       writeHead() {
       }
       end() {
+        this.emit("finish");
         this.socket.destroy();
       }
     };
@@ -29754,7 +30329,8 @@ var require_server = __commonJS({
           noServer: true,
           clientTracking: false,
           perMessageDeflate: this.opts.perMessageDeflate,
-          maxPayload: this.opts.maxHttpBufferSize
+          maxPayload: this.opts.maxHttpBufferSize,
+          maxBufferedChunks: this.opts.maxBufferedChunks
         });
         if (typeof this.ws.on === "function") {
           this.ws.on("headers", (headersArray, req) => {
@@ -29790,7 +30366,13 @@ var require_server = __commonJS({
         }
       }
       createTransport(transportName, req) {
-        return new transports_1.default[transportName](req);
+        return new transports_1.default[transportName](req, {
+          perMessageDeflate: this.opts.perMessageDeflate,
+          maxHttpBufferSize: this.opts.maxHttpBufferSize,
+          maxBufferedChunks: this.opts.maxBufferedChunks,
+          httpCompression: this.opts.httpCompression,
+          httpRequestBodyTimeout: this.opts.httpRequestBodyTimeout
+        });
       }
       /**
        * Handles an Engine.IO HTTP request.
@@ -29873,7 +30455,7 @@ var require_server = __commonJS({
       onWebSocket(req, socket, websocket) {
         websocket.on("error", onUpgradeError);
         if (transports_1.default[req._query.transport] !== void 0 && !transports_1.default[req._query.transport].prototype.handlesUpgrades) {
-          debug("transport doesnt handle upgraded requests");
+          debug("transport doesn't handle upgraded requests");
           websocket.close();
           return;
         }
@@ -29894,7 +30476,6 @@ var require_server = __commonJS({
             debug("upgrading existing transport");
             websocket.removeListener("error", onUpgradeError);
             const transport = this.createTransport(req._query.transport, req);
-            transport.perMessageDeflate = this.opts.perMessageDeflate;
             client._maybeUpgrade(transport);
           }
         } else {
@@ -29938,11 +30519,11 @@ var require_server = __commonJS({
             if (check(req)) {
               this.handleUpgrade(req, socket, head);
             } else if (false !== options.destroyUpgrade) {
+              socket.on("error", (e) => {
+                debug("error while destroying upgrade: %s", e.message);
+              });
               setTimeout(function() {
                 if (socket.writable && socket.bytesWritten <= 0) {
-                  socket.on("error", (e) => {
-                    debug("error while destroying upgrade: %s", e.message);
-                  });
                   return socket.end();
                 }
               }, destroyUpgradeTimeout);
@@ -29955,6 +30536,13 @@ var require_server = __commonJS({
     function abortRequest(res, errorCode, errorContext) {
       const statusCode = errorCode === Server2.errors.FORBIDDEN ? 403 : 400;
       const message = errorContext && errorContext.message ? errorContext.message : Server2.errorMessages[errorCode];
+      if (res.headersSent) {
+        debug("response headers already sent, skipping error response");
+        if (!res.writableEnded) {
+          res.end();
+        }
+        return;
+      }
       res.writeHead(statusCode, { "Content-Type": "application/json" });
       res.end(JSON.stringify({
         code: errorCode,
@@ -29971,6 +30559,28 @@ var require_server = __commonJS({
         socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-type: text/html\r\nContent-Length: " + length + "\r\n\r\n" + message);
       }
       socket.destroy();
+    }
+    function runMiddleware(middleware, req, res) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const next = (err) => {
+          if (settled) {
+            debug("middleware already settled, ignoring extra callback");
+            return;
+          }
+          settled = true;
+          if (err) {
+            reject(err);
+          } else {
+            resolve();
+          }
+        };
+        try {
+          Promise.resolve(middleware(req, res, next)).catch(next);
+        } catch (e) {
+          next(e);
+        }
+      });
     }
     var validHdrChars = [
       0,
@@ -30296,11 +30906,8 @@ var require_polling2 = __commonJS({
       deflate: zlib_1.createDeflate
     };
     var Polling = class extends transport_1.Transport {
-      /**
-       * HTTP polling constructor.
-       */
-      constructor(req) {
-        super(req);
+      constructor() {
+        super(...arguments);
         this.closeTimeout = 30 * 1e3;
       }
       /**
@@ -30319,9 +30926,9 @@ var require_polling2 = __commonJS({
       onRequest(req) {
         const res = req.res;
         req.res = null;
-        if (req.getMethod() === "get") {
+        if (req.method === "GET") {
           this.onPollRequest(req, res);
-        } else if (req.getMethod() === "post") {
+        } else if (req.method === "POST") {
           this.onDataRequest(req, res);
         } else {
           res.writeStatus("500 Internal Server Error");
@@ -30372,17 +30979,6 @@ var require_polling2 = __commonJS({
           res.end();
           return;
         }
-        const expectedContentLength = Number(req.headers["content-length"]);
-        if (!expectedContentLength) {
-          this.onError("content-length header required");
-          res.writeStatus("411 Length Required").end();
-          return;
-        }
-        if (expectedContentLength > this.maxHttpBufferSize) {
-          this.onError("payload too large");
-          res.writeStatus("413 Payload Too Large").end();
-          return;
-        }
         const isBinary = "application/octet-stream" === req.headers["content-type"];
         if (isBinary && this.protocol === 4) {
           this.onError("invalid content");
@@ -30390,54 +30986,62 @@ var require_polling2 = __commonJS({
         }
         this.dataReq = req;
         this.dataRes = res;
-        let buffer;
-        let offset = 0;
         const headers = {
           // text/html is required instead of text/plain to avoid an
           // unwanted download dialog on certain user-agents (GH-43)
           "Content-Type": "text/html"
         };
         this.headers(req, headers);
-        for (let key in headers) {
-          res.writeHeader(key, String(headers[key]));
-        }
-        const onEnd = (buffer2) => {
-          this.onData(buffer2.toString());
+        const chunks = [];
+        let contentLength = 0;
+        let isAborted = false;
+        const timeoutTimer = setTimeout(() => {
+          isAborted = true;
+          res.writeStatus("408 Request Timeout").end();
+          this.onError("http request timeout");
           this.onDataRequestCleanup();
-          res.cork(() => {
-            res.end("ok");
-          });
-        };
+        }, this.opts.httpRequestBodyTimeout);
         res.onAborted(() => {
+          clearTimeout(timeoutTimer);
           this.onDataRequestCleanup();
-          this.onError("data request connection closed prematurely");
+          if (!isAborted) {
+            this.onError("data request connection closed prematurely");
+          }
         });
         res.onData((arrayBuffer, isLast) => {
-          const totalLength = offset + arrayBuffer.byteLength;
-          if (totalLength > expectedContentLength) {
-            this.onError("content-length mismatch");
-            res.close();
+          if (isAborted)
             return;
-          }
-          if (!buffer) {
-            if (isLast) {
-              onEnd(Buffer.from(arrayBuffer));
-              return;
-            }
-            buffer = Buffer.allocUnsafe(expectedContentLength);
-          }
-          Buffer.from(arrayBuffer).copy(buffer, offset);
           if (isLast) {
-            if (totalLength != expectedContentLength) {
-              this.onError("content-length mismatch");
-              res.writeStatus("400 Content-Length Mismatch").end();
-              this.onDataRequestCleanup();
-              return;
-            }
-            onEnd(buffer);
+            clearTimeout(timeoutTimer);
+          }
+          const chunk = Buffer.from(new Uint8Array(arrayBuffer));
+          contentLength += chunk.length;
+          if (contentLength > this.opts.maxHttpBufferSize) {
+            isAborted = true;
+            res.writeStatus("413 Payload Too Large").end();
+            this.onError("payload too large");
+            this.onDataRequestCleanup();
             return;
           }
-          offset = totalLength;
+          chunks.push(chunk);
+          if (chunks.length > this.opts.maxBufferedChunks) {
+            isAborted = true;
+            res.writeStatus("413 Payload Too Large").end();
+            this.onError("too many chunks");
+            this.onDataRequestCleanup();
+            return;
+          }
+          if (isLast) {
+            const finalBuffer = Buffer.concat(chunks, contentLength);
+            this.onData(isBinary ? finalBuffer : finalBuffer.toString());
+            this.onDataRequestCleanup();
+            res.cork(() => {
+              for (let key in headers) {
+                res.writeHeader(key, String(headers[key]));
+              }
+              res.end("ok");
+            });
+          }
         });
       }
       /**
@@ -30542,12 +31146,12 @@ var require_polling2 = __commonJS({
           });
           callback();
         };
-        if (!this.httpCompression || !options.compress) {
+        if (!this.opts.httpCompression || !options.compress) {
           respond(data);
           return;
         }
         const len = isString ? Buffer.byteLength(data) : data.length;
-        if (len < this.httpCompression.threshold) {
+        if (len < this.opts.httpCompression.threshold) {
           respond(data);
           return;
         }
@@ -30576,7 +31180,7 @@ var require_polling2 = __commonJS({
         debug("compressing");
         const buffers = [];
         let nread = 0;
-        compressionMethods[encoding](this.httpCompression).on("error", callback).on("data", function(chunk) {
+        compressionMethods[encoding](this.opts.httpCompression).on("error", callback).on("data", function(chunk) {
           buffers.push(chunk);
           nread += chunk.length;
         }).on("end", function() {
@@ -30645,16 +31249,6 @@ var require_websocket3 = __commonJS({
     var debug = (0, debug_1.default)("engine:ws");
     var WebSocket = class extends transport_1.Transport {
       /**
-       * WebSocket transport
-       *
-       * @param req
-       */
-      constructor(req) {
-        super(req);
-        this.writable = false;
-        this.perMessageDeflate = null;
-      }
-      /**
        * Transport name
        */
       get name() {
@@ -30679,7 +31273,7 @@ var require_websocket3 = __commonJS({
           const isLast = i + 1 === packets.length;
           const send = (data) => {
             const isBinary = typeof data !== "string";
-            const compress = this.perMessageDeflate && Buffer.byteLength(data) > this.perMessageDeflate.threshold;
+            const compress = this.opts.perMessageDeflate && Buffer.byteLength(data) > this.opts.perMessageDeflate.threshold;
             debug('writing "%s"', data);
             this.socket.send(data, isBinary, compress);
             if (isLast) {
@@ -30734,8 +31328,11 @@ var require_userver = __commonJS({
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.uServer = void 0;
     var debug_1 = __importDefault(require_src2());
+    var http_1 = require("http");
+    var events_1 = require("events");
     var server_1 = require_server();
     var transports_uws_1 = __importDefault(require_transports_uws());
+    var objectFromEntries_1 = require_objectFromEntries();
     var debug = (0, debug_1.default)("engine:uws");
     var uServer = class extends server_1.BaseServer {
       init() {
@@ -30751,7 +31348,7 @@ var require_userver = __commonJS({
         req.method = req.getMethod().toUpperCase();
         req.url = req.getUrl();
         const params = new URLSearchParams(req.getQuery());
-        req._query = Object.fromEntries(params.entries());
+        req._query = (0, objectFromEntries_1.objectFromEntries)(params.entries());
         req.headers = {};
         req.forEach((key, value) => {
           req.headers[key] = value;
@@ -30764,7 +31361,13 @@ var require_userver = __commonJS({
         });
       }
       createTransport(transportName, req) {
-        return new transports_uws_1.default[transportName](req);
+        return new transports_uws_1.default[transportName](req, {
+          perMessageDeflate: this.opts.perMessageDeflate,
+          maxHttpBufferSize: this.opts.maxHttpBufferSize,
+          maxBufferedChunks: this.opts.maxBufferedChunks,
+          httpCompression: this.opts.httpCompression,
+          httpRequestBodyTimeout: this.opts.httpRequestBodyTimeout
+        });
       }
       /**
        * Attach the engine to a µWebSockets.js server
@@ -30786,10 +31389,12 @@ var require_userver = __commonJS({
             transport.emit("ready");
           },
           message: (ws, message, isBinary) => {
-            ws.getUserData().transport.onData(isBinary ? message : Buffer.from(message).toString());
+            ws.getUserData().transport.onData(isBinary ? message.slice() : Buffer.from(message).toString());
           },
           close: (ws, code, message) => {
-            ws.getUserData().transport.onClose(code, message);
+            const { transport, response } = ws.getUserData();
+            transport.onClose(code, message);
+            response === null || response === void 0 ? void 0 : response.emit("close");
           }
         });
       }
@@ -30838,6 +31443,9 @@ var require_userver = __commonJS({
         debug("on upgrade");
         this.prepare(req, res);
         req.res = res;
+        const secWebSocketKey = req.getHeader("sec-websocket-key");
+        const secWebSocketProtocol = req.getHeader("sec-websocket-protocol");
+        const secWebSocketExtensions = req.getHeader("sec-websocket-extensions");
         const callback = async (errorCode, errorContext) => {
           if (errorCode !== void 0) {
             this.emit("connection_error", {
@@ -30879,13 +31487,19 @@ var require_userver = __commonJS({
             this.emit("initial_headers", additionalHeaders, req);
           }
           this.emit("headers", additionalHeaders, req);
-          req.res.writeStatus("101 Switching Protocols");
-          Object.keys(additionalHeaders).forEach((key) => {
-            req.res.writeHeader(key, additionalHeaders[key]);
+          res.cork(() => {
+            req.res.writeStatus("101 Switching Protocols");
+            Object.keys(additionalHeaders).forEach((key) => {
+              req.res.writeHeader(key, additionalHeaders[key]);
+            });
+            res.upgrade({
+              transport,
+              // only set when middlewares are registered (see _applyMiddlewares); used to emit "close" on the
+              // response object once the WebSocket connection actually closes (see the `close` handler below) —
+              // unlike the plain Node.js HTTP server, UWS does not expose a persistent socket to listen on here
+              response: req.res instanceof ResponseWrapper ? req.res : void 0
+            }, secWebSocketKey, secWebSocketProtocol, secWebSocketExtensions, context);
           });
-          res.upgrade({
-            transport
-          }, req.getHeader("sec-websocket-key"), req.getHeader("sec-websocket-protocol"), req.getHeader("sec-websocket-extensions"), context);
         };
         this._applyMiddlewares(req, res, (err) => {
           if (err) {
@@ -30896,6 +31510,13 @@ var require_userver = __commonJS({
         });
       }
       abortRequest(res, errorCode, errorContext) {
+        if (res instanceof ResponseWrapper && res.headersSent) {
+          debug("response headers already sent, skipping error response");
+          if (!res.writableEnded) {
+            res.end();
+          }
+          return;
+        }
         const statusCode = errorCode === server_1.Server.errors.FORBIDDEN ? "403 Forbidden" : "400 Bad Request";
         const message = errorContext && errorContext.message ? errorContext.message : server_1.Server.errorMessages[errorCode];
         res.writeStatus(statusCode);
@@ -30907,21 +31528,43 @@ var require_userver = __commonJS({
       }
     };
     exports2.uServer = uServer;
-    var ResponseWrapper = class {
+    var ResponseWrapper = class extends events_1.EventEmitter {
       constructor(res) {
+        super();
         this.res = res;
         this.statusWritten = false;
+        this.ended = false;
         this.headers = [];
         this.isAborted = false;
+        res.onAborted(() => {
+          this.isAborted = true;
+          this.emit("close");
+        });
+      }
+      get headersSent() {
+        return this.statusWritten || this.ended;
+      }
+      get writableEnded() {
+        return this.ended;
       }
       set statusCode(status) {
         if (!status) {
           return;
         }
-        this.writeStatus(status === 200 ? "200 OK" : "204 No Content");
+        const reason = http_1.STATUS_CODES[status] || "Unknown";
+        this.writeStatus(`${status} ${reason}`);
       }
-      writeHead(status) {
-        this.statusCode = status;
+      writeHead(status, headers, maybeHeaders) {
+        if (typeof status === "number") {
+          this.statusCode = status;
+        }
+        const headerFields = headers !== null && typeof headers === "object" ? headers : maybeHeaders;
+        if (!headerFields || typeof headerFields !== "object" || Array.isArray(headerFields)) {
+          return;
+        }
+        Object.keys(headerFields).forEach((key) => {
+          this.setHeader(key, headerFields[key]);
+        });
       }
       setHeader(key, value) {
         if (Array.isArray(value)) {
@@ -30963,13 +31606,19 @@ var require_userver = __commonJS({
         });
       }
       end(data) {
-        if (this.isAborted)
+        if (this.isAborted || this.ended)
           return;
+        this.ended = true;
+        this.emit("finish");
         this.res.cork(() => {
           if (!this.statusWritten) {
             this.writeBufferedHeaders();
           }
-          this.res.end(data);
+          if (data === void 0) {
+            this.res.end();
+          } else {
+            this.res.end(data);
+          }
         });
       }
       onData(fn) {
@@ -30978,12 +31627,7 @@ var require_userver = __commonJS({
         this.res.onData(fn);
       }
       onAborted(fn) {
-        if (this.isAborted)
-          return;
-        this.res.onAborted(() => {
-          this.isAborted = true;
-          fn();
-        });
+        this.on("close", fn);
       }
       cork(fn) {
         if (this.isAborted)
@@ -35199,12 +35843,49 @@ var require_yeast = __commonJS({
 var require_in_memory_adapter = __commonJS({
   "node_modules/socket.io-adapter/dist/in-memory-adapter.js"(exports2) {
     "use strict";
+    var __createBinding = exports2 && exports2.__createBinding || (Object.create ? (function(o, m, k, k2) {
+      if (k2 === void 0) k2 = k;
+      var desc = Object.getOwnPropertyDescriptor(m, k);
+      if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+        desc = { enumerable: true, get: function() {
+          return m[k];
+        } };
+      }
+      Object.defineProperty(o, k2, desc);
+    }) : (function(o, m, k, k2) {
+      if (k2 === void 0) k2 = k;
+      o[k2] = m[k];
+    }));
+    var __setModuleDefault = exports2 && exports2.__setModuleDefault || (Object.create ? (function(o, v) {
+      Object.defineProperty(o, "default", { enumerable: true, value: v });
+    }) : function(o, v) {
+      o["default"] = v;
+    });
+    var __importStar = exports2 && exports2.__importStar || /* @__PURE__ */ (function() {
+      var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function(o2) {
+          var ar = [];
+          for (var k in o2) if (Object.prototype.hasOwnProperty.call(o2, k)) ar[ar.length] = k;
+          return ar;
+        };
+        return ownKeys(o);
+      };
+      return function(mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) {
+          for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        }
+        __setModuleDefault(result, mod);
+        return result;
+      };
+    })();
     var _a;
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.SessionAwareAdapter = exports2.Adapter = void 0;
     var events_1 = require("events");
     var yeast_1 = require_yeast();
-    var WebSocket = require_ws();
+    var WebSocket = __importStar(require_ws());
     var canPreComputeFrame = typeof ((_a = WebSocket === null || WebSocket === void 0 ? void 0 : WebSocket.Sender) === null || _a === void 0 ? void 0 : _a.frame) === "function";
     var Adapter = class extends events_1.EventEmitter {
       /**
@@ -37963,12 +38644,110 @@ var require_GameData = __commonJS({
   "game/GameData.js"(exports2, module2) {
     var fs2 = require("fs");
     var path2 = require("path");
-    var jsonPath = path2.join(__dirname, "..", "..", "shared", "objectDefs.json");
+    var jsonPath = path2.join(__dirname, "..", "..", "shared", "world.json");
     var data = JSON.parse(fs2.readFileSync(jsonPath, "utf8"));
+    function readSharedJson(file, fallback) {
+      const filePath = path2.join(__dirname, "..", "..", "shared", file);
+      try {
+        return JSON.parse(fs2.readFileSync(filePath, "utf8"));
+      } catch (error) {
+        console.warn(`[GameData] ${file} okunamad\u0131:`, error.message);
+        return fallback;
+      }
+    }
+    var creatures = readSharedJson("creatures.json", { animations: {}, combat: {}, enemies: {} });
+    var economy = readSharedJson("economy.json", { achievements: [], progression: {}, shop: {} });
+    var gameplay = readSharedJson("gameplay.json", { crafting: {}, fishing: {}, events: {}, help: {} });
+    var environment = readSharedJson("environment.json", { audio: {}, weather: {} });
+    var enemies = creatures.enemies || { global: {}, enemies: {} };
+    var combat = creatures.combat || {
+      player: { attack: {}, holdItem: {} },
+      effects: {}
+    };
+    var animations = creatures.animations || {};
+    var events = gameplay.events || {
+      firstJoin: {
+        id: "controls",
+        kind: "notice",
+        text: "W A S D ile hareket et, shift ile ko\u015F",
+        delayMs: 500,
+        durationMs: 8e3
+      },
+      firstChopHint: {
+        id: "firstChopHint",
+        kind: "goal",
+        text: "A\u011Fa\xE7 k\u0131rarak bi ba\u015Flang\u0131\xE7 yapabilirsin!",
+        delayMs: 15e3
+      },
+      achievementNotice: { kind: "notice", durationMs: 7500 }
+    };
+    var achievements = { achievements: Array.isArray(economy.achievements) ? economy.achievements : [] };
+    var progression = economy.progression || {
+      xpPerLevel: 100,
+      xp: { chopTree: 4, chopLog: 2, pick: 1, craft: 6, killEnemy: 12, killPlayer: 20, achievement: 25, fish: 3 }
+    };
+    var fishing = gameplay.fishing || {
+      cooldownMs: 3500,
+      range: 96,
+      requiresItem: "fishing_rod",
+      pool: [
+        { itemId: "fish", weight: 70, count: 1 },
+        { itemId: "rare_fish", weight: 20, count: 1 }
+      ]
+    };
+    var shop = economy.shop || { items: [] };
+    var audio = environment.audio || {};
+    var weather = environment.weather || {};
     var objects = data.objects || {};
     var stats = data.stats || [];
     function def(id) {
-      return objects[id] || null;
+      return Object.prototype.hasOwnProperty.call(objects, id) ? objects[id] : null;
+    }
+    function weatherDefs() {
+      return weather;
+    }
+    function enemiesGlobal() {
+      return enemies.global || {};
+    }
+    function enemyDef(name) {
+      return (enemies.enemies || {})[name] || null;
+    }
+    function enemyNames() {
+      return Object.keys(enemies.enemies || {});
+    }
+    function combatDefs() {
+      return combat;
+    }
+    function animationsDefs() {
+      return animations;
+    }
+    function eventsDefs() {
+      return events;
+    }
+    function achievementsDefs() {
+      return achievements;
+    }
+    function progressionDefs() {
+      return progression;
+    }
+    function fishingDefs() {
+      return fishing;
+    }
+    function shopDefs() {
+      const items = Array.isArray(shop.items) ? shop.items : [];
+      return items.filter((entry) => entry && typeof entry.id === "string" && typeof entry.itemId === "string" && objects[entry.itemId] && Number(entry.price) > 0).map((entry) => ({
+        id: entry.id,
+        itemId: entry.itemId,
+        count: Math.max(1, Math.floor(Number(entry.count) || 1)),
+        price: Math.max(1, Math.floor(Number(entry.price) || 1))
+      }));
+    }
+    function shopSellDefs() {
+      const items = Array.isArray(shop.sell) ? shop.sell : [];
+      return items.filter((entry) => entry && typeof entry.itemId === "string" && objects[entry.itemId] && Number(entry.price) > 0).map((entry) => ({
+        itemId: entry.itemId,
+        price: Math.max(1, Math.floor(Number(entry.price) || 1))
+      }));
     }
     function emptyStats() {
       const result = {};
@@ -37990,6 +38769,9 @@ var require_GameData = __commonJS({
     function isKnownItem(id) {
       return Boolean(def(id) && def(id).kind === "resource");
     }
+    function isDefinedItem(id) {
+      return Boolean(def(id));
+    }
     function typeOfItem(id) {
       const d = def(id);
       return d && d.kind || "misc";
@@ -38008,7 +38790,7 @@ var require_GameData = __commonJS({
       const limit = stackLimit(itemId) || (data.inventoryMaxStack || 99);
       let remaining = Math.max(0, Math.floor(count));
       let added = 0;
-      if (!isKnownItem(itemId)) return { added: 0, remaining };
+      if (!isDefinedItem(itemId)) return { added: 0, remaining };
       for (const slot of inv.slots) {
         if (remaining <= 0) break;
         if (slot && slot.itemId === itemId && slot.count < limit) {
@@ -38044,9 +38826,22 @@ var require_GameData = __commonJS({
       data,
       objects,
       def,
+      weatherDefs,
+      enemiesGlobal,
+      enemyDef,
+      enemyNames,
+      combatDefs,
+      animationsDefs,
+      eventsDefs,
+      achievementsDefs,
+      progressionDefs,
+      fishingDefs,
+      shopDefs,
+      shopSellDefs,
       typeOfItem,
       removableIds,
       isKnownItem,
+      isDefinedItem,
       stackLimit,
       emptyStats,
       statsForResource,
@@ -38058,15 +38853,2254 @@ var require_GameData = __commonJS({
   }
 });
 
+// ../shared/worldRules.js
+var require_worldRules = __commonJS({
+  "../shared/worldRules.js"(exports2, module2) {
+    (function(root, factory) {
+      const api = factory();
+      if (typeof module2 === "object" && module2.exports) module2.exports = api;
+      if (root) root.MapexWorldRules = api;
+    })(typeof globalThis !== "undefined" ? globalThis : exports2, function() {
+      "use strict";
+      const PICKUP_RANGE = 60;
+      const PICKUP_TARGET_RANGE = 72;
+      const FEET_OFFSET = 34;
+      const WATER_FEET_OFFSET = 30;
+      const PLAYER_RADIUS = 12;
+      const RESPAWN_TILE_SIZE = 32;
+      const RESPAWN_MIN = -100;
+      const RESPAWN_MAX = 100;
+      const RESPAWN_ATTEMPTS = 80;
+      const RESPAWN_GRID_STEP = 8;
+      function chunkSeed(chunkX, chunkY, salt = 0) {
+        let h = chunkX * 374761393 + chunkY * 668265263 + salt * 2246822519 >>> 0;
+        h = (h ^ h >>> 13) >>> 0;
+        h = h * 1274126177 >>> 0;
+        return (h ^ h >>> 16) >>> 0;
+      }
+      function seededRandom(seed) {
+        let a = seed >>> 0;
+        return function() {
+          a |= 0;
+          a = a + 1831565813 | 0;
+          let t = Math.imul(a ^ a >>> 15, 1 | a);
+          t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+          return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        };
+      }
+      function randomAt(chunkX, chunkY, salt = 0) {
+        return seededRandom(chunkSeed(chunkX, chunkY, salt));
+      }
+      function biomeAt(cfg, chunkX, chunkY) {
+        cfg = cfg || {};
+        const list = cfg.list || {};
+        const ids = Object.keys(list);
+        if (!ids.length) return "plains";
+        const defaultBiome = list[cfg.default] ? cfg.default : ids[0];
+        const radius = Math.max(0, Math.floor(Number(cfg.spawnPlainsRadiusChunks) || 0));
+        if (radius > 0 && Math.abs(chunkX) <= radius && Math.abs(chunkY) <= radius) {
+          return defaultBiome;
+        }
+        const size = Math.max(1, Math.floor(Number(cfg.regionSizeChunks) || 1));
+        const rx = Math.floor(chunkX / size);
+        const ry = Math.floor(chunkY / size);
+        const seed = Number(cfg.seed) || 0;
+        let h = Math.imul(rx, 374761393) + Math.imul(ry, 668265263) + Math.imul(seed, 2246822519) >>> 0;
+        h = (h ^ h >>> 13) >>> 0;
+        h = Math.imul(h, 1274126177) >>> 0;
+        h = (h ^ h >>> 16) >>> 0;
+        const roll = h / 4294967296;
+        const order = Array.isArray(cfg.order) && cfg.order.length ? cfg.order : ids;
+        const weights = cfg.weights || {};
+        let total = 0;
+        for (const id of order) {
+          if (!list[id]) continue;
+          const weight = weights[id] === void 0 ? 1 : Math.max(0, Number(weights[id]) || 0);
+          total += weight;
+        }
+        if (total <= 0) return defaultBiome;
+        let acc = 0;
+        for (const id of order) {
+          if (!list[id]) continue;
+          const weight = weights[id] === void 0 ? 1 : Math.max(0, Number(weights[id]) || 0);
+          acc += weight / total;
+          if (roll < acc) return id;
+        }
+        return defaultBiome;
+      }
+      function biomeDef(cfg, biomeId) {
+        cfg = cfg || {};
+        const list = cfg.list || {};
+        return list[biomeId] || list[cfg.default] || null;
+      }
+      function biomeSpawnMultiplier(cfg, biomeId, objectId) {
+        const def = biomeDef(cfg, biomeId);
+        const multipliers = def && def.spawnMultipliers || {};
+        const value = multipliers[objectId];
+        return value === void 0 ? 1 : Math.max(0, Number(value) || 0);
+      }
+      function formatTileNumber(value) {
+        const text2 = String(value);
+        return text2.length === 1 ? "0" + text2 : text2;
+      }
+      function tileHash(gx, gy, seed) {
+        let h = Math.imul(gx, 374761393) + Math.imul(gy, 668265263) + Math.imul(seed, 2246822519) >>> 0;
+        h = (h ^ h >>> 13) >>> 0;
+        h = Math.imul(h, 1274126177) >>> 0;
+        return (h ^ h >>> 16) >>> 0;
+      }
+      function tileHash01(gx, gy, seed) {
+        return tileHash(gx, gy, seed) / 4294967296;
+      }
+      function smoothNoise(x, y, seed) {
+        const x0 = Math.floor(x);
+        const y0 = Math.floor(y);
+        const fx = x - x0;
+        const fy = y - y0;
+        const sx = fx * fx * (3 - 2 * fx);
+        const sy = fy * fy * (3 - 2 * fy);
+        const a = tileHash01(x0, y0, seed);
+        const b = tileHash01(x0 + 1, y0, seed);
+        const c = tileHash01(x0, y0 + 1, seed);
+        const d = tileHash01(x0 + 1, y0 + 1, seed);
+        const top = a + (b - a) * sx;
+        const bottom = c + (d - c) * sx;
+        return top + (bottom - top) * sy;
+      }
+      function isDesertChunk(cfg, chunkX, chunkY) {
+        return biomeAt(cfg, chunkX, chunkY) === "desert";
+      }
+      function desertValueAtTile(cfg, chunkSize, gx, gy) {
+        cfg = cfg || {};
+        const size = Math.max(1, Math.floor(Number(chunkSize) || 16));
+        const seed = Number(cfg.seed) || 0;
+        const px = (gx + 0.5) / size - 0.5;
+        const py = (gy + 0.5) / size - 0.5;
+        const warpX = (smoothNoise(px * 0.28 + 3.1, py * 0.28 + 7.4, seed + 11) - 0.5) * 1.8;
+        const warpY = (smoothNoise(px * 0.28 + 11.7, py * 0.28 + 2.3, seed + 23) - 0.5) * 1.8;
+        const wx = px + warpX;
+        const wy = py + warpY;
+        const x0 = Math.floor(wx);
+        const y0 = Math.floor(wy);
+        const fx = wx - x0;
+        const fy = wy - y0;
+        const sx = fx * fx * (3 - 2 * fx);
+        const sy = fy * fy * (3 - 2 * fy);
+        const c00 = isDesertChunk(cfg, x0, y0) ? 1 : 0;
+        const c10 = isDesertChunk(cfg, x0 + 1, y0) ? 1 : 0;
+        const c01 = isDesertChunk(cfg, x0, y0 + 1) ? 1 : 0;
+        const c11 = isDesertChunk(cfg, x0 + 1, y0 + 1) ? 1 : 0;
+        const top = c00 + (c10 - c00) * sx;
+        const bottom = c01 + (c11 - c01) * sx;
+        const base = top + (bottom - top) * sy;
+        const blend = cfg.tileset && cfg.tileset.blend ? cfg.tileset.blend : {};
+        const cell = Math.max(2, Number(blend.cellTiles) || 13);
+        const amp = Number.isFinite(Number(blend.noiseAmplitude)) ? Math.max(0, Math.min(0.5, Number(blend.noiseAmplitude))) : 0.48;
+        const n1 = smoothNoise(gx / cell, gy / cell, seed + 31) - 0.5;
+        const n2 = smoothNoise(gx / (cell * 0.45), gy / (cell * 0.45), seed + 47) - 0.5;
+        const n3 = smoothNoise(gx / (cell * 2.1), gy / (cell * 2.1), seed + 59) - 0.5;
+        const noise = (n1 * 1 + n2 * 0.45 + n3 * 0.8) / 1.25;
+        return base + noise * amp * 2;
+      }
+      function tileIsDesert(cfg, chunkSize, gx, gy) {
+        return desertValueAtTile(cfg, chunkSize, gx, gy) > 0.5;
+      }
+      function groundBlockSize(cfg) {
+        const tileset = cfg && cfg.tileset;
+        return Math.max(1, Math.floor(Number(tileset && tileset.blockTiles) || 1));
+      }
+      function groundBlockAnchor(cfg, gx, gy) {
+        const block = groundBlockSize(cfg);
+        return {
+          block,
+          gx: Math.floor((Number(gx) || 0) / block) * block,
+          gy: Math.floor((Number(gy) || 0) / block) * block
+        };
+      }
+      function groundBlockSample(anchor) {
+        const offset = Math.floor(anchor.block / 2);
+        return { x: anchor.gx + offset, y: anchor.gy + offset };
+      }
+      function groundBlockIsDesert(cfg, chunkSize, gx, gy) {
+        const anchor = groundBlockAnchor(cfg, gx, gy);
+        const sample = groundBlockSample(anchor);
+        return tileIsDesert(cfg, chunkSize, sample.x, sample.y);
+      }
+      function groundBlockNeighborMask(cfg, chunkSize, anchor, sample, diagonals) {
+        const block = anchor.block;
+        const isNatural = (dx, dy) => !tileIsDesert(
+          cfg,
+          chunkSize,
+          sample.x + dx * block,
+          sample.y + dy * block
+        );
+        if (!diagonals) {
+          return (isNatural(0, -1) ? 1 : 0) | (isNatural(1, 0) ? 2 : 0) | (isNatural(0, 1) ? 4 : 0) | (isNatural(-1, 0) ? 8 : 0);
+        }
+        return (isNatural(-1, -1) ? 1 : 0) | (isNatural(1, -1) ? 2 : 0) | (isNatural(-1, 1) ? 4 : 0) | (isNatural(1, 1) ? 8 : 0);
+      }
+      function groundTransitionTile(cfg, chunkSize, anchor, sample, tileset) {
+        const cardinal = groundBlockNeighborMask(cfg, chunkSize, anchor, sample, false);
+        if (cardinal !== 0) {
+          const list = tileset && tileset.transitionTiles;
+          if (Array.isArray(list) && list[cardinal] !== void 0 && list[cardinal] !== null) {
+            const entry = list[cardinal];
+            if (entry && typeof entry === "object") {
+              return {
+                tile: entry.tile,
+                flipX: Boolean(entry.flipX),
+                flipY: Boolean(entry.flipY)
+              };
+            }
+            return { tile: entry, flipX: false, flipY: false };
+          }
+        }
+        const diagonal = groundBlockNeighborMask(cfg, chunkSize, anchor, sample, true);
+        if (diagonal !== 0) {
+          const corners = tileset && tileset.cornerTiles;
+          if (Array.isArray(corners) && corners[diagonal] !== void 0 && corners[diagonal] !== null) {
+            const entry = corners[diagonal];
+            if (entry && typeof entry === "object") {
+              return {
+                tile: entry.tile,
+                flipX: Boolean(entry.flipX),
+                flipY: Boolean(entry.flipY)
+              };
+            }
+            return { tile: entry, flipX: false, flipY: false };
+          }
+        }
+        return {
+          tile: tileset && tileset.desertTile !== void 0 ? tileset.desertTile : 1,
+          flipX: false,
+          flipY: false
+        };
+      }
+      function tileIsDesertAtWorld(cfg, chunkSize, tileSize, x, y) {
+        const size = Math.max(1, Number(tileSize) || 32);
+        const gx = Math.floor((Number(x) || 0) / size);
+        const gy = Math.floor((Number(y) || 0) / size);
+        return groundBlockIsDesert(cfg, chunkSize, gx, gy);
+      }
+      function groundTileAtCell(biomeConfig, terrainGround, chunkSize, chunkX, chunkY, col, row) {
+        const cfg = biomeConfig || {};
+        const tileset = cfg.tileset || null;
+        const chunkTiles = Math.max(1, Math.floor(Number(chunkSize) || 16));
+        const gx = chunkX * chunkTiles + col;
+        const gy = chunkY * chunkTiles + row;
+        if (!tileset || !tileset.atlas) {
+          const biome = biomeDef(cfg, biomeAt(cfg, chunkX, chunkY));
+          const ground = biome && biome.ground || terrainGround || null;
+          const n2 = ground ? ground.n : null;
+          return {
+            texture: ground && ground.atlas ? ground.atlas.replace("{n}", formatTileNumber(n2)) : "",
+            frame: null,
+            flipX: false,
+            flipY: false,
+            desert: false,
+            scale: 1,
+            blockTiles: 1,
+            cropSize: 0
+          };
+        }
+        const block = groundBlockSize(cfg);
+        const anchor = groundBlockAnchor(cfg, gx, gy);
+        const sample = groundBlockSample(anchor);
+        const desert = tileIsDesert(cfg, chunkTiles, sample.x, sample.y);
+        const selected = desert ? groundTransitionTile(cfg, chunkTiles, anchor, sample, tileset) : {
+          tile: tileset.naturalTile !== void 0 ? tileset.naturalTile : 38,
+          flipX: false,
+          flipY: false
+        };
+        const n = selected.tile;
+        const sourceSize = Number(tileset.sourceSize) > 0 ? Number(tileset.sourceSize) : 32;
+        const scale = Number(tileset.scale) > 0 ? Number(tileset.scale) : 1;
+        return {
+          texture: tileset.atlas.replace("{n}", formatTileNumber(n)),
+          frame: null,
+          flipX: Boolean(selected.flipX),
+          flipY: Boolean(selected.flipY),
+          desert,
+          transition: desert,
+          tileNumber: n,
+          scale,
+          sourceSize,
+          blockTiles: block,
+          blockCol: anchor.gx,
+          blockRow: anchor.gy,
+          cropSize: 0
+        };
+      }
+      function groundTextureAtCell(biomeConfig, terrainGround, chunkSize, chunkX, chunkY, col, row) {
+        return groundTileAtCell(biomeConfig, terrainGround, chunkSize, chunkX, chunkY, col, row).texture;
+      }
+      function lakesAt(chunkSize, lakeCfg, chunkX, chunkY) {
+        const cfg = lakeCfg || { chance: 0 };
+        const rnd = randomAt(chunkX, chunkY, 3);
+        const lakes = [];
+        if (rnd() < (cfg.chance || 0)) {
+          const cx = 5 + Math.floor(rnd() * 6);
+          const cy = 5 + Math.floor(rnd() * 6);
+          const clampCircle = (ccx, ccy, r) => ({
+            cx: Math.max(r, Math.min(chunkSize - 1 - r, ccx)),
+            cy: Math.max(r, Math.min(chunkSize - 1 - r, ccy)),
+            r
+          });
+          const circles = [
+            clampCircle(cx, cy, (cfg.minRadius || 2) + Math.floor(rnd() * (cfg.radiusSpread || 0)))
+          ];
+          const lobes = (cfg.minLobes || 1) + Math.floor(rnd() * (cfg.lobeSpread || 0));
+          for (let i = 0; i < lobes; i++) {
+            const ox = cx + Math.floor(rnd() * 5) - 2;
+            const oy = cy + Math.floor(rnd() * 5) - 2;
+            circles.push(
+              clampCircle(
+                ox,
+                oy,
+                (cfg.lobeMinRadius || 1) + Math.floor(rnd() * (cfg.lobeRadiusSpread || 0))
+              )
+            );
+          }
+          lakes.push({ circles });
+        }
+        return lakes;
+      }
+      function waterDepthAt(lakes, col, row) {
+        let best = -1;
+        for (const lake of lakes || []) {
+          for (const circle of lake.circles) {
+            const dx = col - circle.cx;
+            const dy = row - circle.cy;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist <= circle.r) {
+              const depth = 1 - dist / circle.r;
+              if (depth > best) best = depth;
+            }
+          }
+        }
+        return best;
+      }
+      function resolveVariant(def, texture) {
+        if (!def || !Array.isArray(def.variants) || !texture) return null;
+        for (const variant of def.variants) {
+          if (variant && variant.texture === texture) return variant;
+        }
+        return null;
+      }
+      function resolveFootprint(def, texture) {
+        const variant = resolveVariant(def, texture);
+        if (variant && (variant.footprint || variant.shape)) return variant.footprint || variant.shape;
+        return def && (def.footprint || def.shape) || { w: 1, h: 1 };
+      }
+      function resolveCollider(def, texture) {
+        const variant = resolveVariant(def, texture);
+        if (variant && variant.sprite && variant.sprite.box) return variant.sprite;
+        return def && def.sprite ? def.sprite : null;
+      }
+      function resolveGroundOffset(def, texture) {
+        const variant = resolveVariant(def, texture);
+        if (variant && variant.sprite && variant.sprite.groundOffset !== void 0) {
+          return variant.sprite.groundOffset;
+        }
+        return def && def.sprite && def.sprite.groundOffset !== void 0 ? def.sprite.groundOffset : 0;
+      }
+      function pickTexture(def, rnd) {
+        const textures = def && def.sprite && def.sprite.textures || [];
+        if (!textures.length) return def && def.id ? def.id : null;
+        return textures[Math.min(textures.length - 1, Math.floor(rnd() * textures.length))];
+      }
+      function claimFootprint(x, y, def, texture, taken, tileSize) {
+        const footprint = resolveFootprint(def, texture);
+        const w = footprint ? footprint.w : 1;
+        const h = footprint ? footprint.h : 1;
+        const left = Math.floor((x - w * tileSize / 2) / tileSize);
+        const right = Math.floor((x + w * tileSize / 2) / tileSize);
+        const top = Math.floor((y - h * tileSize / 2) / tileSize);
+        const bottom = Math.floor((y + h * tileSize / 2) / tileSize);
+        for (let ty = top; ty <= bottom; ty++) {
+          for (let tx = left; tx <= right; tx++) {
+            if (taken.has(`${tx},${ty}`)) return false;
+          }
+        }
+        for (let ty = top; ty <= bottom; ty++) {
+          for (let tx = left; tx <= right; tx++) {
+            taken.add(`${tx},${ty}`);
+          }
+        }
+        return true;
+      }
+      function overlapsWater(x, y, def, texture, tileSize, isWaterAt) {
+        if (typeof isWaterAt !== "function") return false;
+        const footprint = resolveFootprint(def, texture);
+        const halfW = (footprint ? footprint.w : 1) * tileSize * 0.5;
+        const halfH = (footprint ? footprint.h : 1) * tileSize * 0.5;
+        return isWaterAt(x - halfW, y - halfH) || isWaterAt(x + halfW, y - halfH) || isWaterAt(x - halfW, y + halfH) || isWaterAt(x + halfW, y + halfH) || isWaterAt(x, y);
+      }
+      function generateSpawn(options) {
+        const {
+          id,
+          def,
+          chunkX,
+          chunkY,
+          chunkSize,
+          tileSize,
+          worldSize,
+          taken,
+          chanceOverride,
+          isWaterAt,
+          disallowDesert,
+          isDesertAt
+        } = options;
+        const spawn = def && def.spawn;
+        if (!spawn) return [];
+        const baseChance = chanceOverride === void 0 ? spawn.chance : chanceOverride;
+        if (!(baseChance > 0)) return [];
+        const rnd = randomAt(chunkX, chunkY, spawn.salt || 0);
+        const cells = spawn.cells || chunkSize;
+        const cellW = worldSize / cells;
+        const chunkMinX = chunkX * worldSize;
+        const chunkMinY = chunkY * worldSize;
+        const chunkMaxX = chunkMinX + worldSize;
+        const chunkMaxY = chunkMinY + worldSize;
+        const isBig = spawn.size === "big";
+        const clusterStep = Math.max(2, Math.floor(cells / (isBig ? 2.2 : 3.5)));
+        const localRadius = Math.max(cellW * 0.9, cellW * (isBig ? 1.6 : 2.2));
+        const list = [];
+        for (let cy = 0; cy < cells; cy += clusterStep) {
+          for (let cx = 0; cx < cells; cx += clusterStep) {
+            const regionNoise = rnd();
+            const effectiveChance = Math.min(0.95, baseChance * (0.7 + regionNoise * 0.9));
+            if (regionNoise > effectiveChance) continue;
+            const centerX = chunkMinX + (cx + 0.5 + (rnd() - 0.5) * 0.8) * cellW;
+            const centerY = chunkMinY + (cy + 0.5 + (rnd() - 0.5) * 0.8) * cellW;
+            const clusterCount = isBig ? 1 + Math.floor(rnd() * 2) : 1 + Math.floor(rnd() * 3);
+            for (let i = 0; i < clusterCount; i++) {
+              const x = centerX + (rnd() - 0.5) * localRadius * 2;
+              const y = centerY + (rnd() - 0.5) * localRadius * 2;
+              if (x < chunkMinX || y < chunkMinY || x > chunkMaxX || y > chunkMaxY) continue;
+              const texture = pickTexture(def, rnd);
+              if (disallowDesert && typeof isDesertAt === "function" && isDesertAt(x, y)) continue;
+              if (overlapsWater(x, y, def, texture, tileSize, isWaterAt)) continue;
+              if (!spawn.noClaim && !claimFootprint(x, y, def, texture, taken, tileSize)) continue;
+              list.push({
+                itemId: id,
+                size: spawn.size || "small",
+                isBig,
+                texture,
+                x,
+                y,
+                chunkX,
+                chunkY,
+                index: list.length
+              });
+            }
+          }
+        }
+        return list;
+      }
+      function generateObjects(options) {
+        const {
+          objects,
+          biomeConfig,
+          chunkSize,
+          tileSize,
+          worldSize,
+          chunkX,
+          chunkY,
+          isWaterAt
+        } = options;
+        const result = {};
+        const taken = /* @__PURE__ */ new Set();
+        const biomeId = biomeAt(biomeConfig, chunkX, chunkY);
+        const safeTileSize = Math.max(1, Number(tileSize) || 32);
+        const isDesertAt = typeof options.isDesertAt === "function" ? options.isDesertAt : biomeConfig ? (x, y) => tileIsDesertAtWorld(biomeConfig, chunkSize, safeTileSize, x, y) : null;
+        for (const [id, def] of Object.entries(objects || {})) {
+          if (!def || !def.spawn || !(def.spawn.chance > 0)) continue;
+          const desertBlocked = biomeSpawnMultiplier(biomeConfig, "desert", id) <= 0;
+          let multiplier = biomeSpawnMultiplier(biomeConfig, biomeId, id);
+          if (desertBlocked && biomeId === "desert" && isDesertAt) multiplier = 1;
+          const chance = def.spawn.chance * multiplier;
+          if (!(chance > 0)) continue;
+          result[id] = generateSpawn({
+            id,
+            def,
+            chunkX,
+            chunkY,
+            chunkSize,
+            tileSize,
+            worldSize,
+            taken,
+            chanceOverride: chance,
+            isWaterAt,
+            disallowDesert: desertBlocked,
+            isDesertAt
+          });
+        }
+        return result;
+      }
+      function isPointBlocked(x, y, options = {}) {
+        const wx = Number(x);
+        const wy = Number(y);
+        if (!Number.isFinite(wx) || !Number.isFinite(wy)) return true;
+        const feetOffset = Number.isFinite(Number(options.feetOffset)) ? Number(options.feetOffset) : FEET_OFFSET;
+        const waterFeetOffset = Number.isFinite(Number(options.waterFeetOffset)) ? Number(options.waterFeetOffset) : WATER_FEET_OFFSET;
+        const radius = Number.isFinite(Number(options.radius)) ? Number(options.radius) : PLAYER_RADIUS;
+        if (typeof options.isWaterAt === "function" && options.isWaterAt(wx, wy + waterFeetOffset)) {
+          return true;
+        }
+        const rawColliders = options.colliders;
+        const colliders = rawColliders && typeof rawColliders.values === "function" ? Array.from(rawColliders.values()) : rawColliders || [];
+        const feetY = wy + feetOffset;
+        for (const rect of colliders) {
+          if (!rect) continue;
+          if (rect.angle) {
+            const cos = Math.cos(rect.angle);
+            const sin = Math.sin(rect.angle);
+            const dx = wx - rect.cx;
+            const dy = feetY - rect.cy;
+            const lx = dx * cos + dy * sin;
+            const ly = -dx * sin + dy * cos;
+            if (Math.abs(lx) <= rect.w / 2 + radius && Math.abs(ly) <= rect.h / 2 + radius) {
+              return true;
+            }
+          } else if (wx >= rect.x - radius && wx <= rect.x + rect.w + radius && feetY >= rect.y - radius && feetY <= rect.y + rect.h + radius) {
+            return true;
+          }
+        }
+        return false;
+      }
+      function pickRespawnPoint(options = {}) {
+        const min = Number.isFinite(Number(options.min)) ? Number(options.min) : RESPAWN_MIN;
+        const maxRaw = Number.isFinite(Number(options.max)) ? Number(options.max) : RESPAWN_MAX;
+        const max = Math.max(min, maxRaw);
+        const tileSize = Number(options.tileSize) > 0 ? Number(options.tileSize) : RESPAWN_TILE_SIZE;
+        const random = typeof options.random === "function" ? options.random : Math.random;
+        const isBlocked = typeof options.isBlocked === "function" ? options.isBlocked : () => false;
+        const attempts = Math.max(1, Math.floor(Number(options.attempts) || RESPAWN_ATTEMPTS));
+        const roll = () => {
+          const value = Math.floor(min + random() * (max - min + 1));
+          return Math.max(min, Math.min(max, value));
+        };
+        const toPoint = (tileX, tileY) => ({
+          x: tileX * tileSize,
+          y: tileY * tileSize,
+          tileX,
+          tileY
+        });
+        for (let i = 0; i < attempts; i++) {
+          const tileX = roll();
+          const tileY = roll();
+          const point = toPoint(tileX, tileY);
+          if (!isBlocked(point.x, point.y)) return point;
+        }
+        const step = Math.max(1, Math.floor(Number(options.gridStep) || RESPAWN_GRID_STEP));
+        for (let tileY = min; tileY <= max; tileY += step) {
+          for (let tileX = min; tileX <= max; tileX += step) {
+            const point = toPoint(tileX, tileY);
+            if (!isBlocked(point.x, point.y)) return point;
+          }
+        }
+        return { x: 0, y: 0, tileX: 0, tileY: 0 };
+      }
+      return {
+        PICKUP_RANGE,
+        PICKUP_TARGET_RANGE,
+        FEET_OFFSET,
+        WATER_FEET_OFFSET,
+        PLAYER_RADIUS,
+        RESPAWN_TILE_SIZE,
+        RESPAWN_MIN,
+        RESPAWN_MAX,
+        chunkSeed,
+        seededRandom,
+        randomAt,
+        biomeAt,
+        biomeDef,
+        biomeSpawnMultiplier,
+        formatTileNumber,
+        smoothNoise,
+        tileHash,
+        desertValueAtTile,
+        tileIsDesert,
+        groundBlockSize,
+        groundBlockAnchor,
+        groundBlockSample,
+        groundBlockIsDesert,
+        groundBlockNeighborMask,
+        groundTransitionTile,
+        tileIsDesertAtWorld,
+        groundTileAtCell,
+        groundTextureAtCell,
+        lakesAt,
+        waterDepthAt,
+        resolveVariant,
+        resolveFootprint,
+        resolveCollider,
+        resolveGroundOffset,
+        pickTexture,
+        claimFootprint,
+        overlapsWater,
+        generateSpawn,
+        generateObjects,
+        isPointBlocked,
+        pickRespawnPoint
+      };
+    });
+  }
+});
+
+// game/WorldCollision.js
+var require_WorldCollision = __commonJS({
+  "game/WorldCollision.js"(exports2, module2) {
+    var GameData2 = require_GameData();
+    var Rules = require_worldRules();
+    var FEET_OFFSET = Rules.FEET_OFFSET;
+    var WATER_FEET_OFFSET = Rules.WATER_FEET_OFFSET;
+    var PLAYER_RADIUS = Rules.PLAYER_RADIUS;
+    var WorldCollision = class {
+      constructor() {
+        const data = GameData2.data || {};
+        this.chunkSize = Number(data.chunkSize) || 16;
+        this.tileSize = Number(data.tileSize) || 32;
+        this.worldSize = this.chunkSize * this.tileSize;
+        this.lake = data.terrain && data.terrain.lake || { chance: 0 };
+        this.biomeConfig = data.biomes || null;
+        this.terrainGround = data.terrain && data.terrain.ground || null;
+        this.renderConfig = data.render || null;
+        this.objects = data.objects || {};
+        this.objectOrder = Object.keys(this.objects);
+        this.objectCache = /* @__PURE__ */ new Map();
+        this.lakeCache = /* @__PURE__ */ new Map();
+        this.colliderCache = /* @__PURE__ */ new Map();
+        this._groundTileCache = /* @__PURE__ */ new Map();
+      }
+      chunkSeed(chunkX, chunkY, salt = 0) {
+        return Rules.chunkSeed(chunkX, chunkY, salt);
+      }
+      seededRandom(seed) {
+        return Rules.seededRandom(seed);
+      }
+      randomAt(chunkX, chunkY, salt = 0) {
+        return Rules.randomAt(chunkX, chunkY, salt);
+      }
+      // --- Biyomlar (WorldGenerator.biomeAt ile birebir ayni) ------------------
+      biomeAt(chunkX, chunkY) {
+        return Rules.biomeAt(this.biomeConfig, chunkX, chunkY);
+      }
+      biomeDef(biomeId) {
+        return Rules.biomeDef(this.biomeConfig, biomeId);
+      }
+      biomeSpawnMultiplier(biomeId, objectId) {
+        return Rules.biomeSpawnMultiplier(this.biomeConfig, biomeId, objectId);
+      }
+      groundTextureAt(chunkX, chunkY) {
+        const biome = this.biomeDef(this.biomeAt(chunkX, chunkY));
+        const ground = biome && biome.ground || this.terrainGround;
+        if (!ground || !ground.atlas) return "";
+        return ground.atlas.replace("{n}", Rules.formatTileNumber(ground.n));
+      }
+      groundTileAtCell(chunkX, chunkY, col, row) {
+        const key = `${chunkX},${chunkY}`;
+        let tiles = this._groundTileCache.get(key);
+        if (!tiles) {
+          tiles = new Array(this.chunkSize * this.chunkSize);
+          this._groundTileCache.set(key, tiles);
+        }
+        const index = row * this.chunkSize + col;
+        if (tiles[index] !== void 0) return tiles[index];
+        const tile = Rules.groundTileAtCell(
+          this.biomeConfig,
+          this.terrainGround,
+          this.chunkSize,
+          chunkX,
+          chunkY,
+          col,
+          row
+        );
+        tiles[index] = tile;
+        return tile;
+      }
+      groundTextureAtCell(chunkX, chunkY, col, row) {
+        const tile = this.groundTileAtCell(chunkX, chunkY, col, row);
+        if (tile.frame === null || tile.frame === void 0) return tile.texture;
+        return tile.texture + "#" + tile.frame + (tile.flipX ? "x" : "") + (tile.flipY ? "y" : "");
+      }
+      // --- Su (TerrainSystem ile ayni göl uretimi) -----------------------------
+      lakesAt(chunkX, chunkY) {
+        const key = `${chunkX},${chunkY}`;
+        if (this.lakeCache.has(key)) return this.lakeCache.get(key);
+        const lakes = Rules.lakesAt(this.chunkSize, this.lake, chunkX, chunkY);
+        this.lakeCache.set(key, lakes);
+        return lakes;
+      }
+      waterDepthAt(chunkX, chunkY, col, row) {
+        return Rules.waterDepthAt(this.lakesAt(chunkX, chunkY), col, row);
+      }
+      isWaterAt(worldX, worldY) {
+        const tx = Math.floor(worldX / this.tileSize);
+        const ty = Math.floor(worldY / this.tileSize);
+        const chunkX = Math.floor(tx / this.chunkSize);
+        const chunkY = Math.floor(ty / this.chunkSize);
+        return this.waterDepthAt(chunkX, chunkY, tx - chunkX * this.chunkSize, ty - chunkY * this.chunkSize) >= 0;
+      }
+      // Verilen ayak noktasindaki konum su veya bir nesne collider'i ile engelli mi?
+      // Rastgele dogus noktasi seciminde kullanilir.
+      isBlockedAt(worldX, worldY) {
+        return Rules.isPointBlocked(worldX, worldY, {
+          isWaterAt: (x, y) => this.isWaterAt(x, y),
+          colliders: this.collidersNear(Number(worldX) || 0, Number(worldY) || 0)
+        });
+      }
+      // --- Nesne uretimi (WorldGenerator ile ayni deterministik akis) ----------
+      generateObjects(chunkX, chunkY) {
+        const key = `${chunkX},${chunkY}`;
+        if (this.objectCache.has(key)) return this.objectCache.get(key);
+        const result = Rules.generateObjects({
+          objects: this.objects,
+          biomeConfig: this.biomeConfig,
+          chunkSize: this.chunkSize,
+          tileSize: this.tileSize,
+          worldSize: this.worldSize,
+          chunkX,
+          chunkY,
+          isWaterAt: (x, y) => this.isWaterAt(x, y)
+        });
+        this.objectCache.set(key, result);
+        return result;
+      }
+      collidersAtChunk(chunkX, chunkY) {
+        const key = `${chunkX},${chunkY}`;
+        if (this.colliderCache.has(key)) return this.colliderCache.get(key);
+        const perType = this.generateObjects(chunkX, chunkY);
+        const colliders = [];
+        for (const [type, list] of Object.entries(perType)) {
+          const def = this.objects[type];
+          if (!def) continue;
+          for (const data of list) {
+            const colliderDef = Rules.resolveCollider(def, data.texture);
+            const box = colliderDef && colliderDef.box;
+            if (!box) continue;
+            const w = Number(box.w) || 0;
+            const h = Number(box.h) || 0;
+            if (w <= 0 || h <= 0) continue;
+            const left = Number.isFinite(box.left) ? box.left : 0;
+            const top = Number.isFinite(box.top) ? box.top : 0;
+            const offsetY = Number.isFinite(box.offsetY) ? box.offsetY : 0;
+            const angle = Number.isFinite(box.angle) ? box.angle * Math.PI / 180 : 0;
+            const groundY = data.y + Rules.resolveGroundOffset(def, data.texture);
+            const cx = data.x + left;
+            const cy = groundY + top - h / 2 + offsetY;
+            colliders.push({
+              id: `${type}:${chunkX},${chunkY}:${data.index}`,
+              x: cx - w / 2,
+              y: cy - h / 2,
+              w,
+              h,
+              cx,
+              cy,
+              angle
+            });
+          }
+        }
+        this.colliderCache.set(key, colliders);
+        return colliders;
+      }
+      collidersNear(worldX, worldY) {
+        const cx = Math.floor(worldX / this.worldSize);
+        const cy = Math.floor(worldY / this.worldSize);
+        const result = [];
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const list = this.collidersAtChunk(cx + dx, cy + dy);
+            for (const collider of list) result.push(collider);
+          }
+        }
+        return result;
+      }
+      // --- Oyuncuyla ayni carpisma cozumu --------------------------------------
+      resolveRect(entity, rect) {
+        const feetX = entity.x;
+        const feetY = entity.y + FEET_OFFSET;
+        if (rect.angle) {
+          const cos = Math.cos(rect.angle);
+          const sin = Math.sin(rect.angle);
+          const hw = rect.w / 2;
+          const hh = rect.h / 2;
+          const dx2 = feetX - rect.cx;
+          const dy2 = feetY - rect.cy;
+          const lx = dx2 * cos + dy2 * sin;
+          const ly = -dx2 * sin + dy2 * cos;
+          const closestX2 = Math.max(-hw, Math.min(lx, hw));
+          const closestY2 = Math.max(-hh, Math.min(ly, hh));
+          const ddx = lx - closestX2;
+          const ddy = ly - closestY2;
+          const distance2 = Math.hypot(ddx, ddy);
+          if (distance2 >= PLAYER_RADIUS) return;
+          let newLx;
+          let newLy;
+          if (distance2 > 1e-3) {
+            const push = (PLAYER_RADIUS - distance2) / distance2;
+            newLx = lx + ddx * push;
+            newLy = ly + ddy * push;
+          } else {
+            const outLeft2 = lx + hw;
+            const outRight2 = hw - lx;
+            const outTop2 = ly + hh;
+            const outBottom2 = hh - ly;
+            const min2 = Math.min(outLeft2, outRight2, outTop2, outBottom2);
+            if (min2 === outTop2) {
+              newLx = lx;
+              newLy = ly - outTop2 - PLAYER_RADIUS;
+            } else if (min2 === outBottom2) {
+              newLx = lx;
+              newLy = ly + outBottom2 + PLAYER_RADIUS;
+            } else if (min2 === outLeft2) {
+              newLx = lx - outLeft2 - PLAYER_RADIUS;
+              newLy = ly;
+            } else {
+              newLx = lx + outRight2 + PLAYER_RADIUS;
+              newLy = ly;
+            }
+          }
+          const ndx = newLx * cos - newLy * sin;
+          const ndy = newLx * sin + newLy * cos;
+          entity.x = Math.round(rect.cx + ndx);
+          entity.y = Math.round(rect.cy + ndy - FEET_OFFSET);
+          return;
+        }
+        const closestX = Math.max(rect.x, Math.min(feetX, rect.x + rect.w));
+        const closestY = Math.max(rect.y, Math.min(feetY, rect.y + rect.h));
+        const dx = feetX - closestX;
+        const dy = feetY - closestY;
+        const distance = Math.hypot(dx, dy);
+        if (distance >= PLAYER_RADIUS) return;
+        if (distance > 1e-3) {
+          const push = (PLAYER_RADIUS - distance) / distance;
+          entity.x = Math.round(feetX + dx * push);
+          entity.y = Math.round(feetY + dy * push - FEET_OFFSET);
+          return;
+        }
+        const outLeft = feetX - rect.x;
+        const outRight = rect.x + rect.w - feetX;
+        const outTop = feetY - rect.y;
+        const outBottom = rect.y + rect.h - feetY;
+        const min = Math.min(outLeft, outRight, outTop, outBottom);
+        if (min === outTop) {
+          entity.y = Math.round(rect.y - PLAYER_RADIUS - FEET_OFFSET);
+        } else if (min === outBottom) {
+          entity.y = Math.round(rect.y + rect.h + PLAYER_RADIUS - FEET_OFFSET);
+        } else if (min === outLeft) {
+          entity.x = Math.round(rect.x - PLAYER_RADIUS);
+        } else {
+          entity.x = Math.round(rect.x + rect.w + PLAYER_RADIUS);
+        }
+      }
+      // Oyuncuyla ayni su kısıtlamasi + tum nesne hitbox'lari.
+      resolveEntity(entity, fromX, fromY) {
+        let nextX = entity.x;
+        let nextY = entity.y;
+        if (this.isWaterAt(nextX, nextY + WATER_FEET_OFFSET)) {
+          if (!this.isWaterAt(nextX, fromY + WATER_FEET_OFFSET)) {
+            nextY = fromY;
+          } else if (!this.isWaterAt(fromX, nextY + WATER_FEET_OFFSET)) {
+            nextX = fromX;
+          } else {
+            nextX = fromX;
+            nextY = fromY;
+          }
+        }
+        entity.x = nextX;
+        entity.y = nextY;
+        for (const rect of this.collidersNear(entity.x, entity.y)) {
+          this.resolveRect(entity, rect);
+        }
+        return entity;
+      }
+    };
+    module2.exports = { WorldCollision, FEET_OFFSET, WATER_FEET_OFFSET, PLAYER_RADIUS };
+  }
+});
+
+// game/EnemySystem.js
+var require_EnemySystem = __commonJS({
+  "game/EnemySystem.js"(exports2, module2) {
+    var GameData2 = require_GameData();
+    var { WorldCollision } = require_WorldCollision();
+    var TWO_PI = Math.PI * 2;
+    var BLOOD_MOON_RATE_MULT = 1.5;
+    var BLOOD_MOON_MAX_ALIVE_MULT = 1.4;
+    var BLOOD_MOON_STAT_MULT = 1.15;
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+    function randRange(min, max) {
+      return min + Math.random() * (max - min);
+    }
+    function randInt(min, max) {
+      return Math.floor(randRange(min, max + 1));
+    }
+    function round2(value) {
+      return Math.round(value * 100) / 100;
+    }
+    function normalize(x, y) {
+      const len = Math.hypot(x, y);
+      if (len < 1e-6) return { x: 0, y: 0, len: 0 };
+      return { x: x / len, y: y / len, len };
+    }
+    function timeToMinutes(value) {
+      if (!value || typeof value !== "string") return 0;
+      const parts = value.split(":");
+      const hours = parseInt(parts[0], 10);
+      const minutes = parseInt(parts[1], 10);
+      if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return 0;
+      return hours * 60 + minutes;
+    }
+    function isInTimeRange(current, start, end) {
+      if (start === end) return true;
+      if (start < end) return current >= start && current < end;
+      return current >= start || current < end;
+    }
+    var TinyNet = class _TinyNet {
+      constructor(inputSize, hiddenSize, outputSize, initScale = 0.45) {
+        this.inputSize = inputSize;
+        this.hiddenSize = hiddenSize;
+        this.outputSize = outputSize;
+        const rng = () => (Math.random() * 2 - 1) * initScale;
+        this.w1 = Array.from(
+          { length: hiddenSize },
+          () => Array.from({ length: inputSize }, rng)
+        );
+        this.b1 = Array.from({ length: hiddenSize }, () => rng() * 0.5);
+        this.w2 = Array.from(
+          { length: outputSize },
+          () => Array.from({ length: hiddenSize }, rng)
+        );
+        this.b2 = Array.from({ length: outputSize }, () => rng() * 0.5);
+      }
+      clone() {
+        const copy = new _TinyNet(this.inputSize, this.hiddenSize, this.outputSize, 0);
+        copy.w1 = this.w1.map((row) => row.slice());
+        copy.b1 = this.b1.slice();
+        copy.w2 = this.w2.map((row) => row.slice());
+        copy.b2 = this.b2.slice();
+        return copy;
+      }
+      mutate(scale) {
+        const jitter = () => (Math.random() * 2 - 1) * scale;
+        for (let h = 0; h < this.hiddenSize; h++) {
+          for (let i = 0; i < this.inputSize; i++) {
+            this.w1[h][i] = clamp(this.w1[h][i] + jitter(), -4, 4);
+          }
+          this.b1[h] = clamp(this.b1[h] + jitter() * 0.5, -4, 4);
+        }
+        for (let o = 0; o < this.outputSize; o++) {
+          for (let h = 0; h < this.hiddenSize; h++) {
+            this.w2[o][h] = clamp(this.w2[o][h] + jitter(), -4, 4);
+          }
+          this.b2[o] = clamp(this.b2[o] + jitter() * 0.5, -4, 4);
+        }
+        return this;
+      }
+      forward(inputs) {
+        const hidden = new Array(this.hiddenSize);
+        for (let h = 0; h < this.hiddenSize; h++) {
+          let sum = this.b1[h];
+          const row = this.w1[h];
+          for (let i = 0; i < this.inputSize; i++) {
+            sum += row[i] * (inputs[i] || 0);
+          }
+          hidden[h] = Math.tanh(sum);
+        }
+        const out = new Array(this.outputSize);
+        for (let o = 0; o < this.outputSize; o++) {
+          let sum = this.b2[o];
+          const row = this.w2[o];
+          for (let h = 0; h < this.hiddenSize; h++) {
+            sum += row[h] * hidden[h];
+          }
+          out[o] = 1 / (1 + Math.exp(-clamp(sum, -12, 12)));
+        }
+        return { hidden, out };
+      }
+      // Başarılı hasar veren aktif çıktıları çok küçük bir adımla pekiştirir.
+      reinforce(hidden, out, reward, lr) {
+        if (!hidden || !out || !Number.isFinite(lr) || lr <= 0 || reward <= 0) return;
+        const step = lr * clamp(reward, 0, 30) * 0.05;
+        for (let o = 0; o < this.outputSize; o++) {
+          const dir = (out[o] - 0.5) * 2;
+          const row = this.w2[o];
+          for (let h = 0; h < this.hiddenSize; h++) {
+            row[h] = clamp(row[h] + step * dir * hidden[h], -4, 4);
+          }
+          this.b2[o] = clamp(this.b2[o] + step * dir * 0.5, -4, 4);
+        }
+      }
+    };
+    var EnemySystem = class {
+      constructor() {
+        this.enemies = /* @__PURE__ */ new Map();
+        this.projectiles = /* @__PURE__ */ new Map();
+        this.packs = /* @__PURE__ */ new Map();
+        this.spawnAcc = /* @__PURE__ */ new Map();
+        this.genePools = /* @__PURE__ */ new Map();
+        this.windowActive = /* @__PURE__ */ new Map();
+        this.enemySeq = 0;
+        this.projectileSeq = 0;
+        this.groupSeq = 0;
+        this.lastServerTime = 0;
+        this.bloodMoon = false;
+        this.dirCache = { rays: 0, dirs: [] };
+        this.worldCollision = new WorldCollision();
+        this.onPlayerHealthChanged = null;
+        this.onPlayerDied = null;
+        this.onEnemyKilled = null;
+      }
+      globalConfig() {
+        return GameData2.enemiesGlobal() || {};
+      }
+      // --- Zaman penceresi ----------------------------------------------------
+      updateWindowState(minutes, bloodMoon = false) {
+        const next = /* @__PURE__ */ new Map();
+        for (const name of GameData2.enemyNames()) {
+          const config = GameData2.enemyDef(name);
+          const spawn = config && config.spawn;
+          if (!spawn) {
+            next.set(name, false);
+            continue;
+          }
+          if (bloodMoon) {
+            next.set(name, true);
+            continue;
+          }
+          const start = timeToMinutes(spawn.startTime);
+          const end = timeToMinutes(spawn.endTime);
+          next.set(name, isInTimeRange(minutes, start, end));
+        }
+        this.windowActive = next;
+      }
+      isWindowActive(name) {
+        return Boolean(this.windowActive.get(name));
+      }
+      // --- Doğma --------------------------------------------------------------
+      viewportOf(player) {
+        const g = this.globalConfig();
+        const fallbackW = Number(g.defaultViewportWidth) || 960;
+        const fallbackH = Number(g.defaultViewportHeight) || 540;
+        const vp = player && player.viewport || {};
+        return {
+          width: Number(vp.width) > 0 ? Number(vp.width) : fallbackW,
+          height: Number(vp.height) > 0 ? Number(vp.height) : fallbackH
+        };
+      }
+      countAlive(name) {
+        let count = 0;
+        for (const enemy of this.enemies.values()) {
+          if (enemy.name === name) count++;
+        }
+        return count;
+      }
+      isInsideViewport(x, y, player, margin = 0) {
+        const vp = this.viewportOf(player);
+        return Math.abs(x - player.x) <= vp.width / 2 + margin && Math.abs(y - player.y) <= vp.height / 2 + margin;
+      }
+      // Oyuncunun görüş alanının dışında, kenarlardan birinin hemen ötesinde
+      // rastgele bir nokta seçer.
+      pickSpawnPoint(player, config) {
+        const g = this.globalConfig();
+        const vp = this.viewportOf(player);
+        const buffer = g.spawnBuffer || {};
+        const margin = Number(buffer.margin) >= 0 ? Number(buffer.margin) : 80;
+        const extraRange = Number(buffer.extraRange) >= 0 ? Number(buffer.extraRange) : 140;
+        const minDistance = Number(buffer.minDistance) || 240;
+        const maxDistance = Number(buffer.maxDistance) || 0;
+        const halfW = vp.width / 2;
+        const halfH = vp.height / 2;
+        const side = Math.floor(Math.random() * 4);
+        const out = margin + Math.random() * extraRange;
+        let x;
+        let y;
+        if (side === 0) {
+          x = player.x + halfW + out;
+          y = player.y + randRange(-halfH, halfH);
+        } else if (side === 1) {
+          x = player.x - halfW - out;
+          y = player.y + randRange(-halfH, halfH);
+        } else if (side === 2) {
+          x = player.x + randRange(-halfW, halfW);
+          y = player.y + halfH + out;
+        } else {
+          x = player.x + randRange(-halfW, halfW);
+          y = player.y - halfH - out;
+        }
+        let dx = x - player.x;
+        let dy = y - player.y;
+        let dist = Math.hypot(dx, dy) || 1;
+        if (dist < minDistance) {
+          const scale = minDistance / dist;
+          x = player.x + dx * scale;
+          y = player.y + dy * scale;
+          dx = x - player.x;
+          dy = y - player.y;
+          dist = Math.hypot(dx, dy) || 1;
+        }
+        if (maxDistance > 0 && dist > maxDistance) {
+          const scale = maxDistance / dist;
+          const cappedX = player.x + dx * scale;
+          const cappedY = player.y + dy * scale;
+          if (!this.isInsideViewport(cappedX, cappedY, player, margin * 0.25)) {
+            x = cappedX;
+            y = cappedY;
+          }
+        }
+        const edgeAngle = Math.atan2(y - player.y, x - player.x);
+        return { x, y, player, angle: edgeAngle, margin };
+      }
+      pushOutsideViewport(x, y, player, margin) {
+        const vp = this.viewportOf(player);
+        const halfW = vp.width / 2 + margin;
+        const halfH = vp.height / 2 + margin;
+        const dx = x - player.x;
+        const dy = y - player.y;
+        if (Math.abs(dx) > halfW || Math.abs(dy) > halfH) return { x, y };
+        const angle = Math.atan2(dy, dx);
+        const c = Math.abs(Math.cos(angle));
+        const s = Math.abs(Math.sin(angle));
+        const tx = c > 1e-4 ? halfW / c : Infinity;
+        const ty = s > 1e-4 ? halfH / s : Infinity;
+        const dist = Math.min(tx, ty) + 4;
+        return {
+          x: player.x + Math.cos(angle) * dist,
+          y: player.y + Math.sin(angle) * dist
+        };
+      }
+      updateSpawning(playersArr, dtSec, now) {
+        const alivePlayers = playersArr.filter(
+          (p) => p.health === void 0 || p.health > 0
+        );
+        if (!alivePlayers.length) return;
+        for (const name of GameData2.enemyNames()) {
+          const config = GameData2.enemyDef(name);
+          if (!config || !config.spawn) continue;
+          if (!this.isWindowActive(name)) {
+            this.spawnAcc.set(name, 0);
+            continue;
+          }
+          const spawn = config.spawn;
+          const bloodMoon = Boolean(this.bloodMoon);
+          const rate = Math.max(0, Number(spawn.ratePerSecond) || 0) * (bloodMoon ? BLOOD_MOON_RATE_MULT : 1);
+          if (rate <= 0) continue;
+          const baseMaxAlive = Math.max(1, Number(spawn.maxAlive) || 1);
+          const maxAlive = bloodMoon ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT)) : baseMaxAlive;
+          let acc = (this.spawnAcc.get(name) || 0) + rate * dtSec;
+          if (this.countAlive(name) >= maxAlive) {
+            this.spawnAcc.set(name, Math.min(acc, 1));
+            continue;
+          }
+          while (acc >= 1) {
+            if (this.countAlive(name) >= maxAlive) break;
+            acc -= 1;
+            const spawned = this.spawnForConfig(name, config, alivePlayers, now);
+            if (spawned <= 0) {
+              acc = Math.min(acc + 0.1, 1);
+              break;
+            }
+          }
+          this.spawnAcc.set(name, Math.min(acc, 1));
+        }
+      }
+      // Kanlı aya geçişte tüm yaratık türlerini hemen doğur (zaman penceresi
+      // beklemeden), tür başına yükseltilmiş canlı sınırına kadar doldur.
+      triggerBloodMoonBurst(playersArr, now) {
+        if (!playersArr.length) return;
+        for (const name of GameData2.enemyNames()) {
+          const config = GameData2.enemyDef(name);
+          if (!config || !config.spawn) continue;
+          const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
+          const target = Math.max(1, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT));
+          let guard = 0;
+          while (this.countAlive(name) < target && guard++ < target + 6) {
+            const spawned = this.spawnForConfig(name, config, playersArr, now);
+            if (spawned <= 0) break;
+          }
+          this.spawnAcc.set(name, 0);
+        }
+      }
+      spawnForConfig(name, config, playersArr, now) {
+        const group = config.spawn && config.spawn.group || {};
+        if (group.enabled) return this.spawnGroup(name, config, playersArr, now);
+        const base = this.pickSpawnPoint(
+          playersArr[Math.floor(Math.random() * playersArr.length)],
+          config
+        );
+        const enemy = this.createEnemy(name, config, base.x, base.y, now);
+        this.enemies.set(enemy.id, enemy);
+        return 1;
+      }
+      // /spawn komutu icin elle dogurma: zaman penceresinden ve dogal dogum
+      // hizindan bagimsizdir; manuel isaretlenir ve despawn zamanlamasiyla
+      // pencere disi sayilmaz.
+      spawnManual(name, count, x, y, now) {
+        const config = GameData2.enemyDef(name);
+        if (!config) return [];
+        const total = Math.max(1, Math.min(100, Math.floor(Number(count) || 1)));
+        const baseX = Number.isFinite(Number(x)) ? Number(x) : 0;
+        const baseY = Number.isFinite(Number(y)) ? Number(y) : 0;
+        const group = config.spawn && config.spawn.group || {};
+        const manualGroupId = total > 1 && group.enabled ? `g${++this.groupSeq}` : null;
+        const created = [];
+        for (let i = 0; i < total; i++) {
+          let px = baseX;
+          let py = baseY;
+          if (total > 1) {
+            const angle = i / total * TWO_PI;
+            const radius = Math.min(96, 28 + total * 4);
+            px += Math.cos(angle) * radius;
+            py += Math.sin(angle) * radius;
+          }
+          const enemy = this.createEnemy(name, config, px, py, now, {
+            manual: true,
+            groupId: manualGroupId,
+            groupIndex: i,
+            groupSize: manualGroupId ? total : 1
+          });
+          this.enemies.set(enemy.id, enemy);
+          created.push(enemy);
+        }
+        return created;
+      }
+      spawnGroup(name, config, playersArr, now) {
+        const group = config.spawn.group || {};
+        const minSize = Math.max(1, Number(group.minSize) || 2);
+        const maxSize = Math.max(minSize, Number(group.maxSize) || minSize);
+        const alive = this.countAlive(name);
+        const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
+        const maxAlive = this.bloodMoon ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT)) : baseMaxAlive;
+        const capacity = Math.max(0, maxAlive - alive);
+        if (capacity < minSize) return 0;
+        const size = Math.min(randInt(minSize, maxSize), capacity);
+        if (size <= 0) return 0;
+        const player = playersArr[Math.floor(Math.random() * playersArr.length)];
+        const base = this.pickSpawnPoint(player, config);
+        const spread = Number(group.spread) || 70;
+        const groupId = `g${++this.groupSeq}`;
+        const pack = {
+          id: groupId,
+          name,
+          anchorX: base.x,
+          anchorY: base.y,
+          targetX: base.x,
+          targetY: base.y,
+          nextWanderAt: 0,
+          orbitDir: Math.random() < 0.5 ? 1 : -1,
+          phase: Math.random() * TWO_PI
+        };
+        this.packs.set(groupId, pack);
+        this.assignPackWander(pack, config, now);
+        const cos = Math.cos(base.angle);
+        const sin = Math.sin(base.angle);
+        const tangentX = -sin;
+        const tangentY = cos;
+        for (let i = 0; i < size; i++) {
+          const lateral = (i - (size - 1) / 2) * spread * 0.75 + randRange(-spread * 0.15, spread * 0.15);
+          const radial = randRange(0, spread * 0.35);
+          let x = base.x + tangentX * lateral + cos * radial;
+          let y = base.y + tangentY * lateral + sin * radial;
+          const outside = this.pushOutsideViewport(x, y, player, base.margin * 0.6);
+          x = outside.x;
+          y = outside.y;
+          const enemy = this.createEnemy(name, config, x, y, now, {
+            groupId,
+            groupIndex: i,
+            groupSize: size
+          });
+          this.enemies.set(enemy.id, enemy);
+        }
+        return size;
+      }
+      createEnemy(name, config, x, y, now, opts = {}) {
+        const g = this.globalConfig();
+        const aiGlobal = g.ai || {};
+        const ai = config.ai || {};
+        const personality = ai.personality || {};
+        const steering = ai.steering || {};
+        const stats = config.stats || {};
+        const bloodMoon = Boolean(this.bloodMoon);
+        const statMult = bloodMoon ? BLOOD_MOON_STAT_MULT : 1;
+        const speedJitter = Number(personality.speedJitter) || 0;
+        const speedMul = 1 + (Math.random() * 2 - 1) * speedJitter;
+        const health = Math.max(1, Math.round((Number(stats.health) || 100) * statMult));
+        const speed = (Number(stats.speed) || 80) * speedMul * statMult;
+        const sepRadius = Number(steering.separationRadius) || Number(aiGlobal.separationRadius) || 64;
+        const enemy = {
+          id: `e${++this.enemySeq}_${Math.random().toString(36).slice(2, 8)}`,
+          name,
+          config,
+          charKey: config.charKey || "char1",
+          x,
+          y,
+          homeX: x,
+          homeY: y,
+          vx: 0,
+          vy: 0,
+          speed,
+          facingLeft: Math.random() < 0.5,
+          health,
+          maxHealth: health,
+          damage: Math.max(0, Math.round((Number(stats.damage) || 0) * statMult)),
+          bloodMoon,
+          sepRadius,
+          groupId: opts.groupId || null,
+          groupIndex: opts.groupIndex || 0,
+          groupSize: opts.groupSize || 1,
+          seed: Math.random(),
+          noisePhase: Math.random() * TWO_PI,
+          orbitDir: Math.random() < 0.5 ? 1 : -1,
+          wanderTargetX: x,
+          wanderTargetY: y,
+          nextWanderAt: 0,
+          steerX: 0,
+          steerY: 0,
+          hasSteer: false,
+          anim: "idle",
+          attackSeq: 0,
+          attackUntil: 0,
+          pendingAttack: null,
+          nextAttackAt: 0,
+          aggro: false,
+          leashCooldownUntil: 0,
+          createdAt: now,
+          outsideSince: null,
+          seenInside: false,
+          leaving: false,
+          manual: Boolean(opts.manual),
+          aiState: "IDLE",
+          targetId: null,
+          targetName: null,
+          fitness: 0,
+          genome: this.createGenome(name),
+          lastInputs: null,
+          lastHidden: null,
+          lastOutputs: null
+        };
+        if (!enemy.groupId) this.assignOwnWander(enemy, now);
+        else {
+          const pack = this.packs.get(enemy.groupId);
+          if (pack) {
+            enemy.wanderTargetX = pack.targetX;
+            enemy.wanderTargetY = pack.targetY;
+          }
+        }
+        return enemy;
+      }
+      assignOwnWander(enemy, now) {
+        const ai = enemy.config.ai || {};
+        const radius = Math.max(1, Number(ai.wanderRadius) || 200);
+        const interval = Math.max(200, Number(ai.wanderIntervalMs) || 3e3);
+        const angle = Math.random() * TWO_PI;
+        const r = Math.random() * radius;
+        enemy.wanderTargetX = enemy.homeX + Math.cos(angle) * r;
+        enemy.wanderTargetY = enemy.homeY + Math.sin(angle) * r;
+        enemy.nextWanderAt = now + interval * randRange(0.7, 1.3);
+      }
+      assignPackWander(pack, config, now) {
+        if (!config) return;
+        const ai = config.ai || {};
+        const radius = Math.max(1, Number(ai.wanderRadius) || 300);
+        const interval = Math.max(200, Number(ai.wanderIntervalMs) || 3200);
+        const angle = Math.random() * TWO_PI;
+        const r = Math.random() * radius;
+        pack.targetX = pack.anchorX + Math.cos(angle) * r;
+        pack.targetY = pack.anchorY + Math.sin(angle) * r;
+        pack.nextWanderAt = now + interval * randRange(0.7, 1.3);
+      }
+      // --- Sinir ağı gen havuzu ------------------------------------------------
+      createGenome(name) {
+        const neural = (this.globalConfig().ai || {}).neural || {};
+        if (!neural.enabled) return null;
+        const inputSize = Math.max(1, Number(neural.inputSize) || 5);
+        const hiddenSize = Math.max(1, Number(neural.hiddenSize) || 6);
+        const outputSize = Math.max(1, Number(neural.outputSize) || 4);
+        const pool = this.genePools.get(name) || [];
+        const cloneChance = Number(neural.cloneChance) || 0;
+        if (pool.length > 0 && Math.random() < cloneChance) {
+          const parent = pool[Math.floor(Math.random() * pool.length)];
+          const genome = parent.genome.clone();
+          const mutationChance = neural.mutationChance === void 0 ? 0.7 : Number(neural.mutationChance);
+          if (Math.random() < mutationChance) {
+            const jitter = 0.5 + Math.random();
+            const scale = (Number(neural.mutationScale) || 0.12) * jitter * (Number(neural.weightJitter) || 1);
+            genome.mutate(scale);
+          }
+          return genome;
+        }
+        return new TinyNet(
+          inputSize,
+          hiddenSize,
+          outputSize,
+          Number(neural.weightInitScale) || 0.45
+        );
+      }
+      recordGenome(enemy) {
+        if (!enemy || !enemy.genome) return;
+        const neural = (this.globalConfig().ai || {}).neural || {};
+        if (!neural.enabled) return;
+        const key = enemy.name;
+        const pool = this.genePools.get(key) || [];
+        pool.push({ genome: enemy.genome.clone(), fitness: enemy.fitness || 0 });
+        pool.sort((a, b) => b.fitness - a.fitness);
+        const maxElite = Math.max(1, Number(neural.eliteCount) || 5);
+        if (pool.length > maxElite) pool.length = maxElite;
+        this.genePools.set(key, pool);
+      }
+      // --- Ana güncelleme ------------------------------------------------------
+      update(io2, clock2, players2, dtMs, now, settings) {
+        const dt = Math.max(0, Math.min(Number(dtMs) || 0, 250)) / 1e3;
+        const playersArr = players2 && players2.all ? Object.values(players2.all()) : [];
+        this.lastServerTime = now;
+        if (playersArr.length === 0) {
+          for (const [id, enemy] of Array.from(this.enemies)) {
+            if (!enemy.manual) this.enemies.delete(id);
+          }
+          this.projectiles.clear();
+          this.packs.clear();
+          this.emitState(io2, now);
+          return;
+        }
+        const minutes = timeToMinutes(clock2.getTimeString());
+        const clockState = clock2 && typeof clock2.state === "function" ? clock2.state() : null;
+        const bloodMoon = Boolean(clockState && clockState.bloodMoon);
+        const wasBloodMoon = this.bloodMoon;
+        this.bloodMoon = bloodMoon;
+        this.updateWindowState(minutes, bloodMoon);
+        if (dt > 0) {
+          if (bloodMoon && !wasBloodMoon) this.triggerBloodMoonBurst(playersArr, now);
+          this.updateSpawning(playersArr, dt, now);
+          this.updatePackTargets(now);
+          this.updateEnemies(io2, playersArr, dt, now);
+          this.updateProjectiles(io2, playersArr, dt, now);
+          const beforeSep = /* @__PURE__ */ new Map();
+          for (const enemy of this.enemies.values()) beforeSep.set(enemy.id, { x: enemy.x, y: enemy.y });
+          this.resolveEnemySeparation();
+          for (const enemy of this.enemies.values()) {
+            const prev = beforeSep.get(enemy.id);
+            if (prev) this.worldCollision.resolveEntity(enemy, prev.x, prev.y);
+          }
+          this.cleanupPacks();
+        }
+        this.emitState(io2, now);
+      }
+      emitState(io2, now) {
+        if (!io2 || typeof io2.emit !== "function") return;
+        const snapshot = this.snapshot();
+        io2.emit("enemiesUpdate", {
+          t: now,
+          enemies: snapshot.enemies,
+          projectiles: snapshot.projectiles
+        });
+      }
+      updatePackTargets(now) {
+        for (const pack of this.packs.values()) {
+          if (now >= pack.nextWanderAt) {
+            this.assignPackWander(pack, GameData2.enemyDef(pack.name), now);
+          }
+        }
+      }
+      getDirections(rays) {
+        if (this.dirCache.rays === rays) return this.dirCache.dirs;
+        const dirs = [];
+        for (let i = 0; i < rays; i++) {
+          const angle = i / rays * TWO_PI;
+          dirs.push({ x: Math.cos(angle), y: Math.sin(angle), angle });
+        }
+        this.dirCache = { rays, dirs };
+        return dirs;
+      }
+      addInterest(interest, dirs, vx, vy, weight) {
+        if (!Number.isFinite(weight) || weight <= 0) return;
+        const n = normalize(vx, vy);
+        if (n.len === 0) return;
+        for (let i = 0; i < dirs.length; i++) {
+          const dot = dirs[i].x * n.x + dirs[i].y * n.y;
+          if (dot > 0) interest[i] += dot * dot * weight * Math.min(1, n.len);
+        }
+      }
+      updateEnemies(io2, playersArr, dt, now) {
+        const g = this.globalConfig();
+        const aiGlobal = g.ai || {};
+        const steeringGlobal = aiGlobal.steering || {};
+        const neuralCfg = aiGlobal.neural || {};
+        const rays = Math.max(4, Math.floor(Number(steeringGlobal.rays) || 16));
+        const dirs = this.getDirections(rays);
+        const alivePlayers = playersArr.filter(
+          (p) => p.health === void 0 || p.health > 0
+        );
+        const nowSec = now / 1e3;
+        const despawnGlobal = g.despawn || {};
+        for (const enemy of Array.from(this.enemies.values())) {
+          if (!this.enemies.has(enemy.id)) continue;
+          const config = enemy.config;
+          const ai = config.ai || {};
+          const personality = ai.personality || {};
+          const steering = ai.steering || {};
+          const attackCfg = config.attack || {};
+          const style = ai.style || "stalker";
+          const detection = Number(ai.detectionRange) || 500;
+          enemy.leaving = !enemy.manual && !this.isWindowActive(enemy.name);
+          let nearest = null;
+          let minDist = Infinity;
+          for (const player of alivePlayers) {
+            const d = Math.hypot(player.x - enemy.x, player.y - enemy.y);
+            if (d < minDist) {
+              minDist = d;
+              nearest = player;
+            }
+          }
+          const leash = ai.leash || {};
+          const engageRange = Number(leash.engageRange) > 0 ? Number(leash.engageRange) : detection;
+          const breakRangeRaw = Number(leash.breakRange);
+          const breakRange = breakRangeRaw > 0 ? Math.max(engageRange, breakRangeRaw) : detection;
+          const leashCooldownMs = Math.max(0, Number(leash.cooldownMs) || 0);
+          if (enemy.leaving) {
+            enemy.aggro = false;
+          } else if (nearest) {
+            if (enemy.aggro) {
+              if (minDist > breakRange) {
+                enemy.aggro = false;
+                enemy.leashCooldownUntil = now + leashCooldownMs;
+                enemy.pendingAttack = null;
+                enemy.attackUntil = 0;
+              }
+            } else if (minDist <= engageRange && now >= (enemy.leashCooldownUntil || 0)) {
+              enemy.aggro = true;
+            }
+          } else {
+            enemy.aggro = false;
+          }
+          const inCombat = Boolean(
+            enemy.aggro && nearest && minDist <= breakRange && !enemy.leaving
+          );
+          if (enemy.pendingAttack && now >= enemy.pendingAttack.deliverAt) {
+            this.resolveEnemyAttack(io2, enemy, playersArr, now);
+          }
+          if (!enemy.groupId && now >= enemy.nextWanderAt) {
+            this.assignOwnWander(enemy, now);
+          }
+          const targetWeightBase = Number(steering.targetWeight) || 1;
+          const orbitWeightBase = Number(steering.orbitWeight) || 0;
+          const wanderWeightBase = Number(steering.wanderWeight) || 0.4;
+          const cohesionWeightBase = Number(steering.cohesionWeight) || 0;
+          const alignmentWeightBase = Number(steering.alignmentWeight) || 0;
+          const sepRadius = enemy.sepRadius;
+          let sepVecX = 0;
+          let sepVecY = 0;
+          let neighborDensity = 0;
+          let groupX = 0;
+          let groupY = 0;
+          let groupVX = 0;
+          let groupVY = 0;
+          let groupCount = 0;
+          const danger = new Array(rays).fill(0);
+          for (const other of this.enemies.values()) {
+            if (other === enemy) continue;
+            const dx = other.x - enemy.x;
+            const dy = other.y - enemy.y;
+            const d = Math.hypot(dx, dy) || 1e-3;
+            if (d < sepRadius) {
+              const nx = dx / d;
+              const ny = dy / d;
+              const strength = 1 - d / sepRadius;
+              for (let i = 0; i < rays; i++) {
+                const dot = dirs[i].x * nx + dirs[i].y * ny;
+                if (dot > 0.2) {
+                  const val = strength * dot;
+                  if (val > danger[i]) danger[i] = val;
+                }
+              }
+              sepVecX -= nx * strength;
+              sepVecY -= ny * strength;
+              neighborDensity += strength;
+            }
+            if (enemy.groupId && other.groupId === enemy.groupId) {
+              groupX += other.x;
+              groupY += other.y;
+              groupVX += other.vx || 0;
+              groupVY += other.vy || 0;
+              groupCount++;
+            }
+          }
+          let targetVecX = 0;
+          let targetVecY = 0;
+          let targetWeight = 0;
+          let orbitVecX = 0;
+          let orbitVecY = 0;
+          let orbitWeight = 0;
+          let wanderVecX = 0;
+          let wanderVecY = 0;
+          let wanderWeight = 0;
+          let cohesionWeight = 0;
+          let alignmentWeight = 0;
+          if (enemy.leaving) {
+            if (nearest) {
+              const away = normalize(enemy.x - nearest.x, enemy.y - nearest.y);
+              if (away.len > 0) {
+                targetVecX = away.x;
+                targetVecY = away.y;
+              } else {
+                targetVecX = Math.cos(enemy.seed * TWO_PI);
+                targetVecY = Math.sin(enemy.seed * TWO_PI);
+              }
+              targetWeight = 1.5;
+            } else {
+              wanderVecX = Math.cos(enemy.noisePhase);
+              wanderVecY = Math.sin(enemy.noisePhase);
+              wanderWeight = 1;
+            }
+          } else if (inCombat && nearest) {
+            const toPlayer = normalize(nearest.x - enemy.x, nearest.y - enemy.y);
+            if (style === "pack-hunter") {
+              const pack = enemy.groupId ? this.packs.get(enemy.groupId) : null;
+              const surround = Number(ai.surroundRadius) || 60;
+              const orbitSpeed = Number(ai.orbitSpeed) || 0.3;
+              const dir = pack ? pack.orbitDir : enemy.orbitDir;
+              const phase = pack ? pack.phase + nowSec * orbitSpeed * pack.orbitDir : enemy.seed * TWO_PI + nowSec * orbitSpeed * dir;
+              const slot = phase + enemy.groupIndex / Math.max(1, enemy.groupSize) * TWO_PI;
+              const pointX = nearest.x + Math.cos(slot) * surround;
+              const pointY = nearest.y + Math.sin(slot) * surround;
+              const toPoint = normalize(pointX - enemy.x, pointY - enemy.y);
+              const distToPoint = Math.hypot(pointX - enemy.x, pointY - enemy.y);
+              const approach = clamp(distToPoint / 70, 0.25, 1);
+              targetVecX = toPoint.x * approach;
+              targetVecY = toPoint.y * approach;
+              targetWeight = targetWeightBase;
+              if (toPlayer.len > 0) {
+                orbitVecX = -toPlayer.y * dir;
+                orbitVecY = toPlayer.x * dir;
+              }
+              orbitWeight = orbitWeightBase * (0.5 + (Number(personality.orbitBias) || 0) + (Number(personality.aggression) || 0.5) * 0.3);
+              if (groupCount > 0) {
+                cohesionWeight = cohesionWeightBase * 0.25;
+                alignmentWeight = alignmentWeightBase * 0.15;
+              }
+            } else if (style === "kiter") {
+              const range = Number(attackCfg.range) || 280;
+              const minRange = Number(attackCfg.minRange) || 120;
+              const mid = (minRange + range) / 2;
+              const tangentX = -toPlayer.y * enemy.orbitDir;
+              const tangentY = toPlayer.x * enemy.orbitDir;
+              if (minDist > range * 0.92) {
+                targetVecX = toPlayer.x;
+                targetVecY = toPlayer.y;
+                targetWeight = targetWeightBase;
+              } else if (minDist < minRange) {
+                targetVecX = -toPlayer.x;
+                targetVecY = -toPlayer.y;
+                targetWeight = targetWeightBase * 1.15;
+                orbitVecX = tangentX;
+                orbitVecY = tangentY;
+                orbitWeight = orbitWeightBase * 0.45;
+              } else {
+                const radial = clamp(
+                  (minDist - mid) / Math.max(1, (range - minRange) / 2),
+                  -1,
+                  1
+                );
+                targetVecX = toPlayer.x * radial * 0.8;
+                targetVecY = toPlayer.y * radial * 0.8;
+                targetWeight = targetWeightBase;
+                orbitVecX = tangentX;
+                orbitVecY = tangentY;
+                orbitWeight = orbitWeightBase * (0.6 + (Number(personality.orbitBias) || 0) * 0.8);
+              }
+            } else {
+              const tangentX = -toPlayer.y * enemy.orbitDir;
+              const tangentY = toPlayer.x * enemy.orbitDir;
+              const orbitBand = Number(ai.surroundRadius) || 54;
+              const aggression = Number(personality.aggression) || 0.5;
+              if (minDist > orbitBand * 1.5) {
+                targetVecX = toPlayer.x;
+                targetVecY = toPlayer.y;
+                targetWeight = targetWeightBase * (0.6 + aggression * 0.6);
+                orbitVecX = tangentX * 0.45;
+                orbitVecY = tangentY * 0.45;
+                orbitWeight = orbitWeightBase * 0.5;
+              } else if (minDist > (Number(attackCfg.range) || 56) * 0.85) {
+                targetVecX = toPlayer.x * 0.65;
+                targetVecY = toPlayer.y * 0.65;
+                targetWeight = targetWeightBase;
+                orbitVecX = tangentX;
+                orbitVecY = tangentY;
+                orbitWeight = orbitWeightBase * (0.8 + (Number(personality.orbitBias) || 0) * 1.2);
+              } else {
+                targetVecX = toPlayer.x * 0.18;
+                targetVecY = toPlayer.y * 0.18;
+                targetWeight = targetWeightBase * 0.35;
+                orbitVecX = tangentX;
+                orbitVecY = tangentY;
+                orbitWeight = orbitWeightBase * (0.5 + (Number(personality.orbitBias) || 0));
+              }
+            }
+          } else {
+            let wtx = enemy.wanderTargetX;
+            let wty = enemy.wanderTargetY;
+            if (enemy.groupId) {
+              const pack = this.packs.get(enemy.groupId);
+              if (pack) {
+                wtx = pack.targetX;
+                wty = pack.targetY;
+              }
+            }
+            const toWander = normalize(wtx - enemy.x, wty - enemy.y);
+            if (toWander.len < 26) {
+              if (enemy.groupId) {
+                const pack = this.packs.get(enemy.groupId);
+                if (pack) pack.nextWanderAt = 0;
+              } else {
+                enemy.nextWanderAt = 0;
+              }
+            }
+            const speedScale = clamp(toWander.len / 60, 0.3, 1);
+            wanderVecX = toWander.x * speedScale;
+            wanderVecY = toWander.y * speedScale;
+            wanderWeight = wanderWeightBase;
+            if (enemy.groupId && groupCount > 0) {
+              cohesionWeight = cohesionWeightBase;
+              alignmentWeight = alignmentWeightBase;
+            }
+          }
+          let pursueMod = 1;
+          let orbitMod = 1;
+          let separationMod = 1;
+          let wanderMod = 1;
+          if (neuralCfg.enabled && enemy.genome) {
+            const detectionSafe = detection || 1;
+            const attackRange = Number(attackCfg.range) || 60;
+            const attackReady = nearest && minDist <= attackRange && now >= enemy.nextAttackAt ? 1 : 0;
+            const rawInputs = [
+              nearest ? clamp(minDist / detectionSafe, 0, 1.5) / 1.5 : 1,
+              inCombat ? 1 : 0,
+              Math.sin(
+                nowSec * (Number(personality.noiseSpeed) || 1) + enemy.seed * TWO_PI
+              ),
+              clamp(neighborDensity / 3, 0, 1),
+              attackReady
+            ];
+            const inputs = new Array(enemy.genome.inputSize).fill(0);
+            for (let i = 0; i < inputs.length; i++) {
+              inputs[i] = rawInputs[i] === void 0 ? 0 : rawInputs[i];
+            }
+            const result = enemy.genome.forward(inputs);
+            enemy.lastInputs = inputs;
+            enemy.lastHidden = result.hidden;
+            enemy.lastOutputs = result.out;
+            const out = result.out;
+            pursueMod = 0.65 + (out[0] === void 0 ? 0.5 : out[0]) * 0.7;
+            orbitMod = 0.5 + (out[1] === void 0 ? 0.5 : out[1]) * 1;
+            separationMod = 0.7 + (out[2] === void 0 ? 0.5 : out[2]) * 0.6;
+            wanderMod = 0.5 + (out[3] === void 0 ? 0.5 : out[3]) * 1;
+          }
+          const interest = new Array(rays).fill(0);
+          const interestWeight = Number(steeringGlobal.interestWeight) || 1;
+          const sepInterestWeight = Number(steeringGlobal.separationInterestWeight) || 1.2;
+          this.addInterest(interest, dirs, targetVecX, targetVecY, targetWeight * pursueMod * interestWeight);
+          this.addInterest(interest, dirs, orbitVecX, orbitVecY, orbitWeight * orbitMod * interestWeight);
+          this.addInterest(interest, dirs, wanderVecX, wanderVecY, wanderWeight * wanderMod * interestWeight);
+          this.addInterest(
+            interest,
+            dirs,
+            sepVecX,
+            sepVecY,
+            sepInterestWeight * separationMod * interestWeight
+          );
+          if (groupCount > 0) {
+            const centerX = groupX / groupCount;
+            const centerY = groupY / groupCount;
+            if (cohesionWeight > 0) {
+              const toCenter = normalize(centerX - enemy.x, centerY - enemy.y);
+              if (toCenter.len > 0) {
+                const pull = clamp(toCenter.len / 100, 0, 1);
+                this.addInterest(
+                  interest,
+                  dirs,
+                  toCenter.x,
+                  toCenter.y,
+                  cohesionWeight * pull * wanderMod * interestWeight
+                );
+              }
+            }
+            if (alignmentWeight > 0) {
+              const avg = normalize(groupVX / groupCount, groupVY / groupCount);
+              if (avg.len > 0) {
+                this.addInterest(
+                  interest,
+                  dirs,
+                  avg.x,
+                  avg.y,
+                  alignmentWeight * 0.8 * wanderMod * interestWeight
+                );
+              }
+            }
+          }
+          const dangerWeight = Number(steeringGlobal.dangerWeight) || 1;
+          let bestScore = -Infinity;
+          let bestIndex = 0;
+          for (let i = 0; i < rays; i++) {
+            const mask = Math.max(0, 1 - danger[i] * dangerWeight);
+            const score = interest[i] * mask;
+            if (score > bestScore) {
+              bestScore = score;
+              bestIndex = i;
+            }
+          }
+          let chosenX = dirs[bestIndex].x;
+          let chosenY = dirs[bestIndex].y;
+          if (bestScore <= 1e-5) {
+            if (enemy.hasSteer) {
+              chosenX = enemy.steerX;
+              chosenY = enemy.steerY;
+            } else {
+              const a = enemy.seed * TWO_PI + nowSec * 0.4 * enemy.orbitDir;
+              chosenX = Math.cos(a);
+              chosenY = Math.sin(a);
+            }
+          }
+          const noiseAmt = (Number(steeringGlobal.noise) || 0) + (Number(personality.noise) || 0) * 0.45;
+          if (noiseAmt > 0) {
+            const noiseSpeed = Number(personality.noiseSpeed) || 1;
+            const angle = Math.sin(nowSec * noiseSpeed + enemy.seed * TWO_PI) * noiseAmt;
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            const nx = chosenX * cos - chosenY * sin;
+            const ny = chosenX * sin + chosenY * cos;
+            chosenX = nx;
+            chosenY = ny;
+          }
+          const smooth = clamp(Number(steeringGlobal.smoothing ?? 0.3), 0, 0.95);
+          if (enemy.hasSteer) {
+            const blend = normalize(
+              enemy.steerX * smooth + chosenX * (1 - smooth),
+              enemy.steerY * smooth + chosenY * (1 - smooth)
+            );
+            if (blend.len > 0) {
+              enemy.steerX = blend.x;
+              enemy.steerY = blend.y;
+            } else {
+              enemy.steerX = chosenX;
+              enemy.steerY = chosenY;
+            }
+          } else {
+            enemy.steerX = chosenX;
+            enemy.steerY = chosenY;
+            enemy.hasSteer = true;
+          }
+          let speedFactor = 1;
+          if (enemy.leaving) {
+            speedFactor = Number(despawnGlobal.leaveSpeedFactor) || 1.15;
+          } else if (!inCombat) {
+            speedFactor = Number(ai.wanderSpeedFactor) || 0.4;
+          } else {
+            speedFactor = Number(ai.combatSpeedFactor) || 1;
+          }
+          if (now < enemy.attackUntil) {
+            const factor = attackCfg.moveSpeedFactorDuringAttack === void 0 ? 0 : Number(attackCfg.moveSpeedFactorDuringAttack);
+            speedFactor *= Number.isFinite(factor) ? factor : 0;
+          }
+          const prevX = enemy.x;
+          const prevY = enemy.y;
+          enemy.vx = enemy.steerX * enemy.speed * speedFactor;
+          enemy.vy = enemy.steerY * enemy.speed * speedFactor;
+          enemy.x += enemy.vx * dt;
+          enemy.y += enemy.vy * dt;
+          this.worldCollision.resolveEntity(enemy, prevX, prevY);
+          if (Math.abs(enemy.vx) > 4) {
+            enemy.facingLeft = enemy.vx < 0;
+          } else if (inCombat && nearest) {
+            enemy.facingLeft = nearest.x < enemy.x;
+          }
+          if (!enemy.leaving && inCombat && nearest && now >= enemy.nextAttackAt && !enemy.pendingAttack && now >= enemy.attackUntil) {
+            const range = Number(attackCfg.range) || 48;
+            if (minDist <= range) {
+              this.startEnemyAttack(enemy, nearest, now);
+            }
+          }
+          if (now < enemy.attackUntil) {
+            enemy.anim = attackCfg.animation || "punch";
+          } else if (Math.hypot(enemy.vx, enemy.vy) > 8) {
+            enemy.anim = "walk";
+          } else {
+            enemy.anim = "idle";
+          }
+          if (enemy.leaving) {
+            enemy.aiState = "LEAVING";
+          } else if (!inCombat) {
+            enemy.aiState = "IDLE";
+          } else if (enemy.pendingAttack) {
+            enemy.aiState = "WINDUP";
+          } else if (now < enemy.attackUntil) {
+            enemy.aiState = "ATTACK";
+          } else if (now < enemy.nextAttackAt) {
+            enemy.aiState = "COOLDOWN";
+          } else {
+            enemy.aiState = "CHASE";
+          }
+          enemy.targetId = inCombat && nearest ? nearest.id : null;
+          enemy.targetName = inCombat && nearest ? nearest.name : null;
+          const despawn = { ...despawnGlobal, ...config.despawn || {} };
+          const outsideMs = Number(despawn.outsideViewportMs) >= 0 ? Number(despawn.outsideViewportMs) : 3500;
+          const maxLifetime = Number(despawn.maxLifetimeMs) || 0;
+          const unseenGraceMs = Number(despawn.unseenGraceMs) || 12e3;
+          const inside = this.isInsideAnyViewport(enemy, playersArr, 0);
+          if (inside) {
+            enemy.seenInside = true;
+            enemy.outsideSince = null;
+          } else {
+            const graceExpired = enemy.seenInside || now - enemy.createdAt >= unseenGraceMs;
+            if (graceExpired) {
+              if (enemy.outsideSince === null) enemy.outsideSince = now;
+              if (now - enemy.outsideSince >= outsideMs) {
+                this.removeEnemy(enemy);
+                continue;
+              }
+            }
+          }
+          if (maxLifetime > 0 && now - enemy.createdAt >= maxLifetime) {
+            this.removeEnemy(enemy);
+          }
+        }
+      }
+      startEnemyAttack(enemy, target, now) {
+        const cfg = enemy.config.attack || {};
+        const duration = Number(cfg.animationDurationMs) || 400;
+        const hitDelay = Math.max(0, Number(cfg.hitDelayMs) || 0);
+        const cooldown = Number(cfg.cooldownMs) || 1e3;
+        enemy.attackUntil = now + duration;
+        enemy.nextAttackAt = now + cooldown;
+        enemy.attackSeq = (enemy.attackSeq || 0) + 1;
+        enemy.anim = cfg.animation || (cfg.type === "ranged" ? "throw" : "punch");
+        enemy.facingLeft = target.x < enemy.x;
+        enemy.pendingAttack = {
+          deliverAt: now + hitDelay,
+          targetId: target.id,
+          type: cfg.type || "melee"
+        };
+      }
+      resolveEnemyAttack(io2, enemy, playersArr, now) {
+        const pending = enemy.pendingAttack;
+        enemy.pendingAttack = null;
+        if (!pending) return;
+        const cfg = enemy.config.attack || {};
+        const target = playersArr.find((p) => p.id === pending.targetId);
+        if (!target || target.health !== void 0 && target.health <= 0) return;
+        if (pending.type === "ranged") {
+          const projCfg = cfg.projectile || {};
+          const speed = Math.max(1, Number(projCfg.speed) || 240);
+          const dx = target.x - enemy.x;
+          const dy = target.y - enemy.y;
+          const dist2 = Math.hypot(dx, dy) || 1;
+          const travel = dist2 / speed;
+          const leadFactor = projCfg.leadFactor === void 0 ? 0.5 : Number(projCfg.leadFactor);
+          const aimX = target.x + (Number(target.vx) || 0) * travel * leadFactor;
+          const aimY = target.y + (Number(target.vy) || 0) * travel * leadFactor;
+          const dir = normalize(aimX - enemy.x, aimY - enemy.y);
+          if (dir.len === 0) return;
+          const originOffset = Number(projCfg.originOffset) || 20;
+          const id = `p${++this.projectileSeq}`;
+          const projectile = {
+            id,
+            ownerId: enemy.id,
+            enemyName: enemy.name,
+            x: enemy.x + dir.x * originOffset,
+            y: enemy.y + dir.y * originOffset,
+            vx: dir.x * speed,
+            vy: dir.y * speed,
+            radius: Number(projCfg.radius) || 8,
+            color: Number(projCfg.color) || 16734751,
+            outlineColor: Number(projCfg.outlineColor) || 16765286,
+            hitRadius: Number(projCfg.hitRadius) || 16,
+            damage: Number(enemy.damage) || Number(cfg.damage) || 10,
+            createdAt: now,
+            expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
+          };
+          this.projectiles.set(id, projectile);
+          return;
+        }
+        const hitRange = Number(cfg.hitRange) || (Number(cfg.range) || 48) * 1.4;
+        const dist = Math.hypot(target.x - enemy.x, target.y - enemy.y);
+        if (dist <= hitRange) {
+          this.damagePlayer(io2, target, enemy.damage, enemy, now);
+        }
+      }
+      damagePlayer(io2, player, amount, sourceEnemy, now) {
+        if (!player) return;
+        if (player.invincible) return;
+        let damage = Math.max(0, Number(amount) || 0);
+        if (damage <= 0) return;
+        if (player.armorUntil && Number(player.armorUntil) > Date.now()) {
+          const mult = Number(player.armorMultiplier);
+          if (Number.isFinite(mult) && mult > 0 && mult < 1) {
+            damage = damage * mult;
+          }
+        }
+        const current = Number.isFinite(Number(player.health)) ? Number(player.health) : 100;
+        if (current <= 0) return;
+        player.health = Math.max(0, current - damage);
+        if (sourceEnemy) {
+          const neural = (this.globalConfig().ai || {}).neural || {};
+          sourceEnemy.fitness = (sourceEnemy.fitness || 0) + damage * (Number(neural.rewardPerDamage) || 0.25);
+          if (sourceEnemy.genome && sourceEnemy.lastHidden && sourceEnemy.lastOutputs) {
+            sourceEnemy.genome.reinforce(
+              sourceEnemy.lastHidden,
+              sourceEnemy.lastOutputs,
+              damage,
+              Number(neural.learningRate) || 0
+            );
+          }
+        }
+        if (io2 && typeof io2.emit === "function") {
+          io2.emit("playerHealthUpdate", {
+            id: player.id,
+            health: player.health,
+            maxHealth: player.maxHealth
+          });
+        }
+        if (typeof this.onPlayerHealthChanged === "function") {
+          try {
+            this.onPlayerHealthChanged(player);
+          } catch (error) {
+          }
+        }
+        if (player.health <= 0 && typeof this.onPlayerDied === "function") {
+          try {
+            this.onPlayerDied(player, sourceEnemy);
+          } catch (error) {
+          }
+        }
+      }
+      // Mermi oyuncunun gövdesine (merkez noktasına değil) değdiğinde hasar verir.
+      // Gövde kutusu shared/creatures.json (enemies) -> global.playerHurtbox'tan gelir.
+      projectileHitsPlayer(projectile, player) {
+        const hurtbox = this.globalConfig().playerHurtbox || {};
+        const halfWidth = Number(hurtbox.halfWidth);
+        const halfHeight = Number(hurtbox.halfHeight);
+        const offsetY = Number(hurtbox.offsetY) || 0;
+        const projectileRadius = Math.max(0, Number(projectile.radius) || 0);
+        const contactInset = Math.max(0, Number(hurtbox.contactInset) || 0);
+        if (halfWidth > 0 && halfHeight > 0) {
+          const rx = Math.max(0, halfWidth + projectileRadius - contactInset);
+          const ry = Math.max(0, halfHeight + projectileRadius - contactInset);
+          const dx = (projectile.x - player.x) / rx;
+          const dy = (projectile.y - (player.y + offsetY)) / ry;
+          return dx * dx + dy * dy <= 1;
+        }
+        const hitRadius = Math.max(0, (Number(projectile.hitRadius) || 16) - contactInset);
+        const dist = Math.hypot(player.x - projectile.x, player.y - projectile.y);
+        return dist <= hitRadius;
+      }
+      updateProjectiles(io2, playersArr, dt, now) {
+        for (const [id, projectile] of this.projectiles) {
+          projectile.x += projectile.vx * dt;
+          projectile.y += projectile.vy * dt;
+          if (now >= projectile.expiresAt) {
+            this.projectiles.delete(id);
+            continue;
+          }
+          for (const player of playersArr) {
+            if (player.health !== void 0 && player.health <= 0) continue;
+            if (!this.projectileHitsPlayer(projectile, player)) continue;
+            const owner = projectile.ownerId ? this.enemies.get(projectile.ownerId) : null;
+            this.damagePlayer(io2, player, projectile.damage, owner, now);
+            this.projectiles.delete(id);
+            break;
+          }
+        }
+      }
+      resolveEnemySeparation() {
+        const g = this.globalConfig();
+        const aiGlobal = g.ai || {};
+        const hardFactor = Number(aiGlobal.hardSeparationFactor) > 0 ? Number(aiGlobal.hardSeparationFactor) : 0.85;
+        const arr = Array.from(this.enemies.values());
+        for (let i = 0; i < arr.length; i++) {
+          const a = arr[i];
+          if (!this.enemies.has(a.id)) continue;
+          for (let j = i + 1; j < arr.length; j++) {
+            const b = arr[j];
+            if (!this.enemies.has(b.id)) continue;
+            const minDist = (a.sepRadius + b.sepRadius) * 0.5 * hardFactor;
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            let d = Math.hypot(dx, dy);
+            if (d >= minDist) continue;
+            if (d < 1e-3) {
+              const angle = (a.seed + b.seed) * Math.PI;
+              dx = Math.cos(angle);
+              dy = Math.sin(angle);
+              d = 1;
+            }
+            const nx = dx / d;
+            const ny = dy / d;
+            const push = (minDist - d) * 0.5;
+            a.x -= nx * push;
+            a.y -= ny * push;
+            b.x += nx * push;
+            b.y += ny * push;
+          }
+        }
+      }
+      isInsideAnyViewport(enemy, playersArr, margin = 0) {
+        for (const player of playersArr) {
+          const vp = this.viewportOf(player);
+          const dx = Math.abs(enemy.x - player.x);
+          const dy = Math.abs(enemy.y - player.y);
+          if (dx <= vp.width / 2 + margin && dy <= vp.height / 2 + margin) {
+            return true;
+          }
+        }
+        return false;
+      }
+      cleanupPacks() {
+        const active = /* @__PURE__ */ new Set();
+        for (const enemy of this.enemies.values()) {
+          if (enemy.groupId) active.add(enemy.groupId);
+        }
+        for (const id of Array.from(this.packs.keys())) {
+          if (!active.has(id)) this.packs.delete(id);
+        }
+      }
+      removeEnemy(enemy) {
+        this.recordGenome(enemy);
+        this.enemies.delete(enemy.id);
+      }
+      killEnemy(io2, enemy, byId) {
+        this.recordGenome(enemy);
+        this.enemies.delete(enemy.id);
+        if (typeof this.onEnemyKilled === "function") {
+          try {
+            this.onEnemyKilled(enemy, byId);
+          } catch (error) {
+          }
+        }
+        if (io2 && typeof io2.emit === "function") {
+          io2.emit("enemyKilled", {
+            id: enemy.id,
+            name: enemy.name,
+            x: round2(enemy.x),
+            y: round2(enemy.y),
+            by: byId || null
+          });
+        }
+      }
+      // Oyuncunun tıklayarak düşmana vurması (sunucu yetkili doğrulama).
+      handlePlayerAttack(io2, players2, socketId, data) {
+        if (!players2 || !data) return false;
+        const player = players2.get(socketId);
+        if (!player) return false;
+        if (player.health !== void 0 && player.health <= 0) return false;
+        const enemyId = data.enemyId || data.id;
+        const enemy = this.enemies.get(enemyId);
+        if (!enemy) return false;
+        const combat = GameData2.combatDefs() || {};
+        const attack = combat.player && combat.player.attack || {};
+        const energyCfg = combat.player && combat.player.energy || {};
+        const range = Number(attack.range) || 90;
+        const cooldown = Number(attack.cooldownMs) || 420;
+        const heldDef = player.heldItem ? GameData2.def(player.heldItem) : null;
+        const weaponBonus = heldDef && heldDef.weapon ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0) : 0;
+        const damage = (Number(attack.damage) || 25) + weaponBonus;
+        const punchCost = Number(
+          energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
+        );
+        const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
+        const now = Date.now();
+        if (now - (player.lastAttackAt || 0) < cooldown) return false;
+        const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (dist > range) return false;
+        const maxEnergy = Number(player.maxEnergy) > 0 ? Number(player.maxEnergy) : Number(energyCfg.max) > 0 ? Number(energyCfg.max) : 100;
+        if (!Number.isFinite(Number(player.energy))) player.energy = maxEnergy;
+        const regenDelay = Number(energyCfg.regenDelayMs ?? energyCfg.regenDelay);
+        const delayMs = Number.isFinite(regenDelay) && regenDelay >= 0 ? regenDelay : 4e3;
+        const lastUse = Number(player.lastEnergyUseAt) || 0;
+        if (lastUse > 0 && player.energy < maxEnergy && now - lastUse >= delayMs) {
+          const regen = Number(energyCfg.idleRegenPerSecond ?? energyCfg.idleRegen);
+          const regenPerSecond = Number.isFinite(regen) ? regen : 4;
+          player.energy = Math.min(
+            maxEnergy,
+            player.energy + regenPerSecond * ((now - lastUse - delayMs) / 1e3)
+          );
+        }
+        if (player.energy < energyCost) return false;
+        player.energy = Math.max(0, player.energy - energyCost);
+        player.lastEnergyUseAt = now;
+        player.lastAttackAt = now;
+        enemy.health -= damage;
+        enemy.fitness = (enemy.fitness || 0) + 0.05;
+        if (enemy.health <= 0) {
+          this.killEnemy(io2, enemy, socketId);
+        }
+        return true;
+      }
+      serializeEnemies() {
+        return Array.from(this.enemies.values()).map((enemy) => ({
+          id: enemy.id,
+          name: enemy.name,
+          charKey: enemy.charKey,
+          x: round2(enemy.x),
+          y: round2(enemy.y),
+          vx: round2(enemy.vx),
+          vy: round2(enemy.vy),
+          facingLeft: Boolean(enemy.facingLeft),
+          anim: enemy.anim || "idle",
+          attackSeq: enemy.attackSeq || 0,
+          health: Math.max(0, Math.ceil(enemy.health)),
+          maxHealth: enemy.maxHealth,
+          leaving: Boolean(enemy.leaving),
+          aiState: enemy.aiState || "IDLE",
+          targetId: enemy.targetId || null,
+          targetName: enemy.targetName || null
+        }));
+      }
+      serializeProjectiles() {
+        return Array.from(this.projectiles.values()).map((projectile) => ({
+          id: projectile.id,
+          x: round2(projectile.x),
+          y: round2(projectile.y),
+          vx: round2(projectile.vx),
+          vy: round2(projectile.vy),
+          radius: projectile.radius,
+          color: projectile.color,
+          outlineColor: projectile.outlineColor
+        }));
+      }
+      snapshot() {
+        return {
+          enemies: this.serializeEnemies(),
+          projectiles: this.serializeProjectiles()
+        };
+      }
+      clear() {
+        this.enemies.clear();
+        this.projectiles.clear();
+        this.packs.clear();
+        this.spawnAcc.clear();
+      }
+    };
+    module2.exports = { EnemySystem, TinyNet };
+  }
+});
+
 // game/GameWorld.js
 var require_GameWorld = __commonJS({
   "game/GameWorld.js"(exports2, module2) {
-    var GameData = require_GameData();
+    var GameData2 = require_GameData();
+    var { EnemySystem } = require_EnemySystem();
     var GameWorld2 = class {
       constructor() {
         this.removed = /* @__PURE__ */ new Map();
-        this.removableKinds = GameData.removableIds();
+        this.removableKinds = GameData2.removableIds();
         this.drops = [];
+        this.placed = [];
+        this.placedSeq = 0;
+        this.enemySystem = new EnemySystem();
+        this.lastUpdate = 0;
+        this._disabledBroadcast = false;
       }
       isRemovable(kind) {
         return this.removableKinds.indexOf(kind) !== -1;
@@ -38082,22 +41116,207 @@ var require_GameWorld = __commonJS({
         set.add(id);
         return true;
       }
+      // Sunucu yeniden basladiginda veritabanindan gelen dunya durumunu uygular.
+      restorePersisted(state) {
+        if (!state) return;
+        this.reset();
+        for (const item of state.removed || []) {
+          if (item && item.kind && item.id) {
+            let set = this.removed.get(item.kind);
+            if (!set) {
+              set = /* @__PURE__ */ new Set();
+              this.removed.set(item.kind, set);
+            }
+            set.add(item.id);
+          }
+        }
+        this.drops = (state.drops || []).filter((drop) => drop && drop.id && drop.itemId).map((drop) => ({ ...drop }));
+        this.placed = (state.placed || []).filter((item) => item && item.id && item.itemId).map((item) => ({ ...item }));
+        this.placedSeq = Math.max(0, Math.floor(Number(state.placedSeq) || 0), this.placed.length);
+      }
+      // Oyuncunun yere koyduğu nesneyi ekler (kalıcı dünyanın parçası).
+      addPlaced(itemId, x, y) {
+        const placed = {
+          id: `pl${++this.placedSeq}`,
+          itemId,
+          x: Number(x) || 0,
+          y: Number(y) || 0,
+          at: Date.now()
+        };
+        this.placed.push(placed);
+        return placed;
+      }
+      removePlaced(id) {
+        const index = this.placed.findIndex((item) => item.id === id);
+        if (index === -1) return null;
+        return this.placed.splice(index, 1)[0];
+      }
+      // Dunya sifirlama (/reset-server): kesilen nesneler, yerdeki esyalar ve
+      // aktif dusmanlar temizlenir.
+      reset() {
+        this.removed.clear();
+        this.drops = [];
+        this.placed = [];
+        this.placedSeq = 0;
+        if (this.enemySystem && typeof this.enemySystem.clear === "function") {
+          this.enemySystem.clear();
+        }
+      }
+      // Kalicilik icin sade gorunum: { removed: [{kind,id}], drops, placed }.
+      persistenceState() {
+        const removed = [];
+        for (const [kind, ids] of this.removed) {
+          for (const id of ids) removed.push({ kind, id });
+        }
+        return {
+          removed,
+          drops: this.drops.map((drop) => ({ ...drop })),
+          placed: this.placed.map((item) => ({ ...item })),
+          placedSeq: this.placedSeq
+        };
+      }
+      // Oyun döngüsü her tick çağırır. Zaman farkı gerçek saatten hesaplanır.
+      update(io2, clock2, players2, settings) {
+        const now = Date.now();
+        const defaultTick = Number(GameData2.enemiesGlobal().tickRateMs) || 50;
+        const dt = this.lastUpdate ? now - this.lastUpdate : defaultTick;
+        this.lastUpdate = now;
+        const enabled = !settings || settings.enableEnemies !== false;
+        if (!enabled) {
+          if (!this._disabledBroadcast) {
+            this.enemySystem.clear();
+            this.enemySystem.emitState(io2, now);
+            this._disabledBroadcast = true;
+          }
+          return;
+        }
+        this._disabledBroadcast = false;
+        this.enemySystem.update(io2, clock2, players2, dt, now, settings || {});
+      }
+      // İstemciden gelen oyuncu saldırısı: sunucu mesafe/bekleme süresini doğrular.
+      playerAttack(io2, players2, socketId, data) {
+        return this.enemySystem.handlePlayerAttack(io2, players2, socketId, data);
+      }
       snapshot() {
         const removed = [];
         for (const [kind, ids] of this.removed) {
           for (const id of ids) removed.push({ kind, id });
         }
-        return { removed, drops: this.drops };
+        const enemySnapshot = this.enemySystem.snapshot();
+        return {
+          removed,
+          drops: this.drops,
+          placed: this.placed,
+          enemies: enemySnapshot.enemies,
+          projectiles: enemySnapshot.projectiles,
+          serverTime: Date.now()
+        };
       }
     };
     module2.exports = { GameWorld: GameWorld2 };
   }
 });
 
+// ../shared/timeRules.js
+var require_timeRules = __commonJS({
+  "../shared/timeRules.js"(exports2, module2) {
+    (function(root, factory) {
+      const api = factory();
+      if (typeof module2 === "object" && module2.exports) module2.exports = api;
+      if (root) root.MapexTimeRules = api;
+    })(typeof globalThis !== "undefined" ? globalThis : exports2, function() {
+      "use strict";
+      const DEFAULT_DAY_LENGTH_MS = 15 * 60 * 1e3;
+      const BLOOD_MOON_EVERY_DAYS = 5;
+      const BLOOD_MOON_NIGHT_START_HOUR = 19;
+      const BLOOD_MOON_NIGHT_END_HOUR = 5;
+      function safeDayLength(value) {
+        const n = Number(value);
+        return Number.isFinite(n) && n > 0 ? n : DEFAULT_DAY_LENGTH_MS;
+      }
+      function dayInfoAt(absoluteMs, dayLengthMs) {
+        const dayLength = safeDayLength(dayLengthMs);
+        const absolute = Math.max(0, Number(absoluteMs) || 0);
+        const dayNumber = Math.floor(absolute / dayLength) + 1;
+        const inDayMs = absolute % dayLength;
+        const hour = inDayMs / dayLength * 24;
+        const night = hour >= BLOOD_MOON_NIGHT_START_HOUR || hour < BLOOD_MOON_NIGHT_END_HOUR;
+        const bloodMoon = night && dayNumber % BLOOD_MOON_EVERY_DAYS === 0;
+        return { dayNumber, inDayMs, hour, night, bloodMoon };
+      }
+      function isBloodMoonAt(absoluteMs, dayLengthMs) {
+        return dayInfoAt(absoluteMs, dayLengthMs).bloodMoon;
+      }
+      function hash01(index, salt, seed) {
+        let h = Math.imul(index | 0, 374761393) + Math.imul(salt | 0, 668265263) + Math.imul(seed | 0, 2246822519) >>> 0;
+        h = (h ^ h >>> 13) >>> 0;
+        h = Math.imul(h, 1274126177) >>> 0;
+        return ((h ^ h >>> 16) >>> 0) / 4294967296;
+      }
+      function num(value, fallback) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+      }
+      function WeatherTimeline(cycleConfig, options = {}) {
+        this.cycle = cycleConfig || {};
+        this.seed = Number.isFinite(Number(options.seed)) ? Number(options.seed) : 1374496523;
+        this.current = null;
+      }
+      WeatherTimeline.prototype._duration = function(type, index) {
+        const cycle = this.cycle;
+        const isRain = type === "rain";
+        const lo = Math.max(0, num(isRain ? cycle.minRainMs : cycle.minClearMs, isRain ? 18e3 : 45e3));
+        const hi = Math.max(lo, num(isRain ? cycle.maxRainMs : cycle.maxClearMs, isRain ? 42e3 : 12e4));
+        const roll = hash01(index, isRain ? 41 : 17, this.seed);
+        return Math.round(lo + roll * (hi - lo));
+      };
+      WeatherTimeline.prototype._nextType = function(prev, nextIndex) {
+        if (!prev || prev.type === "rain") return "clear";
+        const chance = num(this.cycle.chanceRain, 0.45);
+        const roll = hash01(nextIndex, 97, this.seed);
+        return roll < chance ? "rain" : "clear";
+      };
+      WeatherTimeline.prototype.stateAt = function(elapsedMs) {
+        const now = Math.max(0, Number(elapsedMs) || 0);
+        if (!this.current) {
+          this.current = {
+            type: "clear",
+            since: 0,
+            until: this._duration("clear", 0),
+            index: 0
+          };
+        }
+        let guard = 0;
+        while (now >= this.current.until && guard++ < 1e4) {
+          const prev = this.current;
+          const nextIndex = prev.index + 1;
+          const type = this._nextType(prev, nextIndex);
+          const since = prev.until;
+          const until = since + this._duration(type, nextIndex);
+          this.current = { type, since, until, index: nextIndex };
+        }
+        return {
+          type: this.current.type,
+          since: this.current.since,
+          until: this.current.until
+        };
+      };
+      return {
+        DEFAULT_DAY_LENGTH_MS,
+        BLOOD_MOON_EVERY_DAYS,
+        dayInfoAt,
+        isBloodMoonAt,
+        WeatherTimeline
+      };
+    });
+  }
+});
+
 // game/GameClock.js
 var require_GameClock = __commonJS({
   "game/GameClock.js"(exports2, module2) {
-    var GameData = require_GameData();
+    var GameData2 = require_GameData();
+    var { dayInfoAt, WeatherTimeline } = require_timeRules();
     var DAY_LENGTH_MS = 15 * 60 * 1e3;
     var START_HOUR = 10;
     var SYNC_INTERVAL_MS = 5e3;
@@ -38108,6 +41327,9 @@ var require_GameClock = __commonJS({
         this.startedAt = Date.now();
         this.skipMs = 0;
         this.timer = null;
+        const weather = typeof GameData2.weatherDefs === "function" ? GameData2.weatherDefs() : null;
+        this.weatherTimeline = new WeatherTimeline(weather && weather.cycle || {}, { seed: 7919 });
+        this._timeOffsetMs = START_HOUR / 24 * DAY_LENGTH_MS;
       }
       start() {
         if (this.timer) return;
@@ -38116,8 +41338,31 @@ var require_GameClock = __commonJS({
       now() {
         return Date.now() - this.startedAt + START_HOUR / 24 * DAY_LENGTH_MS + this.skipMs;
       }
+      // Oyun içi saati HH:MM formatında döndürür.
+      getTimeString() {
+        const dayProgress = this.now() % DAY_LENGTH_MS / DAY_LENGTH_MS;
+        const totalMinutes = Math.floor(dayProgress * 24 * 60);
+        const hours = Math.floor(totalMinutes / 60);
+        const minutes = totalMinutes % 60;
+        return String(hours).padStart(2, "0") + ":" + String(minutes).padStart(2, "0");
+      }
+      weatherState() {
+        const weather = typeof GameData2.weatherDefs === "function" ? GameData2.weatherDefs() : null;
+        if (weather && weather.enabled === false) {
+          return { type: "clear", since: 0, until: 0 };
+        }
+        return this.weatherTimeline.stateAt(Math.max(0, this.now() - this._timeOffsetMs));
+      }
       state() {
-        return { serverNow: Math.floor(this.now()), dayLength: DAY_LENGTH_MS };
+        const now = this.now();
+        const info = dayInfoAt(now, DAY_LENGTH_MS);
+        return {
+          serverNow: Math.floor(now),
+          dayLength: DAY_LENGTH_MS,
+          dayNumber: info.dayNumber,
+          bloodMoon: info.bloodMoon,
+          weather: this.weatherState()
+        };
       }
       broadcast() {
         this.io.emit("timeState", this.state());
@@ -38129,16 +41374,69 @@ var require_GameClock = __commonJS({
         this.skipMs += Math.min(value, MAX_SKIP_MS);
         this.broadcast();
       }
+      // Komutla mutlak saat ayari: gun icindeki hedefe ileri dogru gider,
+      // Shift hizlandirma siniri burada uygulanmaz.
+      setTime(hour, minute) {
+        const h = Math.max(0, Math.min(23, Math.floor(Number(hour) || 0)));
+        const m = Math.max(0, Math.min(59, Math.floor(Number(minute) || 0)));
+        const current = this.now();
+        const inDay = (current % DAY_LENGTH_MS + DAY_LENGTH_MS) % DAY_LENGTH_MS;
+        const target = (h * 60 + m) / (24 * 60) * DAY_LENGTH_MS;
+        let delta = target - inDay;
+        if (delta < 0) delta += DAY_LENGTH_MS;
+        this.skipMs += delta;
+        this.broadcast();
+        return this.getTimeString();
+      }
     };
-    var PLAYER_DEFAULTS = { x: 0, y: 0, facingLeft: false, name: "Oyuncu", char: 1, anim: 0, hold: null };
+    var enemyGlobal = GameData2.enemiesGlobal() || {};
+    var combat = GameData2.combatDefs() || {};
+    var energyGlobal = combat.player && combat.player.energy || {};
+    var MAX_ENERGY = Number(energyGlobal.max) > 0 ? Number(energyGlobal.max) : 100;
+    var PLAYER_DEFAULTS = {
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      facingLeft: false,
+      name: "Oyuncu",
+      char: 1,
+      anim: 0,
+      hold: null,
+      heldItem: null,
+      health: 100,
+      maxHealth: 100,
+      invincible: false,
+      energy: MAX_ENERGY,
+      maxEnergy: MAX_ENERGY,
+      lastEnergyUseAt: 0,
+      lastAttackAt: 0,
+      viewport: {
+        width: Number(enemyGlobal.defaultViewportWidth) || 960,
+        height: Number(enemyGlobal.defaultViewportHeight) || 540
+      }
+    };
     var MAX_CHAR_ID = 18;
     var PlayerRegistry2 = class {
       constructor() {
         this.players = {};
       }
       create(socketId) {
-        this.players[socketId] = { id: socketId, ...PLAYER_DEFAULTS };
+        this.players[socketId] = {
+          id: socketId,
+          ...PLAYER_DEFAULTS,
+          viewport: { ...PLAYER_DEFAULTS.viewport }
+        };
         return this.players[socketId];
+      }
+      setViewport(socketId, value) {
+        const player = this.get(socketId);
+        if (!player || !value) return null;
+        const width = Number(value.width);
+        const height = Number(value.height);
+        if (Number.isFinite(width) && width > 0) player.viewport.width = Math.min(8e3, Math.max(320, width));
+        if (Number.isFinite(height) && height > 0) player.viewport.height = Math.min(8e3, Math.max(240, height));
+        return player;
       }
       get(socketId) {
         return this.players[socketId] || null;
@@ -38160,15 +41458,56 @@ var require_GameClock = __commonJS({
         if (char !== null && char >= 1 && char <= MAX_CHAR_ID) player.char = char;
         return player;
       }
+      setHealth(socketId, health, maxHealth) {
+        const player = this.get(socketId);
+        if (!player) return null;
+        if (Number.isFinite(maxHealth) && maxHealth > 0) player.maxHealth = Number(maxHealth);
+        if (Number.isFinite(health)) player.health = Math.max(0, Math.min(player.maxHealth, Number(health)));
+        return player;
+      }
+      setInvincible(socketId, value) {
+        const player = this.get(socketId);
+        if (!player) return null;
+        player.invincible = Boolean(value);
+        return player;
+      }
+      teleport(socketId, x, y) {
+        const player = this.get(socketId);
+        if (!player) return null;
+        const nextX = Number(x);
+        const nextY = Number(y);
+        if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) return null;
+        player.x = nextX;
+        player.y = nextY;
+        player.vx = 0;
+        player.vy = 0;
+        return player;
+      }
       move(socketId, data) {
         const player = this.get(socketId);
         if (!player || !data) return null;
-        player.x = Number(data.x) || 0;
-        player.y = Number(data.y) || 0;
+        const now = Date.now();
+        const nextX = Number(data.x) || 0;
+        const nextY = Number(data.y) || 0;
+        const elapsed = Math.max(0.016, Math.min(0.25, (now - (player.lastMoveAt || now)) / 1e3));
+        if (player.lastMoveAt) {
+          player.vx = (nextX - player.x) / elapsed;
+          player.vy = (nextY - player.y) / elapsed;
+        }
+        player.lastMoveAt = now;
+        player.x = nextX;
+        player.y = nextY;
         player.facingLeft = Boolean(data.facingLeft);
         const anim = Number(data.anim);
-        if (Number.isInteger(anim) && anim >= 0 && anim <= 2) player.anim = anim;
+        if (Number.isInteger(anim) && anim >= 0 && anim <= 5) player.anim = anim;
         if (data.hold) player.hold = this.sanitizeHold(data.hold);
+        if (data.heldItem !== void 0) {
+          player.heldItem = data.heldItem ? String(data.heldItem).slice(0, 64) : null;
+        }
+        if (data.energy !== void 0 && Number.isFinite(Number(data.energy))) {
+          const energy = Number(data.energy);
+          player.energy = Math.max(0, Math.min(player.maxEnergy, energy));
+        }
         return player;
       }
       // Kesme bilgisini güvenli aralıklara sıkıştırır (istemci verisi doğrulanır).
@@ -38185,14 +41524,88 @@ var require_GameClock = __commonJS({
         delete this.players[socketId];
       }
     };
-    module2.exports = { GameClock: GameClock2, PlayerRegistry: PlayerRegistry2, GameData };
+    module2.exports = { GameClock: GameClock2, PlayerRegistry: PlayerRegistry2, GameData: GameData2 };
+  }
+});
+
+// game/CraftingData.js
+var require_CraftingData = __commonJS({
+  "game/CraftingData.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var GameData2 = require_GameData();
+    var jsonPath = path2.join(__dirname, "..", "..", "shared", "gameplay.json");
+    var data = null;
+    function isValidRecipe(recipe) {
+      if (!recipe || typeof recipe.id !== "string" || !recipe.id) return false;
+      if (!recipe.output || typeof recipe.output.itemId !== "string") return false;
+      if (!Array.isArray(recipe.inputs) || recipe.inputs.length < 1 || recipe.inputs.length > 4) return false;
+      for (const input of recipe.inputs) {
+        if (!input || typeof input.itemId !== "string") return false;
+        if (!Number.isInteger(input.count) || input.count < 1) return false;
+        if (!GameData2.def(input.itemId)) return false;
+      }
+      if (!Number.isInteger(recipe.output.count) || recipe.output.count < 1) return false;
+      if (!GameData2.def(recipe.output.itemId)) return false;
+      return true;
+    }
+    function load() {
+      if (data) return data;
+      const root = JSON.parse(fs2.readFileSync(jsonPath, "utf8"));
+      const source = root.crafting || {};
+      const recipes2 = [];
+      const byId = /* @__PURE__ */ new Map();
+      for (const recipe of source.recipes || []) {
+        if (!isValidRecipe(recipe)) continue;
+        const entry = {
+          id: recipe.id,
+          inputs: recipe.inputs.map((input) => ({ itemId: input.itemId, count: input.count })),
+          output: { itemId: recipe.output.itemId, count: recipe.output.count }
+        };
+        recipes2.push(entry);
+        byId.set(entry.id, entry);
+      }
+      data = { source, version: source.version || 1, recipes: recipes2, byId };
+      return data;
+    }
+    function recipes() {
+      return load().recipes;
+    }
+    function getRecipe(id) {
+      return load().byId.get(id) || null;
+    }
+    function matchRecipe(slots) {
+      const norm = (slots || []).map(
+        (slot) => slot && slot.itemId ? { itemId: slot.itemId, count: Math.floor(slot.count) || 0 } : null
+      );
+      while (norm.length < 4) norm.push(null);
+      for (const recipe of recipes()) {
+        let ok = true;
+        for (let i = 0; i < 4; i++) {
+          const want = recipe.inputs[i] || null;
+          const got = norm[i];
+          if (!want && !got) continue;
+          if (!want || !got) {
+            ok = false;
+            break;
+          }
+          if (want.itemId !== got.itemId || got.count < want.count) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) return recipe;
+      }
+      return null;
+    }
+    module2.exports = { recipes, getRecipe, matchRecipe };
   }
 });
 
 // game/StatsTracker.js
 var require_StatsTracker = __commonJS({
   "game/StatsTracker.js"(exports2, module2) {
-    var GameData = require_GameData();
+    var GameData2 = require_GameData();
     var StatsTracker = class {
       constructor() {
         this.trackerOf = /* @__PURE__ */ new Map();
@@ -38204,13 +41617,13 @@ var require_StatsTracker = __commonJS({
         const id = String(trackerId);
         this.playerOf.set(socketId, id);
         this.trackerOf.set(id, socketId);
-        if (!this.values.has(id)) this.values.set(id, GameData.emptyStats());
+        if (!this.values.has(id)) this.values.set(id, GameData2.emptyStats());
       }
       idOf(socketId) {
         return this.playerOf.get(socketId) || null;
       }
       get(trackerId) {
-        return this.values.get(trackerId) || GameData.emptyStats();
+        return this.values.get(trackerId) || GameData2.emptyStats();
       }
       disconnect(socketId) {
         const id = this.playerOf.get(socketId);
@@ -38244,7 +41657,8 @@ var require_StatsTracker = __commonJS({
 // game/InventoryStore.js
 var require_InventoryStore = __commonJS({
   "game/InventoryStore.js"(exports2, module2) {
-    var GameData = require_GameData();
+    var GameData2 = require_GameData();
+    var CraftingData = require_CraftingData();
     var StatsTracker = require_StatsTracker().StatsTracker;
     var MAX_DROPS = 200;
     var InventoryStore2 = class {
@@ -38258,10 +41672,24 @@ var require_InventoryStore = __commonJS({
         if (!trackerId) return null;
         let inv = this.byTracker.get(trackerId);
         if (!inv) {
-          inv = GameData.emptyInventory();
+          inv = GameData2.emptyInventory();
           this.byTracker.set(trackerId, inv);
         }
         return inv;
+      }
+      // Kayitli oyuncunun veritabanindaki esyalarini (yalnizca bu oturumda henuz
+      // envanteri yoksa) bellekteki envantere geri yukler.
+      loadItems(trackerId, items) {
+        if (!trackerId || this.byTracker.has(trackerId)) return false;
+        const inv = this.of(trackerId);
+        let loaded = false;
+        for (const item of items || []) {
+          if (!item || !GameData2.isDefinedItem(item.itemId)) continue;
+          const count = Math.max(1, Math.floor(Number(item.count) || 1));
+          const result = GameData2.addToInventory(inv, item.itemId, count);
+          if (result.added > 0) loaded = true;
+        }
+        return loaded;
       }
       snapshot(trackerId) {
         const inv = this.of(trackerId);
@@ -38275,22 +41703,32 @@ var require_InventoryStore = __commonJS({
       // Hangi kaynağın hangi sayacı artırdığı JSON'daki "stats" alanından gelir.
       pick(socketId, itemId) {
         const trackerId = this.stats.idOf(socketId);
-        if (!trackerId || !GameData.isKnownItem(itemId)) return null;
-        const result = GameData.addToInventory(this.of(trackerId), itemId, 1);
-        if (result.added === 0) return this.snapshot(trackerId);
-        this._creditResource(trackerId, itemId, result.added);
-        return this.snapshot(trackerId);
+        if (!trackerId || !GameData2.isKnownItem(itemId)) return null;
+        const result = GameData2.addToInventory(this.of(trackerId), itemId, 1);
+        if (result.added > 0) this._creditResource(trackerId, itemId, result.added);
+        return { snapshot: this.snapshot(trackerId), added: result.added };
+      }
+      // Komutla eşya verme: hedefin envanterine ekler ve güncel snapshot döndürür.
+      give(socketId, itemId, count = 1) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !GameData2.isDefinedItem(itemId)) return null;
+        const requested = Math.max(1, Math.floor(Number(count) || 1));
+        const result = GameData2.addToInventory(this.of(trackerId), itemId, requested);
+        if (result.added > 0) {
+          this._creditResource(trackerId, itemId, result.added);
+        }
+        return { added: result.added, requested, snapshot: this.snapshot(trackerId) };
       }
       // Toplanan kaynağa bağlı sayaçları artırır (tanım yoksa hiçbir şey yapmaz).
       _creditResource(trackerId, itemId, amount) {
-        for (const stat of GameData.statsForResource(itemId)) {
+        for (const stat of GameData2.statsForResource(itemId)) {
           this.stats.applyDelta(trackerId, stat.id, amount);
         }
       }
       // Kırılan nesneye bağlı sayaçları artırır: kesilen ağaç ve kesilen kütük
       // aynı eşyayı (odun) verse de ayrı sayaçlarda sayılır (JSON'daki "source").
       _creditSource(trackerId, kind, amount = 1) {
-        for (const stat of GameData.statsForSource(kind)) {
+        for (const stat of GameData2.statsForSource(kind)) {
           this.stats.applyDelta(trackerId, stat.id, amount);
         }
       }
@@ -38302,7 +41740,7 @@ var require_InventoryStore = __commonJS({
         if (!trackerId) return null;
         const ox = Number(x) || 0;
         const oy = Number(y) || 0;
-        const def = GameData.def(kind);
+        const def = GameData2.def(kind);
         const drop = def && def.drop;
         const drops = [];
         if (drop) {
@@ -38311,18 +41749,35 @@ var require_InventoryStore = __commonJS({
           const count = min + Math.floor(Math.random() * (max - min + 1));
           for (let i = 0; i < count; i++) drops.push(this._pushDrop(drop.itemId, ox, oy));
         }
+        if (def && Array.isArray(def.loot) && def.loot.length) {
+          drops.push(...this.dropLoot(ox, oy, def.loot));
+        }
         const removed = this.gameWorld.remove(kind, id);
         if (!removed && drops.length === 0) return null;
         if (removed) this._creditSource(trackerId, kind, 1);
-        return { drops };
+        return { drops, removed, kind };
+      }
+      // Düşman ödülü: shared/creatures.json'daki "loot" listesine göre yere eşya serper.
+      dropLoot(x, y, lootList) {
+        const drops = [];
+        for (const loot of lootList || []) {
+          if (!loot || !GameData2.isDefinedItem(loot.itemId)) continue;
+          const min = Math.max(1, Math.floor(Number(loot.count) || 1));
+          const max = Math.max(min, Math.floor(Number(loot.countMax) || min));
+          const count = min + Math.floor(Math.random() * (max - min + 1));
+          for (let i = 0; i < count; i++) {
+            drops.push(this._pushDrop(loot.itemId, x, y));
+          }
+        }
+        return drops;
       }
       // Yere eşya bırakma: envanterden düşer, dünya drop listesine eklenir.
       breakdown(socketId, itemId, n, x, y) {
         const trackerId = this.stats.idOf(socketId);
-        if (!trackerId || !GameData.isKnownItem(itemId)) return null;
+        if (!trackerId || !GameData2.isKnownItem(itemId)) return null;
         const requested = Math.max(0, Math.min(99, Math.floor(Number(n) || 0)));
         if (requested === 0) return this.snapshot(trackerId);
-        const result = GameData.removeFromInventory(this.of(trackerId), itemId, requested);
+        const result = GameData2.removeFromInventory(this.of(trackerId), itemId, requested);
         if (result.removed === 0) return this.snapshot(trackerId);
         const drops = [];
         for (let i = 0; i < result.removed; i++) {
@@ -38336,19 +41791,316 @@ var require_InventoryStore = __commonJS({
         while (this.gameWorld.drops.length > MAX_DROPS) this.gameWorld.drops.shift();
         return drop;
       }
-      // Yerdeki eşyayı al: dünyadan silinir, envantere girer.
-      takeDrop(socketId, dropId) {
+      // Ölüm: envanterdeki her yığının yarısı yere düşer, kalan yarısı kaybolur.
+      // Tek adetli (tek sayı) yığınlarda artan 1 eşya %50 düşer, %50 yok olur.
+      dropOnDeath(socketId, x, y) {
         const trackerId = this.stats.idOf(socketId);
         if (!trackerId) return null;
-        const index = this.gameWorld.drops.findIndex((d) => d.id === dropId);
-        if (index === -1) return null;
-        const drop = this.gameWorld.drops.splice(index, 1)[0];
-        const result = GameData.addToInventory(this.of(trackerId), drop.itemId, 1);
-        if (result.added === 0) {
-          this.gameWorld.drops.splice(index, 0, drop);
-          return this.snapshot(trackerId);
+        const inv = this.of(trackerId);
+        const drops = [];
+        const px = Number(x) || 0;
+        const py = Number(y) || 0;
+        for (let i = 0; i < inv.slots.length; i++) {
+          const slot = inv.slots[i];
+          if (!slot || !slot.itemId || slot.count <= 0) continue;
+          const count = Math.floor(slot.count);
+          let dropCount = Math.floor(count / 2);
+          if (count % 2 === 1 && Math.random() < 0.5) dropCount += 1;
+          inv.slots[i] = null;
+          for (let n = 0; n < dropCount; n++) {
+            drops.push(this._pushDrop(slot.itemId, px, py));
+          }
         }
-        this._creditResource(trackerId, drop.itemId, result.added);
+        return { drops, snapshot: this.snapshot(trackerId) };
+      }
+      // Tüketilebilir eşya (ör. çilek): envanterden 1 adet düşer, tanımdaki
+      // "consume" bloğundaki can/enerji kazancı çağıran tarafından uygulanır.
+      consume(socketId, itemId) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !GameData2.isDefinedItem(itemId)) return null;
+        const def = GameData2.def(itemId);
+        if (!def || !def.consume) return null;
+        const inv = this.of(trackerId);
+        const result = GameData2.removeFromInventory(inv, itemId, 1);
+        if (result.removed < 1) return null;
+        return { itemId, consume: def.consume, snapshot: this.snapshot(trackerId) };
+      }
+      // Balık tutma: olta envanterde olmalı; gameplay.json fishing havuzundan ağırlıklı
+      // rastgele bir av seçilip envantere eklenir.
+      fish(socketId, defs) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId) return null;
+        const inv = this.of(trackerId);
+        const cfg = defs || {};
+        const requires = cfg.requiresItem;
+        if (requires && !inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0)) {
+          return null;
+        }
+        const pool = (cfg.pool || []).filter((entry) => entry && entry.itemId && GameData2.isDefinedItem(entry.itemId) && Number(entry.weight) > 0);
+        const total = pool.reduce((sum, entry) => sum + Number(entry.weight), 0);
+        if (!pool.length || total <= 0) return null;
+        let roll = Math.random() * total;
+        let chosen = pool[pool.length - 1];
+        for (const entry of pool) {
+          roll -= Number(entry.weight);
+          if (roll < 0) {
+            chosen = entry;
+            break;
+          }
+        }
+        const count = Math.max(1, Math.floor(Number(chosen.count) || 1));
+        const added = GameData2.addToInventory(inv, chosen.itemId, count);
+        if (added.added <= 0) return null;
+        return { itemId: chosen.itemId, count: added.added, snapshot: this.snapshot(trackerId) };
+      }
+      // Envanterden belirtilen adette eşya çıkarır (dükkana satış vb.).
+      // Yığınlar sırayla eksiltilir; yetersizse hiçbir şey değiştirilmez.
+      removeItem(socketId, itemId, count = 1) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !GameData2.isDefinedItem(itemId)) return null;
+        const inv = this.of(trackerId);
+        if (!inv) return null;
+        const want = Math.max(1, Math.floor(Number(count) || 1));
+        let have = 0;
+        for (const slot of inv.slots) {
+          if (slot && slot.itemId === itemId && slot.count > 0) have += slot.count;
+        }
+        if (have < want) return null;
+        let remaining = want;
+        for (let i = 0; i < inv.slots.length && remaining > 0; i++) {
+          const slot = inv.slots[i];
+          if (!slot || slot.itemId !== itemId || slot.count <= 0) continue;
+          const take = Math.min(remaining, slot.count);
+          slot.count -= take;
+          remaining -= take;
+          if (slot.count <= 0) inv.slots[i] = null;
+        }
+        return { removed: want, snapshot: this.snapshot(trackerId) };
+      }
+      // Envanteri sıralar: türe, sonra tanım adına göre; boşluklar sona.
+      sortInventory(socketId) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId) return null;
+        const inv = this.of(trackerId);
+        const rankOf = (slot) => {
+          const def = GameData2.def(slot.itemId) || {};
+          const kindOrder = { resource: 0, harvestable: 1, obstacle: 2, decor: 3 };
+          const kindRank = Object.prototype.hasOwnProperty.call(kindOrder, def.kind) ? kindOrder[def.kind] : 4;
+          return { kindRank, name: String(def.name || slot.itemId || "") };
+        };
+        const filled = inv.slots.filter((slot) => slot && slot.itemId && slot.count > 0);
+        filled.sort((a, b) => {
+          const ra = rankOf(a);
+          const rb = rankOf(b);
+          if (ra.kindRank !== rb.kindRank) return ra.kindRank - rb.kindRank;
+          const byName = ra.name.localeCompare(rb.name, "tr");
+          if (byName !== 0) return byName;
+          return (b.count || 0) - (a.count || 0);
+        });
+        inv.slots = inv.slots.map((_, index) => filled[index] || null);
+        return this.snapshot(trackerId);
+      }
+      // Sandık benzeri depolama: envanterdeki bir yığını sandığa taşır.
+      chestStore(socketId, chest, slotIndex) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !chest || !Array.isArray(chest.items)) return null;
+        const index = Math.floor(Number(slotIndex));
+        const inv = this.of(trackerId);
+        if (!Number.isInteger(index) || index < 0 || index >= inv.slots.length) return null;
+        const slot = inv.slots[index];
+        if (!slot || !slot.itemId || slot.count <= 0) return null;
+        const result = GameData2.addToInventory({ slots: chest.items }, slot.itemId, slot.count);
+        if (result.added <= 0) return null;
+        const remaining = slot.count - result.added;
+        if (remaining > 0) slot.count = remaining;
+        else inv.slots[index] = null;
+        return { slots: chest.items, snapshot: this.snapshot(trackerId) };
+      }
+      // Sandıktaki bir yığını envantere geri alır.
+      chestTake(socketId, chest, slotIndex) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !chest || !Array.isArray(chest.items)) return null;
+        const index = Math.floor(Number(slotIndex));
+        if (!Number.isInteger(index) || index < 0 || index >= chest.items.length) return null;
+        const slot = chest.items[index];
+        if (!slot || !slot.itemId || slot.count <= 0) return null;
+        const inv = this.of(trackerId);
+        const result = GameData2.addToInventory(inv, slot.itemId, slot.count);
+        if (result.added <= 0) return null;
+        const remaining = slot.count - result.added;
+        if (remaining > 0) slot.count = remaining;
+        else chest.items[index] = null;
+        return { slots: chest.items, snapshot: this.snapshot(trackerId) };
+      }
+      // Yere nesne koyma (ör. kamp ateşi): envanterden 1 adet düşer, dünyaya eklenir.
+      placeItem(socketId, itemId, x, y) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !GameData2.isDefinedItem(itemId)) return null;
+        const def = GameData2.def(itemId);
+        if (!def || !def.placeable) return null;
+        if (!this.gameWorld || typeof this.gameWorld.addPlaced !== "function") return null;
+        const inv = this.of(trackerId);
+        const result = GameData2.removeFromInventory(inv, itemId, 1);
+        if (result.removed < 1) return null;
+        const placed = this.gameWorld.addPlaced(itemId, x, y);
+        return { placed, snapshot: this.snapshot(trackerId) };
+      }
+      // Yere konan nesneyi geri al: dünyadan silinir, envantere döner.
+      removePlaced(socketId, id) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !this.gameWorld || typeof this.gameWorld.removePlaced !== "function") return null;
+        const index = this.gameWorld.placed.findIndex((item) => item.id === id);
+        if (index === -1) return null;
+        const placed = this.gameWorld.placed[index];
+        const inv = this.of(trackerId);
+        const addResult = GameData2.addToInventory(inv, placed.itemId, 1);
+        if (addResult.added < 1) return { full: true, snapshot: this.snapshot(trackerId) };
+        this.gameWorld.placed.splice(index, 1);
+        return { placed, snapshot: this.snapshot(trackerId) };
+      }
+      restoreDropSeq(seq) {
+        const value = Math.max(0, Math.floor(Number(seq) || 0));
+        if (value > this.dropSeq) this.dropSeq = value;
+      }
+      resetDrops() {
+        this.dropSeq = 0;
+      }
+      // Yerdeki aynı türden eşyaları ATOMİK olarak toplar: hepsi envantere
+      // sığmıyorsa hiçbiri alınmaz (envanter ve yerdeki eşyalar değişmez).
+      // Başarıda { snapshot, removedIds, itemId, count } döner.
+      takeDrops(socketId, dropIds) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || !Array.isArray(dropIds)) return null;
+        const uniqueIds = [];
+        const seen = /* @__PURE__ */ new Set();
+        for (const id of dropIds) {
+          if (typeof id !== "string" || seen.has(id)) continue;
+          seen.add(id);
+          uniqueIds.push(id);
+        }
+        if (!uniqueIds.length) return null;
+        const drops = this.gameWorld.drops || [];
+        const found = [];
+        for (const id of uniqueIds) {
+          const drop = drops.find((d) => d && d.id === id);
+          if (drop) found.push(drop);
+        }
+        if (!found.length) return null;
+        const itemId = found[0].itemId;
+        const matching = found.filter((d) => d.itemId === itemId);
+        if (!matching.length) return null;
+        const total = matching.length;
+        const inv = this.of(trackerId);
+        const previewSlots = inv.slots.map((slot) => slot ? { ...slot } : null);
+        const added = GameData2.addToInventory({ slots: previewSlots }, itemId, total);
+        if (added.added < total) {
+          return {
+            snapshot: this.snapshot(trackerId),
+            removedIds: [],
+            itemId,
+            count: 0,
+            full: true
+          };
+        }
+        inv.slots = previewSlots;
+        const removeSet = new Set(matching.map((d) => d.id));
+        const removedIds = matching.map((d) => d.id);
+        for (let i = this.gameWorld.drops.length - 1; i >= 0; i--) {
+          if (removeSet.has(this.gameWorld.drops[i].id)) this.gameWorld.drops.splice(i, 1);
+        }
+        this._creditResource(trackerId, itemId, total);
+        return {
+          snapshot: this.snapshot(trackerId),
+          removedIds,
+          itemId,
+          count: total,
+          full: false
+        };
+      }
+      // Geriye uyumlu tek çağrı: varsayılan olarak aynı türden tüm yerdeki
+      // eşyaları toplar; options.ids veya options.range ile sınırlanabilir.
+      takeDrop(socketId, dropId, options = {}) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId) return null;
+        if (typeof dropId !== "string") return null;
+        const drops = this.gameWorld.drops || [];
+        const target = drops.find((d) => d && d.id === dropId);
+        if (!target) return null;
+        let ids;
+        if (Array.isArray(options)) {
+          ids = options;
+        } else if (options && Array.isArray(options.ids)) {
+          ids = options.ids;
+        } else {
+          const hasRange = options && Number.isFinite(Number(options.range)) && Number(options.range) > 0;
+          const range = hasRange ? Number(options.range) : Infinity;
+          ids = drops.filter((d) => d && d.itemId === target.itemId && (d.id === dropId || range === Infinity || Math.hypot(
+            (Number(d.x) || 0) - (Number(target.x) || 0),
+            (Number(d.y) || 0) - (Number(target.y) || 0)
+          ) <= range)).map((d) => d.id);
+        }
+        const result = this.takeDrops(socketId, ids);
+        if (!result) return null;
+        const snapshot = result.snapshot;
+        snapshot.removedIds = result.removedIds;
+        snapshot.collectedItemId = result.itemId;
+        snapshot.collectedCount = result.count;
+        snapshot.full = Boolean(result.full);
+        return snapshot;
+      }
+      // Üretim: istemci tarif kimliği + slot içeriğini gönderir, sunucu doğrular.
+      // Tarif eşleşmezse, girdi yetersizse veya çıktı sığmazsa üretim yapılmaz.
+      craft(socketId, recipeId, slots) {
+        const trackerId = this.stats.idOf(socketId);
+        if (!trackerId || typeof recipeId !== "string") return null;
+        const recipe = CraftingData.getRecipe(recipeId);
+        if (!recipe) return null;
+        const norm = (slots || []).map(
+          (slot) => slot && slot.itemId ? { itemId: slot.itemId, count: Math.floor(slot.count) || 0 } : null
+        );
+        while (norm.length < 4) norm.push(null);
+        let matched = true;
+        for (let i = 0; i < 4; i++) {
+          const want = recipe.inputs[i] || null;
+          const got = norm[i];
+          if (!want && !got) continue;
+          if (!want || !got) {
+            matched = false;
+            break;
+          }
+          if (want.itemId !== got.itemId || got.count < want.count) {
+            matched = false;
+            break;
+          }
+        }
+        if (!matched) return null;
+        const inv = this.of(trackerId);
+        for (const input of recipe.inputs) {
+          let total = 0;
+          for (const slot of inv.slots) {
+            if (slot && slot.itemId === input.itemId) total += slot.count;
+          }
+          if (total < input.count) return null;
+        }
+        const removed = [];
+        for (const input of recipe.inputs) {
+          const result = GameData2.removeFromInventory(inv, input.itemId, input.count);
+          removed.push({ itemId: input.itemId, count: result.removed });
+          if (result.removed < input.count) {
+            for (const back of removed) {
+              if (back.count > 0) GameData2.addToInventory(inv, back.itemId, back.count);
+            }
+            return null;
+          }
+        }
+        const outResult = GameData2.addToInventory(inv, recipe.output.itemId, recipe.output.count);
+        if (outResult.added < recipe.output.count) {
+          if (outResult.added > 0) GameData2.removeFromInventory(inv, recipe.output.itemId, outResult.added);
+          for (const back of removed) {
+            if (back.count > 0) GameData2.addToInventory(inv, back.itemId, back.count);
+          }
+          return null;
+        }
         return this.snapshot(trackerId);
       }
       disconnect(socketId) {
@@ -38407,6 +42159,568 @@ var require_ChatStore = __commonJS({
       }
     };
     module2.exports = { ChatStore, MAX_TEXT, MAX_NAME, HISTORY_SIZE, MIN_INTERVAL_MS };
+  }
+});
+
+// game/AdminStore.js
+var require_AdminStore = __commonJS({
+  "game/AdminStore.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var DEFAULT_FILE = path2.join(__dirname, "..", "..", "shared", "adminSettings.json");
+    function normalizeName(value) {
+      let text2 = String(value || "").trim();
+      try {
+        text2 = text2.toLocaleLowerCase("tr-TR");
+      } catch (error) {
+        text2 = text2.toLowerCase();
+      }
+      return text2;
+    }
+    function readNames(list) {
+      const set = /* @__PURE__ */ new Set();
+      if (!Array.isArray(list)) return set;
+      for (const value of list) {
+        const key = normalizeName(value);
+        if (key) set.add(key);
+      }
+      return set;
+    }
+    var AdminStore2 = class {
+      constructor(filePath) {
+        this.filePath = filePath || process.env.MAPEX_ADMIN_FILE || DEFAULT_FILE;
+        this.admins = /* @__PURE__ */ new Set();
+        this.blocked = /* @__PURE__ */ new Set();
+        this.mtimeMs = -1;
+        this._sync();
+      }
+      _sync() {
+        let stat;
+        try {
+          stat = fs2.statSync(this.filePath);
+        } catch (error) {
+          stat = null;
+        }
+        const mtime = stat ? stat.mtimeMs : 0;
+        if (mtime === this.mtimeMs && stat) return;
+        this.mtimeMs = mtime;
+        try {
+          const parsed = JSON.parse(fs2.readFileSync(this.filePath, "utf8"));
+          this.admins = readNames(parsed.admins);
+          this.blocked = readNames(parsed.blocked);
+        } catch (error) {
+          this.admins = /* @__PURE__ */ new Set();
+          this.blocked = /* @__PURE__ */ new Set();
+        }
+      }
+      _save() {
+        const payload = {
+          admins: Array.from(this.admins),
+          blocked: Array.from(this.blocked)
+        };
+        try {
+          fs2.mkdirSync(path2.dirname(this.filePath), { recursive: true });
+          fs2.writeFileSync(this.filePath, JSON.stringify(payload, null, 2) + "\n", "utf8");
+          const stat = fs2.statSync(this.filePath);
+          this.mtimeMs = stat.mtimeMs;
+        } catch (error) {
+          console.warn("[AdminStore] adminSettings.json yazilamadi:", error.message);
+        }
+      }
+      isBlocked(name) {
+        this._sync();
+        return Boolean(name) && this.blocked.has(normalizeName(name));
+      }
+      isAdmin(name) {
+        this._sync();
+        if (!name) return false;
+        const key = normalizeName(name);
+        return this.admins.has(key) && !this.blocked.has(key);
+      }
+      toggle(name) {
+        this._sync();
+        const key = normalizeName(name);
+        if (!key) return false;
+        let next;
+        if (this.admins.has(key)) {
+          this.admins.delete(key);
+          next = false;
+        } else {
+          this.admins.add(key);
+          next = true;
+        }
+        this._save();
+        return next;
+      }
+      // /reset-server: yetki ve engelli listelerini tamamen temizler.
+      reset() {
+        this.admins = /* @__PURE__ */ new Set();
+        this.blocked = /* @__PURE__ */ new Set();
+        this._save();
+      }
+      adminNames() {
+        this._sync();
+        return Array.from(this.admins);
+      }
+      blockedNames() {
+        this._sync();
+        return Array.from(this.blocked);
+      }
+    };
+    module2.exports = { AdminStore: AdminStore2, normalizeName };
+  }
+});
+
+// game/DebugCommands.js
+var require_DebugCommands = __commonJS({
+  "game/DebugCommands.js"(exports2, module2) {
+    var path2 = require("path");
+    var { pathToFileURL } = require("url");
+    var GameData2 = require_GameData();
+    var { AdminStore: AdminStore2 } = require_AdminStore();
+    var sharedPromise = null;
+    function loadShared() {
+      if (!sharedPromise) {
+        const file = path2.join(__dirname, "..", "..", "shared", "commands.js");
+        sharedPromise = import(pathToFileURL(file).href);
+      }
+      return sharedPromise;
+    }
+    function isCommand(text2) {
+      return String(text2 || "").trim().startsWith("/");
+    }
+    function normalizeName(value) {
+      let text2 = String(value || "").trim();
+      try {
+        text2 = text2.toLocaleLowerCase("tr-TR");
+      } catch (error) {
+        text2 = text2.toLowerCase();
+      }
+      return text2;
+    }
+    function findPlayerByName(players2, name) {
+      if (!players2) return null;
+      const wanted = normalizeName(name);
+      if (!wanted) return null;
+      const all = players2.all ? players2.all() : players2;
+      const list = Object.entries(all || {});
+      for (const [id, player] of list) {
+        if (normalizeName(player.name) === wanted) return { id, player };
+      }
+      for (const [id, player] of list) {
+        if (normalizeName(player.name).startsWith(wanted)) return { id, player };
+      }
+      return null;
+    }
+    var RESET_CONFIRM_WINDOW_MS = 15e3;
+    var resetRequestedAt = 0;
+    function tileSize() {
+      const size = Number(GameData2.data && GameData2.data.tileSize);
+      return Number.isFinite(size) && size > 0 ? size : 32;
+    }
+    function issuerOf(ctx) {
+      if (!ctx || !ctx.socket || !ctx.players) return null;
+      const player = ctx.players.get(ctx.socket.id);
+      return player ? { id: ctx.socket.id, player } : null;
+    }
+    function resolveTarget(ctx, targetName) {
+      if (targetName) {
+        const found = findPlayerByName(ctx.players, targetName);
+        if (!found) return { error: `"${targetName}" adli oyuncu bulunamadi.` };
+        return found;
+      }
+      const issuer = issuerOf(ctx);
+      if (!issuer) return { error: "Oyuncu bulunamadi." };
+      return issuer;
+    }
+    function fail(reply) {
+      return { ok: false, reply, broadcast: null };
+    }
+    var ADMIN_DENIED = "Y\xF6netici olmayanlar i\xE7in bu komut engellendi.";
+    var defaultAdminStore = null;
+    function adminStoreOf(ctx) {
+      if (ctx && ctx.adminStore) return ctx.adminStore;
+      if (!defaultAdminStore) defaultAdminStore = new AdminStore2();
+      return defaultAdminStore;
+    }
+    function requiresAdmin(parsed) {
+      if (parsed.context !== "client") return false;
+      if (parsed.name === "time" && parsed.action === "get") return false;
+      if (parsed.name === "help") return false;
+      if (parsed.name === "time") return true;
+      return ADMIN_COMMANDS.has(parsed.name);
+    }
+    var ADMIN_COMMANDS = /* @__PURE__ */ new Set(["hitbox", "grid", "ray", "ai", "hp", "heal", "invincible", "give", "tp", "spawn"]);
+    var DEBUG_LABELS = {
+      hitbox: "Hitboxlar",
+      grid: "Chunk izgarasi",
+      ray: "Isin cizgileri",
+      ai: "AI durum etiketleri"
+    };
+    function debugStateData(ctx) {
+      const state = ctx.debugState || {};
+      return {
+        hitbox: Boolean(state.hitbox),
+        grid: Boolean(state.grid),
+        ray: Boolean(state.ray),
+        ai: Boolean(state.ai)
+      };
+    }
+    var HANDLERS = {
+      help: async (ctx, parsed, shared) => ({
+        ok: true,
+        reply: shared.helpText(parsed.context),
+        broadcast: null
+      }),
+      op: async (ctx, parsed) => {
+        if (parsed.context !== "server") return fail("Bilinmeyen komut: /op");
+        const name = String(parsed.targetName || "").trim();
+        if (!name) return fail("Kullanici adi gerekli.");
+        const store2 = adminStoreOf(ctx);
+        if (store2.isBlocked(name)) {
+          return fail(`"${name}" engellenmis kullanicilar listesinde; op verilemez.`);
+        }
+        const next = store2.toggle(name);
+        return {
+          ok: true,
+          reply: `"${name}" yonetici yetkisi ${next ? "acildi" : "kapatildi"}.`,
+          broadcast: null
+        };
+      },
+      exit: async (ctx, parsed) => {
+        if (parsed.context !== "server") return fail("Bilinmeyen komut: /exit");
+        return { ok: true, exit: true, reply: "Sunucu kapatiliyor...", broadcast: null };
+      },
+      hitbox: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+      grid: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+      ray: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+      ai: async (ctx, parsed, shared, name) => toggleDebug(ctx, parsed, name),
+      time: async (ctx, parsed, shared) => {
+        const clock2 = ctx.clock;
+        if (!clock2) return fail("Oyun saati bulunamadi.");
+        const state = clock2.state ? clock2.state() : {};
+        const dayLength = Number(state.dayLength) || 15 * 60 * 1e3;
+        if (parsed.action === "get") {
+          const parts = shared.clockPartsFromMs(clock2.now(), dayLength);
+          return {
+            ok: true,
+            reply: `Saat: ${parts.text} (${shared.timePeriod(parts.hour)}).`,
+            broadcast: null
+          };
+        }
+        clock2.setTime(parsed.hour, parsed.minute);
+        const text2 = shared.formatClock(parsed.hour, parsed.minute);
+        return {
+          ok: true,
+          reply: `Saat ${text2} (${shared.timePeriod(parsed.hour)}) olarak ayarlandi.`,
+          broadcast: null
+        };
+      },
+      hp: async (ctx, parsed, shared) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const player = resolved.player;
+        if (parsed.amount === null) {
+          const health = Math.ceil(Number(player.health) || 0);
+          return {
+            ok: true,
+            reply: `${player.name} cani: ${health}/${player.maxHealth}.`,
+            broadcast: null
+          };
+        }
+        const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+        const clamped = Math.max(0, Math.min(max, Math.floor(parsed.amount)));
+        ctx.players.setHealth(resolved.id, clamped, max);
+        return {
+          ok: true,
+          reply: `${player.name} cani ${clamped} yapildi.`,
+          broadcast: {
+            event: "playerHealthUpdate",
+            data: { id: resolved.id, health: clamped, maxHealth: max }
+          }
+        };
+      },
+      heal: async (ctx, parsed) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const player = resolved.player;
+        const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+        ctx.players.setHealth(resolved.id, max, max);
+        return {
+          ok: true,
+          reply: `${player.name} cani dolduruldu (${max}/${max}).`,
+          broadcast: {
+            event: "playerHealthUpdate",
+            data: { id: resolved.id, health: max, maxHealth: max }
+          }
+        };
+      },
+      invincible: async (ctx, parsed) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const player = resolved.player;
+        const current = Boolean(player.invincible);
+        const next = parsed.mode === null ? !current : Boolean(parsed.mode);
+        ctx.players.setInvincible(resolved.id, next);
+        return {
+          ok: true,
+          reply: `${player.name} dokunulmazligi ${next ? "acildi" : "kapatildi"}.`,
+          broadcast: {
+            event: "playerInvincibleUpdate",
+            data: { id: resolved.id, invincible: next }
+          }
+        };
+      },
+      give: async (ctx, parsed, shared) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const itemId = String(parsed.itemId || "").trim();
+        if (!GameData2.isDefinedItem(itemId)) {
+          return fail(shared.usageError("give", parsed.context, `Bilinmeyen esya: ${itemId}.`));
+        }
+        const result = ctx.store.give(resolved.id, itemId, parsed.count);
+        if (!result) return fail(`${resolved.player.name} envanteri bulunamadi.`);
+        if (result.added > 0) {
+          if (typeof ctx.persistGrant === "function") {
+            void ctx.persistGrant(resolved.id, itemId, result.added, result.snapshot);
+          }
+          if (ctx.io && typeof ctx.io.to === "function") {
+            ctx.io.to(resolved.id).emit("inventoryState", result.snapshot);
+          }
+          const reply = result.added < parsed.count ? `${resolved.player.name} envanterine ${itemId} x${result.added} eklendi (istenen ${parsed.count}, envanter siniri).` : `${resolved.player.name} envanterine ${itemId} x${result.added} eklendi.`;
+          return { ok: true, reply, broadcast: null };
+        }
+        return fail(`${resolved.player.name} envanteri dolu; ${itemId} eklenemedi.`);
+      },
+      tp: async (ctx, parsed, shared) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const target = resolved.player;
+        const size = tileSize();
+        let x;
+        let y;
+        if (parsed.mode === "coords") {
+          const world2 = shared.tileToWorld(parsed.x, parsed.y, size);
+          x = world2.x;
+          y = world2.y;
+        } else {
+          const dest = findPlayerByName(ctx.players, parsed.destName);
+          if (!dest) return fail(`"${parsed.destName}" adli oyuncu bulunamadi.`);
+          x = (Number(dest.player.x) || 0) + shared.TELEPORT_BESIDE_OFFSET;
+          y = Number(dest.player.y) || 0;
+        }
+        ctx.players.teleport(resolved.id, x, y);
+        const tile = shared.worldToTile(x, y, size);
+        return {
+          ok: true,
+          reply: `${target.name} isinlandi: (${tile.x}, ${tile.y}).`,
+          broadcast: {
+            event: "playerTeleport",
+            data: { id: resolved.id, x, y }
+          }
+        };
+      },
+      who: async (ctx) => {
+        const all = ctx.players && ctx.players.all ? ctx.players.all() : {};
+        const names = Object.values(all || {}).map((player) => player.name).filter(Boolean);
+        if (!names.length) return { ok: true, reply: "Cevrimici oyuncu yok.", broadcast: null };
+        return {
+          ok: true,
+          reply: `Cevrimici oyuncular (${names.length}): ${names.join(", ")}`,
+          broadcast: null
+        };
+      },
+      where: async (ctx, parsed, shared) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const player = resolved.player;
+        const tile = shared.worldToTile(Number(player.x) || 0, Number(player.y) || 0, tileSize());
+        return {
+          ok: true,
+          reply: `${player.name} konumu: (${tile.x}, ${tile.y}).`,
+          broadcast: null
+        };
+      },
+      stats: async (ctx, parsed) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const player = resolved.player;
+        const trackerId = ctx.store && ctx.store.stats ? ctx.store.stats.idOf(resolved.id) : null;
+        const data = trackerId ? ctx.store.stats.get(trackerId) : {};
+        const defs = GameData2.data.stats || [];
+        const parts = defs.map((stat) => `${stat.label}: ${Number(data[stat.id]) || 0}`);
+        const achievementDefs = (GameData2.achievementsDefs() || {}).achievements || [];
+        const unlocked = ctx.achievements && typeof ctx.achievements.unlockedOf === "function" ? ctx.achievements.unlockedOf(resolved.id).length : 0;
+        parts.push(`Basarim: ${unlocked}/${achievementDefs.length}`);
+        return {
+          ok: true,
+          reply: `${player.name} istatistikleri: ${parts.join(", ")}.`,
+          broadcast: null
+        };
+      },
+      achievements: async (ctx, parsed) => {
+        const resolved = resolveTarget(ctx, parsed.targetName);
+        if (resolved.error) return fail(resolved.error);
+        const player = resolved.player;
+        const defs = (GameData2.achievementsDefs() || {}).achievements || [];
+        const unlocked = new Set(
+          ctx.achievements && typeof ctx.achievements.unlockedOf === "function" ? ctx.achievements.unlockedOf(resolved.id) : []
+        );
+        const lines = defs.map((def) => `${unlocked.has(def.id) ? "[x]" : "[ ]"} ${def.name} (+${Number(def.gold) || 0} altin)`);
+        return {
+          ok: true,
+          reply: `${player.name} basarimlari (${unlocked.size}/${defs.length}):
+${lines.join("\n")}`,
+          broadcast: null
+        };
+      },
+      top: async (ctx) => {
+        const all = ctx.players && ctx.players.all ? ctx.players.all() : {};
+        const sessions = ctx.sessions || null;
+        const rows = [];
+        for (const [id, player] of Object.entries(all || {})) {
+          if (!player) continue;
+          const session = sessions && typeof sessions.get === "function" ? sessions.get(id) : null;
+          const economy = session && typeof session.snapshot === "function" ? session.snapshot() : {};
+          const achievementCount = session && Array.isArray(session.achievements) ? session.achievements.length : 0;
+          rows.push({
+            name: player.name || "Oyuncu",
+            level: Math.max(1, Number(economy.level) || 1),
+            xp: Math.max(0, Number(economy.xp) || 0),
+            gold: Math.max(0, Number(economy.gold) || 0),
+            achievements: achievementCount
+          });
+        }
+        if (!rows.length) return { ok: true, reply: "Cevrimici oyuncu yok.", broadcast: null };
+        rows.sort((a, b) => b.level - a.level || b.xp - a.xp || b.gold - a.gold || b.achievements - a.achievements);
+        const lines = rows.map((row, index) => `${index + 1}. ${row.name} - Sv.${row.level} (${row.xp} XP, ${row.gold} altin, ${row.achievements} basarim)`);
+        return { ok: true, reply: `Liderlik tablosu:
+${lines.join("\n")}`, broadcast: null };
+      },
+      roll: async (ctx, parsed) => {
+        const max = Math.max(1, Math.floor(Number(parsed.max) || 100));
+        const value = 1 + Math.floor(Math.random() * max);
+        const player = ctx.socket && ctx.players ? ctx.players.get(ctx.socket.id) : null;
+        const who = player ? player.name : ctx.context === "server" ? "Sunucu" : "Oyuncu";
+        return {
+          ok: true,
+          reply: `${who} zar atti: ${value} (1-${max})`,
+          broadcast: null
+        };
+      },
+      spawn: async (ctx, parsed, shared) => {
+        const enemyName = parsed.enemyName;
+        if (!GameData2.enemyDef(enemyName)) {
+          return fail(shared.usageError("spawn", parsed.context, `Bilinmeyen yaratik tipi: ${enemyName}.`));
+        }
+        const system = ctx.world && ctx.world.enemySystem;
+        if (!system || typeof system.spawnManual !== "function") {
+          return fail("Dusman sistemi bulunamadi.");
+        }
+        const size = tileSize();
+        let spawnX = Number(parsed.x);
+        let spawnY = Number(parsed.y);
+        if (!parsed.coordsDefaulted) {
+          const world2 = shared.tileToWorld(parsed.x, parsed.y, size);
+          spawnX = world2.x;
+          spawnY = world2.y;
+        }
+        const now = Date.now();
+        const created = system.spawnManual(enemyName, parsed.count, spawnX, spawnY, now);
+        if (typeof system.emitState === "function" && ctx.io) {
+          system.emitState(ctx.io, now);
+        }
+        const tile = shared.worldToTile(spawnX, spawnY, size);
+        const baseReply = `${enemyName} x${created.length} doguruldu (${tile.x}, ${tile.y}).`;
+        return {
+          ok: true,
+          reply: parsed.warning ? `${parsed.warning} ${baseReply}` : baseReply,
+          broadcast: null
+        };
+      },
+      "reset-server": async (ctx, parsed) => {
+        if (parsed.context !== "server") return fail("Bilinmeyen komut: /reset-server");
+        const now = Date.now();
+        if (resetRequestedAt && now - resetRequestedAt <= RESET_CONFIRM_WINDOW_MS) {
+          resetRequestedAt = 0;
+          if (typeof ctx.resetServer === "function") {
+            await ctx.resetServer();
+          } else {
+            if (ctx.world && typeof ctx.world.reset === "function") ctx.world.reset();
+            if (ctx.store && typeof ctx.store.resetDrops === "function") ctx.store.resetDrops();
+            const repo = ctx.repository;
+            if (repo && typeof repo.resetWorldState === "function") {
+              await repo.resetWorldState();
+            }
+          }
+          adminStoreOf(ctx).reset();
+          if (ctx.io && typeof ctx.io.emit === "function" && ctx.world) {
+            ctx.io.emit("worldReset", { at: now });
+            ctx.io.emit("worldState", ctx.world.snapshot());
+          }
+          return {
+            ok: true,
+            reply: "Sunucu sifirlandi: dunya, kalici dunya verisi ve yetki listesi temizlendi.",
+            broadcast: null,
+            serverReset: true
+          };
+        }
+        resetRequestedAt = now;
+        return {
+          ok: true,
+          reply: "Dikkat: Bu komut dunyayi, yerdeki esyalari, kalici dunya verisini ve yetki listesini sifirlar. Onaylamak icin 15 saniye icinde tekrar /reset-server yazin.",
+          broadcast: null
+        };
+      }
+    };
+    function toggleDebug(ctx, parsed, name) {
+      if (!ctx.debugState) ctx.debugState = {};
+      const current = Boolean(ctx.debugState[name]);
+      const next = parsed.mode === null ? !current : Boolean(parsed.mode);
+      ctx.debugState[name] = next;
+      return {
+        ok: true,
+        reply: `${DEBUG_LABELS[name]} ${next ? "acildi" : "kapatildi"}.`,
+        broadcast: { event: "debugState", data: debugStateData(ctx) }
+      };
+    }
+    async function run(ctx, text2) {
+      if (!isCommand(text2)) return null;
+      const shared = await loadShared();
+      const context = ctx && ctx.context ? ctx.context : ctx && ctx.socket ? "client" : "server";
+      const issuer = issuerOf(ctx);
+      const parsed = shared.parseCommand(text2, {
+        context,
+        enemyNames: GameData2.enemyNames(),
+        issuer: issuer ? issuer.player : null
+      });
+      if (!parsed.isCommand) return null;
+      if (!parsed.ok) {
+        return { ok: false, reply: parsed.error, broadcast: null };
+      }
+      if (requiresAdmin(parsed)) {
+        const store2 = adminStoreOf(ctx);
+        const name = issuer && issuer.player ? issuer.player.name : null;
+        if (!store2.isAdmin(name)) {
+          return fail(ADMIN_DENIED);
+        }
+      }
+      const handler = HANDLERS[parsed.name];
+      if (!handler) {
+        return fail(shared.usageError("help", context));
+      }
+      try {
+        return await handler(ctx, parsed, shared, parsed.name);
+      } catch (error) {
+        return fail("Komut hatasi: " + error.message);
+      }
+    }
+    module2.exports = {
+      isCommand,
+      run,
+      findPlayerByName,
+      loadShared
+    };
   }
 });
 
@@ -38479,6 +42793,7 @@ var require_GuestSession = __commonJS({
         this.expiresAt = Date.now() + (props.ttlMs || 1e3 * 60 * 60 * 6);
         this._economy = { gold: 0, gems: 0, level: 1, xp: 0 };
         this._items = /* @__PURE__ */ new Map();
+        this.achievements = [];
       }
       get isGuest() {
         return true;
@@ -38515,6 +42830,32 @@ var require_GuestSession = __commonJS({
         this._economy.gold = Math.max(0, this._economy.gold + Math.floor(amount || 0));
         return this._economy.gold;
       }
+      async spendGold(amount, reason) {
+        const cost = Math.floor(Number(amount) || 0);
+        if (cost <= 0) return { ok: false, error: "Ge\xE7ersiz tutar." };
+        if (Number(this._economy.gold || 0) < cost) return { ok: false, error: "Yetersiz bakiye." };
+        this._economy.gold = Number(this._economy.gold || 0) - cost;
+        return { ok: true, balance: this._economy.gold, reason: reason || "spend" };
+      }
+      async syncAchievements(ids) {
+        this.achievements = Array.isArray(ids) ? Array.from(new Set(ids)) : [];
+        return true;
+      }
+      async addXp(amount, reason, xpPerLevel = 100) {
+        const gain = Math.max(0, Math.floor(Number(amount) || 0));
+        if (gain <= 0) return { ok: false };
+        const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
+        const previousLevel = Number(this._economy.level || 1);
+        this._economy.xp = Number(this._economy.xp || 0) + gain;
+        this._economy.level = Math.max(1, Math.floor(this._economy.xp / perLevel) + 1);
+        return {
+          ok: true,
+          xp: this._economy.xp,
+          level: this._economy.level,
+          leveledUp: this._economy.level > previousLevel,
+          reason: reason || "xp"
+        };
+      }
     };
     module2.exports = { GuestSession };
   }
@@ -38547,6 +42888,8 @@ var require_AccountSession = __commonJS({
         };
         this._items = [];
         this._loaded = false;
+        this.playerState = props.playerState || null;
+        this.achievements = Array.isArray(props.achievements) ? props.achievements.slice() : [];
       }
       get isGuest() {
         return false;
@@ -38585,6 +42928,12 @@ var require_AccountSession = __commonJS({
         }
         if (this.provider.inventory) {
           this._items = await this.provider.inventory.list(this.userId) || [];
+        }
+        if (this.provider.player && this.provider.player.readPlayerState) {
+          this.playerState = await this.provider.player.readPlayerState(this.userId) || null;
+        }
+        if (this.provider.player && this.provider.player.readAchievements) {
+          this.achievements = await this.provider.player.readAchievements(this.userId) || [];
         }
         this._loaded = true;
         return this.snapshot();
@@ -38628,12 +42977,85 @@ var require_AccountSession = __commonJS({
         this._economy[currency] = Number(result.balance);
         return { ok: true, balance: result.balance };
       }
+      // Deneyim puanı ekler; seviye atlanırsa bunu bildirir.
+      async addXp(amount, reason, xpPerLevel = 100) {
+        const gain = Math.floor(Number(amount) || 0);
+        if (gain <= 0) return { ok: false };
+        const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
+        const previousLevel = Number(this._economy.level || 1);
+        if (this.provider && this.provider.economy && typeof this.provider.economy.addXp === "function") {
+          const result = await this.provider.economy.addXp(this.userId, gain, perLevel);
+          if (result) {
+            this._economy.xp = Number(result.xp) || this._economy.xp + gain;
+            this._economy.level = Number(result.level) || previousLevel;
+          } else {
+            this._economy.xp += gain;
+            this._economy.level = Math.max(1, Math.floor(this._economy.xp / perLevel) + 1);
+          }
+        } else {
+          this._economy.xp += gain;
+          this._economy.level = Math.max(1, Math.floor(this._economy.xp / perLevel) + 1);
+        }
+        return {
+          ok: true,
+          xp: this._economy.xp,
+          level: this._economy.level,
+          leveledUp: this._economy.level > previousLevel,
+          reason: reason || "xp"
+        };
+      }
       // --- Envanter -----------------------------------------------------------
       async grantItem(itemId, itemType, count = 1) {
         if (!this.provider || !this.provider.inventory) return { ok: false, error: "Envanter deposu yok." };
         const entry = await this.provider.inventory.grant(this.userId, itemId, itemType, count);
         this._items = await this.provider.inventory.list(this.userId) || [];
         return { ok: true, entry };
+      }
+      // Oyun sirasindaki guncel envanteri veritabanina esitler.
+      async syncInventory(items) {
+        const merged = /* @__PURE__ */ new Map();
+        for (const item of items || []) {
+          const itemId = item && (item.itemId || item.id);
+          if (!itemId) continue;
+          const count = Math.max(0, Math.floor(Number(item.count) || 0));
+          if (count <= 0) continue;
+          const existing = merged.get(itemId);
+          if (existing) existing.count += count;
+          else merged.set(itemId, {
+            itemId,
+            itemType: item.itemType || item.item_type || "misc",
+            count
+          });
+        }
+        this._items = Array.from(merged.values());
+        if (this.provider && this.provider.inventory && this.provider.inventory.syncInventory) {
+          return this.provider.inventory.syncInventory(this.userId, this._items);
+        }
+        return true;
+      }
+      // Konum/can durumunu kalici hale getirir (yalnizca kayitli hesaplar).
+      async savePlayerState(state) {
+        if (!state) return false;
+        this.playerState = {
+          x: Number(state.x),
+          y: Number(state.y),
+          health: Number(state.health),
+          maxHealth: Number(state.maxHealth),
+          char: Number(state.char) || 1
+        };
+        if (this.provider && this.provider.player && this.provider.player.savePlayerState) {
+          return this.provider.player.savePlayerState(this.userId, this.playerState);
+        }
+        return true;
+      }
+      // Başarım listesini kalıcı hale getirir (yalnızca kayıtlı hesaplar).
+      async syncAchievements(ids) {
+        const list = Array.isArray(ids) ? Array.from(new Set(ids)) : [];
+        this.achievements = list;
+        if (this.provider && this.provider.player && this.provider.player.saveAchievements) {
+          return this.provider.player.saveAchievements(this.userId, list);
+        }
+        return true;
       }
       async describeForClient() {
         return {
@@ -38687,7 +43109,7 @@ var require_SessionFactory = __commonJS({
               gems: account.gems,
               level: account.level,
               xp: account.xp,
-              provider: { economy: this.repository, inventory: this.repository }
+              provider: { economy: this.repository, inventory: this.repository, player: this.repository }
             });
             await session.refresh();
             return session;
@@ -38717,16 +43139,421 @@ var require_SessionFactory = __commonJS({
   }
 });
 
+// game/AchievementSystem.js
+var require_AchievementSystem = __commonJS({
+  "game/AchievementSystem.js"(exports2, module2) {
+    var GameData2 = require_GameData();
+    var DAY_LENGTH_MS = 15 * 60 * 1e3;
+    function currentDay(clock2) {
+      const now = clock2 && typeof clock2.now === "function" ? clock2.now() : Date.now();
+      const start = 10 / 24 * DAY_LENGTH_MS;
+      return Math.floor((now - start) / DAY_LENGTH_MS);
+    }
+    var AchievementSystem = class {
+      constructor() {
+        const raw = GameData2.achievementsDefs() || {};
+        this.defs = Array.isArray(raw.achievements) ? raw.achievements : [];
+        this.byId = new Map(this.defs.map((def) => [def.id, def]));
+        this.players = /* @__PURE__ */ new Map();
+        this.onUnlock = null;
+      }
+      register(socketId, clock2, unlockedIds = []) {
+        if (!socketId) return null;
+        if (this.players.has(socketId)) return this.players.get(socketId);
+        const state = {
+          unlocked: new Set(Array.isArray(unlockedIds) ? unlockedIds : []),
+          killsByName: {},
+          trees: 0,
+          crafts: 0,
+          days: 0,
+          dayMarker: currentDay(clock2),
+          alive: true,
+          pack: null
+        };
+        this.players.set(socketId, state);
+        return state;
+      }
+      unregister(socketId) {
+        this.players.delete(socketId);
+      }
+      _state(socketId) {
+        return socketId ? this.players.get(socketId) || null : null;
+      }
+      _unlock(socketId, state, def) {
+        if (!def || !state || state.unlocked.has(def.id)) return null;
+        state.unlocked.add(def.id);
+        if (typeof this.onUnlock === "function") {
+          try {
+            this.onUnlock(socketId, def);
+          } catch (error) {
+          }
+        }
+        return def;
+      }
+      _unlockByTrigger(socketId, state, trigger, predicate, counterValue) {
+        for (const def of this.defs) {
+          if (def.trigger !== trigger || state.unlocked.has(def.id)) continue;
+          if (predicate && !predicate(def)) continue;
+          const needed = Number(def.count ?? def.days ?? 1) || 1;
+          if ((Number(counterValue) || 0) >= needed) this._unlock(socketId, state, def);
+        }
+      }
+      recordChop(socketId, kind, clock2) {
+        const state = this._state(socketId);
+        if (!state) return null;
+        if (kind === "tree") state.trees += 1;
+        for (const def of this.defs) {
+          if (def.trigger !== "chop" || state.unlocked.has(def.id)) continue;
+          const wanted = def.source || "tree";
+          if (wanted !== kind) continue;
+          if (state.trees >= (Number(def.count) || 1)) this._unlock(socketId, state, def);
+        }
+        return null;
+      }
+      recordKillEnemy(socketId, enemy) {
+        const state = this._state(socketId);
+        if (!state || !enemy) return null;
+        const name = enemy.name;
+        if (!name) return null;
+        state.killsByName[name] = (state.killsByName[name] || 0) + 1;
+        let unlocked = null;
+        const totalKills = Object.values(state.killsByName).reduce((a, b) => a + b, 0);
+        for (const def of this.defs) {
+          if (state.unlocked.has(def.id)) continue;
+          if (def.trigger === "kill_enemy") {
+            const needed = Number(def.count) || 1;
+            if (totalKills >= needed) unlocked = this._unlock(socketId, state, def) || unlocked;
+          } else if (def.trigger === "kill_each_enemy") {
+            const names = GameData2.enemyNames();
+            const perType = Number(def.countPerType) || 3;
+            if (names.length && names.every((n) => (state.killsByName[n] || 0) >= perType)) {
+              unlocked = this._unlock(socketId, state, def) || unlocked;
+            }
+          } else if (def.trigger === "kill_pack") {
+            if (def.enemy && def.enemy !== name) continue;
+            const groupId = enemy.groupId || null;
+            const groupSize = Number(enemy.groupSize) || 0;
+            if (!groupId || groupSize < 2) continue;
+            if (!state.pack || state.pack.groupId !== groupId || state.pack.enemy !== name) {
+              state.pack = { groupId, enemy: name, count: 0, target: groupSize };
+            }
+            state.pack.count += 1;
+            state.pack.target = Math.max(state.pack.target, groupSize);
+            if (state.pack.count >= state.pack.target) {
+              unlocked = this._unlock(socketId, state, def) || unlocked;
+            }
+          }
+        }
+        return unlocked;
+      }
+      recordCraft(socketId) {
+        const state = this._state(socketId);
+        if (!state) return null;
+        state.crafts += 1;
+        let unlocked = null;
+        for (const def of this.defs) {
+          if (def.trigger !== "craft" || state.unlocked.has(def.id)) continue;
+          if (state.crafts >= (Number(def.count) || 1)) {
+            unlocked = this._unlock(socketId, state, def) || unlocked;
+          }
+        }
+        return unlocked;
+      }
+      recordPlayerKill(socketId) {
+        const state = this._state(socketId);
+        if (!state) return null;
+        let unlocked = null;
+        for (const def of this.defs) {
+          if (def.trigger !== "kill_player" || state.unlocked.has(def.id)) continue;
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+        return unlocked;
+      }
+      // Ölüm: hayatta kalma günleri ve sürü avı ilerlemesi sıfırlanır.
+      recordDeath(socketId, clock2) {
+        const state = this._state(socketId);
+        if (!state) return;
+        state.alive = false;
+        state.days = 0;
+        state.dayMarker = currentDay(clock2);
+        state.pack = null;
+      }
+      recordRespawn(socketId, clock2) {
+        const state = this._state(socketId);
+        if (!state) return;
+        state.alive = true;
+        state.days = 0;
+        state.dayMarker = currentDay(clock2);
+        state.pack = null;
+      }
+      // Her tick'te çağrılır: gün dönümlerini sayar ve 5 gün başarımını açar.
+      tick(clock2) {
+        const day = currentDay(clock2);
+        for (const [socketId, state] of this.players) {
+          if (!state.alive) {
+            state.dayMarker = day;
+            continue;
+          }
+          if (day > state.dayMarker) {
+            state.days += day - state.dayMarker;
+            state.dayMarker = day;
+            for (const def of this.defs) {
+              if (def.trigger !== "survive_days" || state.unlocked.has(def.id)) continue;
+              if (state.days >= (Number(def.days) || 5)) this._unlock(socketId, state, def);
+            }
+          } else if (day < state.dayMarker) {
+            state.dayMarker = day;
+          }
+        }
+      }
+      unlockedOf(socketId) {
+        const state = this._state(socketId);
+        return state ? Array.from(state.unlocked) : [];
+      }
+    };
+    module2.exports = { AchievementSystem, currentDay };
+  }
+});
+
+// game/Respawn.js
+var require_Respawn = __commonJS({
+  "game/Respawn.js"(exports2, module2) {
+    var rules = require_worldRules();
+    module2.exports = {
+      pickRespawnPoint: rules.pickRespawnPoint,
+      RESPAWN_MIN: rules.RESPAWN_MIN,
+      RESPAWN_MAX: rules.RESPAWN_MAX
+    };
+  }
+});
+
 // game/SocketHandlers.js
 var require_SocketHandlers = __commonJS({
   "game/SocketHandlers.js"(exports2, module2) {
-    var GameData = require_GameData();
+    var GameData2 = require_GameData();
     var { ChatStore } = require_ChatStore();
+    var DebugCommands = require_DebugCommands();
     var { SessionFactory } = require_SessionFactory();
-    function attachSocketHandlers2(io2, world2, store2, clock2, players2, authLayer2) {
+    var { AdminStore: AdminStore2 } = require_AdminStore();
+    var { AchievementSystem } = require_AchievementSystem();
+    var { pickRespawnPoint } = require_Respawn();
+    var Rules = require_worldRules();
+    function attachSocketHandlers2(io2, world2, store2, clock2, players2, authLayer2, adminStoreInput) {
+      const adminStore2 = adminStoreInput || new AdminStore2();
+      const repository = authLayer2 && authLayer2.repository || null;
       const chat = new ChatStore();
+      const debugState = { hitbox: false, grid: false, ray: false, ai: false };
       const sessions = authLayer2 && authLayer2.sessions || new SessionFactory({ auth: null, repository: null }).useDefaults();
       const sessionOf = /* @__PURE__ */ new Map();
+      const knownKeys = /* @__PURE__ */ new Set();
+      const achievements = new AchievementSystem();
+      const deadPlayers = /* @__PURE__ */ new Set();
+      const lastConsumeAt = /* @__PURE__ */ new Map();
+      const lastFishAt = /* @__PURE__ */ new Map();
+      let worldWriteChain = Promise.resolve();
+      function worldPersistPayload() {
+        const data = world2.persistenceState ? world2.persistenceState() : { removed: [], drops: world2.drops || [], placed: world2.placed || [], placedSeq: world2.placedSeq || 0 };
+        return {
+          removed: data.removed || [],
+          drops: data.drops || [],
+          placed: data.placed || [],
+          dropSeq: Number(store2.dropSeq) || 0,
+          placedSeq: Number(data.placedSeq) || Number(world2.placedSeq) || 0
+        };
+      }
+      function persistWorldNow() {
+        if (!repository || typeof repository.saveWorldState !== "function") return Promise.resolve();
+        const payload = worldPersistPayload();
+        worldWriteChain = worldWriteChain.then(() => repository.saveWorldState(payload)).catch((error) => console.warn("[world] d\xFCnya durumu yaz\u0131lamad\u0131:", error.message));
+        return worldWriteChain;
+      }
+      const worldLoadPromise = repository && typeof repository.loadWorldState === "function" ? Promise.resolve(repository.loadWorldState()).then((state) => {
+        if (!state) return null;
+        if (world2.restorePersisted) world2.restorePersisted(state);
+        if (store2.restoreDropSeq) store2.restoreDropSeq(state.dropSeq);
+        return state;
+      }).catch((error) => {
+        console.warn("[world] kay\u0131tl\u0131 d\xFCnya durumu okunamad\u0131:", error.message);
+        return null;
+      }) : Promise.resolve(null);
+      function emitSessionState(socket, session) {
+        if (!socket || !session) return;
+        socket.emit("sessionState", {
+          ...session.describe(),
+          isAuthenticated: session.isAuthenticated,
+          capabilities: session.capabilities,
+          economy: session.snapshot(),
+          achievements: Array.isArray(session.achievements) ? session.achievements.slice() : []
+        });
+      }
+      async function grantXp(socketId, reasonKey) {
+        const session = socketOf(socketId);
+        if (!session || typeof session.addXp !== "function") return;
+        const progression = GameData2.progressionDefs() || {};
+        const table = progression.xp || {};
+        const amount = Number(table[reasonKey]);
+        if (!Number.isFinite(amount) || amount <= 0) return;
+        const perLevel = Number(progression.xpPerLevel) > 0 ? Number(progression.xpPerLevel) : 100;
+        try {
+          const result = await session.addXp(amount, reasonKey, perLevel);
+          const sock = socketById(socketId);
+          if (!sock || !result || !result.ok) return;
+          emitSessionState(sock, session);
+          if (result.leveledUp) {
+            const per = progression.perLevel || {};
+            const player = players2.get(socketId);
+            if (player) {
+              const previousApplied = Math.max(1, Number(player.levelApplied) || 1);
+              const newLevel = Math.max(previousApplied, Number(result.levels || result.level) || previousApplied);
+              const gained = newLevel - previousApplied;
+              player.levelApplied = newLevel;
+              if (gained > 0) {
+                const hpBonus = Math.max(0, Number(per.maxHealth) || 0) * gained;
+                const enBonus = Math.max(0, Number(per.maxEnergy) || 0) * gained;
+                if (hpBonus > 0) {
+                  const oldMax = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+                  player.maxHealth = oldMax + hpBonus;
+                  const health = Number.isFinite(Number(player.health)) ? Math.min(player.maxHealth, Number(player.health) + hpBonus) : player.maxHealth;
+                  players2.setHealth(socketId, health, player.maxHealth);
+                  if (io2 && typeof io2.emit === "function") {
+                    io2.emit("playerHealthUpdate", {
+                      id: socketId,
+                      health: player.health,
+                      maxHealth: player.maxHealth
+                    });
+                  }
+                }
+                if (enBonus > 0) {
+                  const oldMaxEnergy = Number(player.maxEnergy) > 0 ? Number(player.maxEnergy) : 100;
+                  player.maxEnergy = oldMaxEnergy + enBonus;
+                  player.energy = Math.min(player.maxEnergy, (Number(player.energy) || oldMaxEnergy) + enBonus);
+                }
+                persistPlayerStateNow(socketId, player);
+              }
+            }
+            const leveledPlayer = players2.get(socketId);
+            sock.emit("levelUp", {
+              level: result.levels || result.level,
+              xp: result.xp,
+              reason: reasonKey,
+              economy: session.snapshot(),
+              maxHealth: leveledPlayer ? leveledPlayer.maxHealth : void 0,
+              maxEnergy: leveledPlayer ? leveledPlayer.maxEnergy : void 0
+            });
+          }
+        } catch (error) {
+          console.warn("[xp] deneyim eklenemedi:", error.message);
+        }
+      }
+      function socketOf(socketId) {
+        return sessionOf.get(socketId) || null;
+      }
+      function socketById(socketId) {
+        if (!io2 || !io2.sockets || !io2.sockets.sockets) return null;
+        return io2.sockets.sockets.get(socketId) || null;
+      }
+      async function grantGold(socketId, amount, reason) {
+        const session = sessionOf.get(socketId);
+        const gold = Math.max(0, Math.floor(Number(amount) || 0));
+        if (!session || gold <= 0 || typeof session.addGold !== "function") return;
+        try {
+          await session.addGold(gold, reason || "reward");
+        } catch (error) {
+          console.warn("[gold] alt\u0131n eklenemedi:", error.message);
+          return;
+        }
+        const sock = socketById(socketId);
+        if (!sock) return;
+        emitSessionState(sock, session);
+        sock.emit("goldGained", { amount: gold, reason: reason || "reward", economy: session.snapshot() });
+      }
+      async function grantAchievement(socketId, def) {
+        const session = sessionOf.get(socketId);
+        if (!session) return;
+        const unlocked = Array.isArray(session.achievements) ? session.achievements.slice() : [];
+        if (!unlocked.includes(def.id)) {
+          unlocked.push(def.id);
+          if (typeof session.syncAchievements === "function") {
+            await session.syncAchievements(unlocked);
+          } else {
+            session.achievements = unlocked;
+          }
+        }
+        if (typeof session.addGold === "function") {
+          try {
+            await session.addGold(Number(def.gold) || 0, "achievement:" + def.id);
+          } catch (error) {
+            console.warn("[achievement] alt\u0131n eklenemedi:", error.message);
+          }
+        }
+        const sock = socketById(socketId);
+        if (sock) {
+          emitSessionState(sock, session);
+          sock.emit("achievementUnlocked", {
+            id: def.id,
+            name: def.name,
+            desc: def.desc,
+            gold: Number(def.gold) || 0,
+            economy: session.snapshot()
+          });
+        }
+        void grantXp(socketId, "achievement");
+      }
+      achievements.onUnlock = (socketId, def) => {
+        void grantAchievement(socketId, def);
+      };
+      function handlePlayerDeath(socketId, player, killerId) {
+        if (!socketId || deadPlayers.has(socketId)) return;
+        deadPlayers.add(socketId);
+        achievements.recordDeath(socketId, clock2);
+        const px = player ? Number(player.x) || 0 : 0;
+        const py = player ? Number(player.y) || 0 : 0;
+        const result = store2.dropOnDeath ? store2.dropOnDeath(socketId, px, py) : null;
+        if (result) {
+          if (result.drops.length && io2 && typeof io2.emit === "function") {
+            io2.emit("dropsSpawned", { drops: result.drops });
+          }
+          const sock = io2 && io2.sockets && io2.sockets.sockets && io2.sockets.sockets.get ? io2.sockets.sockets.get(socketId) : null;
+          if (sock) sock.emit("inventoryState", result.snapshot);
+          void persistInventory(socketId, result.snapshot);
+          void persistWorldNow();
+        }
+        if (killerId && killerId !== socketId) {
+          achievements.recordPlayerKill(killerId);
+          void grantXp(killerId, "killPlayer");
+        }
+      }
+      function handlePlayerRespawned(socketId) {
+        if (!deadPlayers.has(socketId)) return false;
+        deadPlayers.delete(socketId);
+        achievements.recordRespawn(socketId, clock2);
+        return true;
+      }
+      function respawnPoint() {
+        const collision = world2 && world2.enemySystem && world2.enemySystem.worldCollision;
+        const isBlocked = collision && typeof collision.isBlockedAt === "function" ? (x, y) => collision.isBlockedAt(x, y) : null;
+        return pickRespawnPoint({ isBlocked });
+      }
+      function respawnPlayerAtRandom(socketId) {
+        if (!handlePlayerRespawned(socketId)) return null;
+        const point = respawnPoint();
+        const respawned = players2.teleport(socketId, point.x, point.y);
+        if (!respawned) return null;
+        respawned.anim = 5;
+        respawned.hold = null;
+        respawned.respawnGraceUntil = Date.now() + 700;
+        if (io2 && typeof io2.emit === "function") {
+          io2.emit("playerTeleport", {
+            id: socketId,
+            x: point.x,
+            y: point.y,
+            respawn: true
+          });
+          io2.emit("playerMoved", respawned);
+        }
+        persistPlayerStateNow(socketId, respawned);
+        return respawned;
+      }
       function storageKeyOf(socket) {
         const session = sessionOf.get(socket.id);
         return session ? session.storageKey : null;
@@ -38738,41 +43565,191 @@ var require_SocketHandlers = __commonJS({
         pendingWrites.set(socket.id, next);
         return next;
       }
-      async function persistDrops(socket, drops) {
-        const session = sessionOf.get(socket.id);
-        if (!session || !session.grantItem || session.isGuest) return;
-        const counts = /* @__PURE__ */ new Map();
-        for (const drop of drops || []) {
-          counts.set(drop.itemId, (counts.get(drop.itemId) || 0) + 1);
+      function inventoryItemsFromSnapshot(snapshot) {
+        const items = [];
+        for (const slot of snapshot && snapshot.slots || []) {
+          if (!slot || !slot.itemId) continue;
+          const count = Math.max(0, Math.floor(Number(slot.count) || 0));
+          if (count <= 0) continue;
+          items.push({
+            itemId: slot.itemId,
+            itemType: GameData2.typeOfItem(slot.itemId),
+            count
+          });
         }
-        for (const [itemId, count] of counts) {
-          await queueWrite(socket, () => session.grantItem(itemId, GameData.typeOfItem(itemId), count));
+        return items;
+      }
+      async function persistInventory(socketId, snapshot) {
+        const session = sessionOf.get(socketId);
+        if (!session || session.isGuest || typeof session.syncInventory !== "function") return;
+        const state = snapshot || store2.snapshot(session.storageKey);
+        const items = inventoryItemsFromSnapshot(state);
+        await queueWrite({ id: socketId }, () => session.syncInventory(items));
+      }
+      async function persistGrant(socketId, itemId, count, snapshot) {
+        await persistInventory(socketId, snapshot);
+      }
+      const lastStateSave = /* @__PURE__ */ new Map();
+      function persistPlayerStateNow(socketId, playerOverride) {
+        const session = sessionOf.get(socketId);
+        if (!session || session.isGuest || typeof session.savePlayerState !== "function") return;
+        const player = playerOverride || players2.get(socketId);
+        if (!player) return;
+        const state = {
+          x: Number(player.x) || 0,
+          y: Number(player.y) || 0,
+          health: Number.isFinite(Number(player.health)) ? Number(player.health) : 100,
+          maxHealth: Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100,
+          char: Number(player.char) || 1
+        };
+        void Promise.resolve(session.savePlayerState(state)).catch(
+          (error) => console.warn("[auth] oyuncu durumu yazilamadi:", error.message)
+        );
+      }
+      function maybePersistPlayerState(socketId) {
+        const now = Date.now();
+        if (now - (lastStateSave.get(socketId) || 0) < 2e3) return;
+        lastStateSave.set(socketId, now);
+        persistPlayerStateNow(socketId);
+      }
+      if (world2 && world2.enemySystem) {
+        world2.enemySystem.onPlayerHealthChanged = (player) => {
+          if (player && player.id) persistPlayerStateNow(player.id, player);
+        };
+        world2.enemySystem.onPlayerDied = (player) => {
+          if (!player || !player.id) return;
+          persistPlayerStateNow(player.id, player);
+          handlePlayerDeath(player.id, player, null);
+        };
+        world2.enemySystem.onEnemyKilled = (enemy, byId) => {
+          if (!enemy || !byId) return;
+          achievements.recordKillEnemy(byId, {
+            name: enemy.name,
+            groupId: enemy.groupId,
+            groupSize: enemy.groupSize
+          });
+          void grantXp(byId, "killEnemy");
+          const enemyDef = GameData2.enemyDef(enemy.name);
+          if (enemyDef && Number(enemyDef.gold) > 0) {
+            void grantGold(byId, Number(enemyDef.gold), "enemy:" + enemy.name);
+          }
+          const loot = enemyDef && Array.isArray(enemyDef.loot) ? enemyDef.loot : [];
+          if (loot.length && typeof store2.dropLoot === "function") {
+            const drops = store2.dropLoot(Number(enemy.x) || 0, Number(enemy.y) || 0, loot);
+            if (drops.length) {
+              if (io2 && typeof io2.emit === "function") {
+                io2.emit("dropsSpawned", { drops });
+              }
+              void persistWorldNow();
+            }
+          }
+        };
+      }
+      function handlePlayerAttackPlayer(socketId, targetId) {
+        if (!targetId || targetId === socketId) return false;
+        const attacker = players2.get(socketId);
+        const target = players2.get(targetId);
+        if (!attacker || !target) return false;
+        if (attacker.health !== void 0 && attacker.health <= 0) return false;
+        if (target.health !== void 0 && target.health <= 0) return false;
+        if (target.invincible) return false;
+        const combat = GameData2.combatDefs() || {};
+        const attack = combat.player && combat.player.attack || {};
+        const energyCfg = combat.player && combat.player.energy || {};
+        const range = Number(attack.range) || 95;
+        const cooldown = Number(attack.cooldownMs) || 420;
+        const heldDef = attacker.heldItem ? GameData2.def(attacker.heldItem) : null;
+        const weaponBonus = heldDef && heldDef.weapon ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0) : 0;
+        let damage = (Number(attack.damage) || 25) + weaponBonus;
+        const punchCost = Number(
+          energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
+        );
+        const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
+        const now = Date.now();
+        if (now - (Number(attacker.lastAttackAt) || 0) < cooldown) return false;
+        const dist = Math.hypot(target.x - attacker.x, target.y - attacker.y);
+        if (dist > range) return false;
+        const maxEnergy = Number(attacker.maxEnergy) > 0 ? Number(attacker.maxEnergy) : Number(energyCfg.max) > 0 ? Number(energyCfg.max) : 100;
+        if (!Number.isFinite(Number(attacker.energy))) attacker.energy = maxEnergy;
+        if (attacker.energy < energyCost) return false;
+        attacker.energy = Math.max(0, attacker.energy - energyCost);
+        attacker.lastEnergyUseAt = now;
+        attacker.lastAttackAt = now;
+        if (target.armorUntil && Number(target.armorUntil) > Date.now()) {
+          const armorMult = Number(target.armorMultiplier);
+          if (Number.isFinite(armorMult) && armorMult > 0 && armorMult < 1) {
+            damage = damage * armorMult;
+          }
+        }
+        const maxHealth = Number(target.maxHealth) > 0 ? Number(target.maxHealth) : 100;
+        target.health = Math.max(0, (Number(target.health) || 0) - damage);
+        target.maxHealth = maxHealth;
+        if (io2 && typeof io2.emit === "function") {
+          io2.emit("playerHealthUpdate", {
+            id: targetId,
+            health: target.health,
+            maxHealth
+          });
+        }
+        persistPlayerStateNow(targetId, target);
+        if (target.health <= 0) {
+          handlePlayerDeath(targetId, target, socketId);
+        }
+        return true;
+      }
+      function persistCommandBroadcast(result) {
+        if (!result || !result.broadcast) return;
+        const { event, data } = result.broadcast;
+        if (!data || !data.id) return;
+        if (event === "playerHealthUpdate" || event === "playerTeleport") {
+          persistPlayerStateNow(data.id, players2.get(data.id));
+        }
+        if (event === "playerHealthUpdate" && Number(data.health) <= 0) {
+          handlePlayerDeath(data.id, players2.get(data.id), null);
+        } else if (event === "playerHealthUpdate" && Number(data.health) > 0) {
+          respawnPlayerAtRandom(data.id);
         }
       }
-      async function persistPickup(socket, itemId) {
-        const session = sessionOf.get(socket.id);
-        if (!session || !session.grantItem || session.isGuest) return;
-        await queueWrite(socket, () => session.grantItem(itemId, GameData.typeOfItem(itemId), 1));
+      function emitAdminState(socket, player) {
+        if (!socket || !player) return;
+        socket.emit("adminState", { isAdmin: adminStore2.isAdmin(player.name) });
+      }
+      function broadcastAdminStates() {
+        if (!io2 || !io2.sockets || !io2.sockets.sockets) return;
+        for (const socket of io2.sockets.sockets.values()) {
+          const player = players2.get(socket.id);
+          if (player) emitAdminState(socket, player);
+        }
       }
       io2.on("connection", (socket) => {
         players2.create(socket.id);
         socket.emit("currentPlayers", players2.all());
-        socket.emit("worldState", world2.snapshot());
+        void worldLoadPromise.then(() => {
+          if (!socket.connected) return;
+          socket.emit("worldState", world2.snapshot());
+        });
         socket.emit("timeState", clock2.state());
+        socket.emit("debugState", {
+          hitbox: Boolean(debugState.hitbox),
+          grid: Boolean(debugState.grid),
+          ray: Boolean(debugState.ray),
+          ai: Boolean(debugState.ai)
+        });
         socket.broadcast.emit("playerJoined", players2.get(socket.id));
         socket.on("hello", (data) => {
           const player = players2.setName(socket.id, data) || players2.get(socket.id);
           players2.setChar(socket.id, data && data.char);
           if (sessionOf.has(socket.id)) {
             socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
+            emitAdminState(socket, player);
             const existing = sessionOf.get(socket.id);
+            const existingPlayer = players2.get(socket.id);
+            if (existingPlayer && typeof existing.snapshot === "function") {
+              existingPlayer.levelApplied = Math.max(1, Number(existing.snapshot().level) || 1);
+            }
+            achievements.register(socket.id, clock2, existing.achievements || []);
             socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
-            socket.emit("sessionState", {
-              ...existing.describe(),
-              isAuthenticated: existing.isAuthenticated,
-              capabilities: existing.capabilities,
-              economy: existing.snapshot()
-            });
+            emitSessionState(socket, existing);
             return Promise.resolve();
           }
           const resolved = sessions.forConnection({
@@ -38782,15 +43759,41 @@ var require_SocketHandlers = __commonJS({
           });
           return resolved.then((session) => {
             sessionOf.set(socket.id, session);
-            store2.stats.assign(socket.id, storageKeyOf(socket));
+            const storageKey = storageKeyOf(socket);
+            const joinedPlayer = players2.get(socket.id);
+            if (joinedPlayer && typeof session.snapshot === "function") {
+              joinedPlayer.levelApplied = Math.max(1, Number(session.snapshot().level) || 1);
+            }
+            store2.stats.assign(socket.id, storageKey);
+            achievements.register(socket.id, clock2, session.achievements || []);
+            if (!session.isGuest) {
+              store2.loadItems(storageKey, session.snapshot().items || []);
+              const saved = session.playerState;
+              if (saved) {
+                if (Number.isFinite(Number(saved.char))) players2.setChar(socket.id, Number(saved.char));
+                if (Number.isFinite(Number(saved.x)) && Number.isFinite(Number(saved.y))) {
+                  players2.teleport(socket.id, Number(saved.x), Number(saved.y));
+                  socket.emit("playerTeleport", { id: socket.id, x: players2.get(socket.id).x, y: players2.get(socket.id).y });
+                  socket.broadcast.emit("playerMoved", players2.get(socket.id));
+                }
+                if (Number.isFinite(Number(saved.health))) {
+                  players2.setHealth(socket.id, Number(saved.health), Number(saved.maxHealth));
+                  socket.emit("playerHealthUpdate", {
+                    id: socket.id,
+                    health: players2.get(socket.id).health,
+                    maxHealth: players2.get(socket.id).maxHealth
+                  });
+                }
+              }
+            }
             socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
-            socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
-            socket.emit("sessionState", {
-              ...session.describe(),
-              isAuthenticated: session.isAuthenticated,
-              capabilities: session.capabilities,
-              economy: session.snapshot()
-            });
+            emitAdminState(socket, players2.get(socket.id) || player);
+            socket.emit("inventoryState", store2.snapshot(storageKey));
+            emitSessionState(socket, session);
+            const guestKey = session.isGuest ? "guest-name:" + String(player.name || "").toLocaleLowerCase("tr-TR") : storageKey;
+            const firstJoin = !knownKeys.has(guestKey);
+            knownKeys.add(guestKey);
+            socket.emit("welcome", { firstJoin });
           });
         });
         socket.on("setName", (data) => {
@@ -38798,16 +43801,65 @@ var require_SocketHandlers = __commonJS({
           if (!player) return;
           players2.setChar(socket.id, data && data.char);
           socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
+          emitAdminState(socket, player);
         });
         socket.on("playerMove", (data) => {
-          const player = players2.move(socket.id, data);
-          if (player) socket.broadcast.emit("playerMoved", player);
+          if (!data) return;
+          const existing = players2.get(socket.id);
+          let payload = data;
+          if (existing && existing.respawnGraceUntil && existing.respawnGraceUntil > Date.now()) {
+            existing.respawnGraceUntil = 0;
+            payload = { ...data, x: existing.x, y: existing.y };
+          }
+          const player = players2.move(socket.id, payload);
+          if (player) {
+            socket.broadcast.emit("playerMoved", player);
+            maybePersistPlayerState(socket.id);
+          }
+        });
+        socket.on("viewport", (data) => {
+          players2.setViewport(socket.id, data);
+        });
+        socket.on("playerAttack", (data) => {
+          world2.playerAttack(io2, players2, socket.id, data);
+        });
+        socket.on("playerAttackPlayer", (data) => {
+          handlePlayerAttackPlayer(socket.id, data && (data.targetId || data.id));
+        });
+        socket.on("playerHealth", (data) => {
+          if (!data) return;
+          const player = players2.setHealth(socket.id, data.health, data.maxHealth);
+          if (!player) return;
+          socket.broadcast.emit("playerHealthUpdate", {
+            id: socket.id,
+            health: player.health,
+            maxHealth: player.maxHealth
+          });
+          if (player.health <= 0) {
+            persistPlayerStateNow(socket.id, player);
+            handlePlayerDeath(socket.id, player, null);
+            return;
+          }
+          const wasDead = deadPlayers.has(socket.id);
+          if (wasDead) {
+            respawnPlayerAtRandom(socket.id);
+          } else {
+            persistPlayerStateNow(socket.id, player);
+          }
+        });
+        socket.on("playerDeath", (data) => {
+          const player = players2.get(socket.id);
+          if (!player) return;
+          if (data && Number.isFinite(Number(data.x))) player.x = Number(data.x);
+          if (data && Number.isFinite(Number(data.y))) player.y = Number(data.y);
+          handlePlayerDeath(socket.id, player, null);
         });
         socket.on("objectRemoved", (data) => {
           if (!data || !store2.stats.idOf(socket.id)) return;
           if (!world2.remove(data.kind, data.id)) return;
           socket.broadcast.emit("objectRemoved", { kind: data.kind, id: data.id });
           socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
+          void persistWorldNow();
         });
         socket.on("harvest", (data) => {
           if (!data || typeof data.id !== "string") return;
@@ -38815,27 +43867,89 @@ var require_SocketHandlers = __commonJS({
           if (!result) return;
           socket.broadcast.emit("objectRemoved", { kind: data.kind, id: data.id });
           if (result.drops.length) io2.emit("dropsSpawned", { drops: result.drops });
+          if (result.removed) {
+            achievements.recordChop(socket.id, data.kind, clock2);
+            void grantXp(socket.id, data.kind === "tree" ? "chopTree" : "chopLog");
+          }
+          void persistWorldNow();
           const storageKey = storageKeyOf(socket);
           if (storageKey) {
             socket.emit("inventoryState", store2.snapshot(storageKey));
-            void persistDrops(socket, result.drops);
           }
         });
         socket.on("pick", (data) => {
-          if (!data || !GameData.isKnownItem(data.itemId)) return;
-          const state = store2.pick(socket.id, data.itemId);
-          if (state) {
-            socket.emit("inventoryState", state);
-            void persistPickup(socket, data.itemId);
+          const itemId = data && data.itemId;
+          if (!itemId || !GameData2.isKnownItem(itemId)) {
+            socket.emit("pickResult", { ok: false, itemId: itemId || null, added: 0 });
+            return;
           }
+          const result = store2.pick(socket.id, itemId);
+          if (result) {
+            socket.emit("inventoryState", result.snapshot);
+            void persistInventory(socket.id, result.snapshot);
+            if (result.added > 0) void grantXp(socket.id, "pick");
+          }
+          socket.emit("pickResult", {
+            ok: Boolean(result && result.added > 0),
+            itemId,
+            added: result ? result.added : 0
+          });
         });
         socket.on("pickup", (data) => {
-          if (!data || typeof data.id !== "string") return;
+          if (!data || typeof data.id !== "string") {
+            socket.emit("pickupResult", { ok: false, id: null, removedIds: [] });
+            return;
+          }
           const storageKey = storageKeyOf(socket);
           if (!storageKey) return;
-          const state = store2.takeDrop(socket.id, data.id);
-          if (state) socket.emit("inventoryState", state);
-          io2.emit("dropRemoved", { id: data.id });
+          const target = (world2.drops || []).find((d) => d && d.id === data.id);
+          if (!target) {
+            socket.emit("pickupResult", { ok: false, id: data.id, removedIds: [] });
+            return;
+          }
+          const player = players2.get(socket.id);
+          const px = player ? Number(player.x) || 0 : 0;
+          const py = player ? Number(player.y) || 0 : 0;
+          const tx = Number(target.x) || 0;
+          const ty = Number(target.y) || 0;
+          const nearby = (world2.drops || []).filter((drop) => drop && drop.itemId === target.itemId && (drop.id === target.id || Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) <= Rules.PICKUP_RANGE || Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) <= Rules.PICKUP_TARGET_RANGE)).map((drop) => drop.id);
+          const candidateIds = [...nearby];
+          if (Array.isArray(data.ids)) {
+            for (const id of data.ids) {
+              if (typeof id !== "string" || candidateIds.includes(id)) continue;
+              const drop = (world2.drops || []).find((d) => d && d.id === id);
+              if (!drop || drop.itemId !== target.itemId) continue;
+              if (Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) > Rules.PICKUP_TARGET_RANGE && Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) > Rules.PICKUP_RANGE) continue;
+              candidateIds.push(id);
+            }
+          }
+          const result = store2.takeDrops(socket.id, candidateIds);
+          if (!result) return;
+          const removedIds = Array.isArray(result.removedIds) ? result.removedIds : [];
+          if (!removedIds.length) {
+            if (result.snapshot) socket.emit("inventoryState", result.snapshot);
+            socket.emit("pickupResult", {
+              ok: false,
+              id: target.id,
+              itemId: target.itemId,
+              count: 0,
+              removedIds: []
+            });
+            return;
+          }
+          socket.emit("inventoryState", result.snapshot);
+          for (const removedId of removedIds) {
+            io2.emit("dropRemoved", { id: removedId });
+          }
+          socket.emit("pickupResult", {
+            ok: true,
+            id: target.id,
+            itemId: result.itemId || target.itemId,
+            count: result.count || removedIds.length,
+            removedIds
+          });
+          void persistInventory(socket.id, result.snapshot);
+          void persistWorldNow();
         });
         socket.on("drop", (data) => {
           if (!data) return;
@@ -38843,10 +43957,321 @@ var require_SocketHandlers = __commonJS({
           if (!result) return;
           socket.emit("inventoryState", result.snapshot);
           io2.emit("dropsSpawned", { drops: result.drops });
+          void persistInventory(socket.id, result.snapshot);
+          void persistWorldNow();
         });
-        socket.on("timeSkip", (data) => clock2.skip(data && data.ms));
-        socket.on("chatSend", (data) => {
+        socket.on("sortInventory", () => {
+          const state = store2.sortInventory(socket.id);
+          if (!state) return;
+          socket.emit("inventoryState", state);
+          void persistInventory(socket.id, state);
+        });
+        function chestOf(id) {
+          if (typeof id !== "string") return null;
+          const placed = (world2.placed || []).find((item) => item && item.id === id);
+          if (!placed) return null;
+          const def = GameData2.def(placed.itemId);
+          if (!def || !def.storage) return null;
+          const capacity = Math.max(1, Math.min(60, Math.floor(Number(def.storage.slots) || 15)));
+          if (!Array.isArray(placed.items)) placed.items = new Array(capacity).fill(null);
+          if (placed.items.length !== capacity) placed.items = placed.items.slice(0, capacity);
+          while (placed.items.length < capacity) placed.items.push(null);
+          return {
+            placed,
+            capacity,
+            range: Math.max(40, Number(def.storage.range) || 96)
+          };
+        }
+        function playerCanReachChest(player, chest) {
+          if (!player || !chest) return false;
+          return Math.hypot((Number(player.x) || 0) - chest.placed.x, (Number(player.y) || 0) - chest.placed.y) <= chest.range + 8;
+        }
+        function emitChestState(socket2, id, chest) {
+          socket2.emit("chestState", {
+            id,
+            slots: chest.placed.items,
+            capacity: chest.capacity
+          });
+        }
+        socket.on("chestOpen", (data) => {
           const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          const chest = chestOf(data && data.id);
+          if (!chest || !playerCanReachChest(player, chest)) return;
+          emitChestState(socket, data.id, chest);
+          void persistWorldNow();
+        });
+        socket.on("chestStore", (data) => {
+          const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          const chest = chestOf(data && data.id);
+          if (!chest || !playerCanReachChest(player, chest)) return;
+          let result = null;
+          if (data.slotIndex === "all") {
+            const inv = store2.of(storageKeyOf(socket));
+            for (let i = 0; i < (inv ? inv.slots.length : 0); i++) {
+              const moved = store2.chestStore(socket.id, chest.placed, i);
+              if (moved) result = moved;
+            }
+          } else {
+            result = store2.chestStore(socket.id, chest.placed, data.slotIndex);
+          }
+          if (!result) return;
+          emitChestState(socket, data.id, chest);
+          socket.emit("inventoryState", result.snapshot);
+          void persistInventory(socket.id, result.snapshot);
+          void persistWorldNow();
+        });
+        socket.on("chestTake", (data) => {
+          const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          const chest = chestOf(data && data.id);
+          if (!chest || !playerCanReachChest(player, chest)) return;
+          let result = null;
+          if (data.slotIndex === "all") {
+            for (let i = 0; i < chest.placed.items.length; i++) {
+              const moved = store2.chestTake(socket.id, chest.placed, i);
+              if (moved) result = moved;
+            }
+          } else {
+            result = store2.chestTake(socket.id, chest.placed, data.slotIndex);
+          }
+          if (!result) return;
+          emitChestState(socket, data.id, chest);
+          socket.emit("inventoryState", result.snapshot);
+          void persistInventory(socket.id, result.snapshot);
+          void persistWorldNow();
+        });
+        socket.on("shopBuy", async (data) => {
+          const session = sessionOf.get(socket.id);
+          const player = players2.get(socket.id);
+          if (!session || !player || deadPlayers.has(socket.id)) return;
+          const entry = (GameData2.shopDefs() || []).find((item) => item.id === (data && data.id));
+          if (!entry) {
+            socket.emit("shopResult", { ok: false, error: "\xDCr\xFCn bulunamad\u0131." });
+            return;
+          }
+          const trackerId = store2.stats.idOf(socket.id);
+          const inv = trackerId ? store2.of(trackerId) : null;
+          if (!inv) return;
+          const previewSlots = inv.slots.map((slot) => slot ? { ...slot } : null);
+          const simulated = GameData2.addToInventory({ slots: previewSlots }, entry.itemId, entry.count);
+          if (simulated.added < entry.count) {
+            socket.emit("shopResult", { ok: false, error: "Envanter dolu." });
+            return;
+          }
+          if (typeof session.spendGold !== "function") {
+            socket.emit("shopResult", { ok: false, error: "\xD6deme yap\u0131lamad\u0131." });
+            return;
+          }
+          try {
+            const paid = await session.spendGold(entry.price, "shop:" + entry.id);
+            if (!paid || !paid.ok) {
+              socket.emit("shopResult", { ok: false, error: paid && paid.error || "Yetersiz alt\u0131n." });
+              return;
+            }
+          } catch (error) {
+            socket.emit("shopResult", { ok: false, error: "\xD6deme yap\u0131lamad\u0131." });
+            return;
+          }
+          const result = store2.give(socket.id, entry.itemId, entry.count);
+          if (!result || result.added < entry.count) {
+            if (typeof session.addGold === "function") {
+              try {
+                await session.addGold(entry.price, "shop:refund");
+              } catch (error) {
+              }
+            }
+            socket.emit("shopResult", { ok: false, error: "Envanter dolu." });
+            return;
+          }
+          emitSessionState(socket, session);
+          socket.emit("inventoryState", result.snapshot);
+          socket.emit("shopResult", {
+            ok: true,
+            id: entry.id,
+            itemId: entry.itemId,
+            count: result.added,
+            name: (GameData2.def(entry.itemId) || {}).name || entry.itemId,
+            price: entry.price,
+            economy: session.snapshot()
+          });
+          void persistGrant(socket.id, entry.itemId, result.added, result.snapshot);
+        });
+        socket.on("shopSell", async (data) => {
+          const session = sessionOf.get(socket.id);
+          const player = players2.get(socket.id);
+          if (!session || !player || deadPlayers.has(socket.id)) return;
+          const itemId = data && typeof data.itemId === "string" ? data.itemId : "";
+          const entry = (GameData2.shopSellDefs() || []).find((item) => item.itemId === itemId);
+          if (!entry) {
+            socket.emit("shopResult", { ok: false, error: "Bu e\u015Fya sat\u0131lamaz." });
+            return;
+          }
+          const count = Math.max(1, Math.min(99, Math.floor(Number(data && data.count) || 1)));
+          const result = store2.removeItem(socket.id, entry.itemId, count);
+          if (!result) {
+            socket.emit("shopResult", { ok: false, error: "Envanterde yeterli e\u015Fya yok." });
+            return;
+          }
+          const earned = entry.price * result.removed;
+          try {
+            if (typeof session.addGold === "function") await session.addGold(earned, "shopSell:" + entry.itemId);
+          } catch (error) {
+            console.warn("[shop] sat\u0131\u015F alt\u0131n\u0131 eklenemedi:", error.message);
+          }
+          emitSessionState(socket, session);
+          socket.emit("inventoryState", result.snapshot);
+          socket.emit("shopResult", {
+            ok: true,
+            action: "sell",
+            itemId: entry.itemId,
+            name: (GameData2.def(entry.itemId) || {}).name || entry.itemId,
+            count: result.removed,
+            goldEarned: earned,
+            price: entry.price,
+            economy: session.snapshot()
+          });
+          void persistInventory(socket.id, result.snapshot);
+        });
+        socket.on("fish", () => {
+          const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          const defs = GameData2.fishingDefs() || {};
+          const now = Date.now();
+          if (now - (lastFishAt.get(socket.id) || 0) < Math.max(0, Number(defs.cooldownMs) || 0)) return;
+          const result = store2.fish(socket.id, defs);
+          if (!result) return;
+          lastFishAt.set(socket.id, now);
+          socket.emit("inventoryState", result.snapshot);
+          const itemDef = GameData2.def(result.itemId) || {};
+          socket.emit("fishCaught", {
+            itemId: result.itemId,
+            name: itemDef.name || result.itemId,
+            count: result.count
+          });
+          void persistInventory(socket.id, result.snapshot);
+          void grantXp(socket.id, "fish");
+        });
+        socket.on("consume", (data) => {
+          if (!data || typeof data.itemId !== "string") return;
+          const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          const def = GameData2.def(data.itemId);
+          const cfg = def && def.consume;
+          if (!cfg) return;
+          const now = Date.now();
+          const cooldown = Math.max(0, Number(cfg.cooldownMs) || 0);
+          if (now - (lastConsumeAt.get(socket.id) || 0) < cooldown) return;
+          const result = store2.consume(socket.id, data.itemId);
+          if (!result) return;
+          lastConsumeAt.set(socket.id, now);
+          const maxHealth = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+          const healthGain = Math.max(0, Number(cfg.health) || 0);
+          const energyGain = Math.max(0, Number(cfg.energy) || 0);
+          const before = Number.isFinite(Number(player.health)) ? Number(player.health) : maxHealth;
+          if (healthGain > 0 && before > 0) {
+            player.health = Math.min(maxHealth, before + healthGain);
+            if (player.health !== before) {
+              if (io2 && typeof io2.emit === "function") {
+                io2.emit("playerHealthUpdate", {
+                  id: socket.id,
+                  health: player.health,
+                  maxHealth
+                });
+              }
+              persistPlayerStateNow(socket.id, player);
+            }
+          }
+          if (cfg.damageReduction && Number(cfg.damageReduction.durationMs) > 0) {
+            const mult = Number(cfg.damageReduction.multiplier);
+            player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
+            player.armorUntil = now + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
+          }
+          socket.emit("inventoryState", result.snapshot);
+          socket.emit("itemConsumed", {
+            itemId: data.itemId,
+            health: player.health,
+            maxHealth,
+            energy: energyGain,
+            speedBoost: cfg.speedBoost || null,
+            damageReduction: cfg.damageReduction || null
+          });
+          void persistInventory(socket.id, result.snapshot);
+        });
+        socket.on("place", (data) => {
+          if (!data || typeof data.itemId !== "string") return;
+          const player = players2.get(socket.id);
+          if (!player || player.health !== void 0 && player.health <= 0) return;
+          const def = GameData2.def(data.itemId);
+          if (!def || !def.placeable) return;
+          const x = Number(data.x);
+          const y = Number(data.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+          const range = Math.max(40, Number(def.placeable.range) || 90) + 40;
+          if (Math.hypot(x - player.x, y - player.y) > range) return;
+          const result = store2.placeItem(socket.id, data.itemId, x, y);
+          if (!result) return;
+          io2.emit("objectPlaced", result.placed);
+          socket.emit("inventoryState", result.snapshot);
+          void persistInventory(socket.id, result.snapshot);
+          void persistWorldNow();
+        });
+        socket.on("removePlaced", (data) => {
+          if (!data || typeof data.id !== "string") return;
+          const player = players2.get(socket.id);
+          if (!player) return;
+          const placed = (world2.placed || []).find((item) => item.id === data.id);
+          if (!placed) return;
+          if (Math.hypot(placed.x - player.x, placed.y - player.y) > 96) return;
+          const result = store2.removePlaced(socket.id, data.id);
+          if (!result || result.full) return;
+          io2.emit("placedRemoved", { id: data.id });
+          socket.emit("inventoryState", result.snapshot);
+          void persistInventory(socket.id, result.snapshot);
+          void persistWorldNow();
+        });
+        socket.on("craft", (data) => {
+          if (!data || typeof data.recipeId !== "string") return;
+          const state = store2.craft(socket.id, data.recipeId, data.slots);
+          if (state) {
+            socket.emit("inventoryState", state);
+            void persistInventory(socket.id, state);
+            achievements.recordCraft(socket.id);
+            void grantXp(socket.id, "craft");
+          }
+        });
+        socket.on("timeSkip", (data) => {
+          const player = players2.get(socket.id);
+          if (!player || !adminStore2.isAdmin(player.name)) {
+            emitAdminState(socket, player);
+            return;
+          }
+          clock2.skip(data && data.ms);
+        });
+        socket.on("chatSend", async (data) => {
+          const player = players2.get(socket.id);
+          const rawText = data && typeof data.text === "string" ? data.text.trim() : "";
+          if (DebugCommands.isCommand(rawText)) {
+            const result = await DebugCommands.run(
+              { io: io2, socket, players: players2, store: store2, clock: clock2, world: world2, chat, debugState, adminStore: adminStore2, context: "client", persistGrant, achievements, sessions: sessionOf },
+              rawText
+            );
+            if (result && result.reply) {
+              socket.emit("chatMessage", chat.store({
+                kind: "system",
+                fromId: null,
+                from: "Sistem",
+                to: player ? player.name : null,
+                text: result.reply
+              }));
+            }
+            if (result && result.broadcast) {
+              io2.emit(result.broadcast.event, result.broadcast.data);
+              persistCommandBroadcast(result);
+            }
+            return;
+          }
           const message = chat.sanitize(data, player);
           if (!message) return;
           if (message.kind !== "private") {
@@ -38864,12 +44289,103 @@ var require_SocketHandlers = __commonJS({
           socket.emit("chatHistory", chat.historyFor(player));
         });
         socket.on("disconnect", () => {
+          persistPlayerStateNow(socket.id, players2.get(socket.id));
           players2.remove(socket.id);
           store2.disconnect(socket.id);
+          lastStateSave.delete(socket.id);
+          lastConsumeAt.delete(socket.id);
+          lastFishAt.delete(socket.id);
           sessionOf.delete(socket.id);
+          achievements.unregister(socket.id);
+          deadPlayers.delete(socket.id);
           io2.emit("playerLeft", socket.id);
         });
       });
+      function applyCampfireHealing() {
+        if (!world2.placed || !world2.placed.length) return;
+        const fires = [];
+        for (const placed of world2.placed) {
+          const def = GameData2.def(placed.itemId);
+          if (def && def.placeable && Number(def.placeable.healPerSecond) > 0) {
+            fires.push({ placed, placeable: def.placeable });
+          }
+        }
+        if (!fires.length) return;
+        const all = players2.all ? players2.all() : players2;
+        for (const player of Object.values(all || {})) {
+          if (!player) continue;
+          const maxHealth = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+          const health = Number(player.health);
+          if (!Number.isFinite(health) || health <= 0 || health >= maxHealth) continue;
+          let fire = null;
+          for (const candidate of fires) {
+            const radius = Math.max(1, Number(candidate.placeable.healRadius) || 120);
+            if (Math.hypot(player.x - candidate.placed.x, player.y - candidate.placed.y) <= radius) {
+              fire = candidate;
+              break;
+            }
+          }
+          if (!fire) continue;
+          const amount = Math.max(0.5, Number(fire.placeable.healPerSecond) * 0.5);
+          player.health = Math.min(maxHealth, health + amount);
+          if (io2 && typeof io2.emit === "function") {
+            io2.emit("playerHealthUpdate", {
+              id: player.id,
+              health: Math.round(player.health),
+              maxHealth
+            });
+          }
+          persistPlayerStateNow(player.id, player);
+        }
+      }
+      const survivalTimer = setInterval(() => {
+        achievements.tick(clock2);
+        applyCampfireHealing();
+      }, 500);
+      if (survivalTimer.unref) survivalTimer.unref();
+      async function resetServerWorld() {
+        await worldWriteChain.catch(() => {
+        });
+        if (world2 && typeof world2.reset === "function") world2.reset();
+        if (store2 && typeof store2.resetDrops === "function") store2.resetDrops();
+        if (repository && typeof repository.resetWorldState === "function") {
+          await repository.resetWorldState();
+        }
+      }
+      async function runCommand(text2) {
+        const result = await DebugCommands.run(
+          {
+            io: io2,
+            socket: null,
+            players: players2,
+            store: store2,
+            clock: clock2,
+            world: world2,
+            chat,
+            debugState,
+            adminStore: adminStore2,
+            context: "server",
+            persistGrant,
+            repository,
+            resetServer: resetServerWorld,
+            achievements,
+            sessions: sessionOf
+          },
+          text2
+        );
+        if (result && result.broadcast) {
+          io2.emit(result.broadcast.event, result.broadcast.data);
+          persistCommandBroadcast(result);
+        }
+        if (/^\/op(?:\s|$)/i.test(String(text2 || "").trim())) {
+          broadcastAdminStates();
+        }
+        if (result && result.serverReset) {
+          broadcastAdminStates();
+        }
+        return result;
+      }
+      return { debugState, runCommand, adminStore: adminStore2, achievements, worldLoadPromise };
     }
     module2.exports = { attachSocketHandlers: attachSocketHandlers2 };
   }
@@ -39193,6 +44709,9 @@ var require_MemoryUserRepository = __commonJS({
         this.inventory = /* @__PURE__ */ new Map();
         this.sessions = /* @__PURE__ */ new Map();
         this.transactions = [];
+        this.playerStates = /* @__PURE__ */ new Map();
+        this.worldState = { removed: [], drops: [], placed: [], dropSeq: 0, placedSeq: 0 };
+        this.achievements = /* @__PURE__ */ new Map();
       }
       _public(user) {
         return user ? { ...user } : null;
@@ -39292,10 +44811,12 @@ var require_MemoryUserRepository = __commonJS({
         this.transactions.push({ userId: user.id, currency, delta: gain, balance: user[currency], reason, at: /* @__PURE__ */ new Date() });
         return { ok: true, balance: user[currency] };
       }
-      async addXp(userId, amount) {
+      async addXp(userId, amount, xpPerLevel = 100) {
         const user = this.usersById.get(String(userId));
         if (!user) return null;
+        const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
         user.xp += Math.max(0, Math.floor(Number(amount) || 0));
+        user.level = Math.max(1, Math.floor(user.xp / perLevel) + 1);
         return { level: user.level, xp: user.xp };
       }
       // --- Oturumlar ----------------------------------------------------------
@@ -39313,6 +44834,58 @@ var require_MemoryUserRepository = __commonJS({
         const session = this.sessions.get(String(id));
         return Boolean(session && session.revokedAt);
       }
+      // --- Oyuncu durumu (konum / can) ---------------------------------------
+      async readPlayerState(userId) {
+        const state = this.playerStates.get(String(userId));
+        return state ? { ...state } : null;
+      }
+      async savePlayerState(userId, state) {
+        const user = this.usersById.get(String(userId));
+        if (!user || !state) return false;
+        this.playerStates.set(String(userId), {
+          x: Number(state.x),
+          y: Number(state.y),
+          health: Number(state.health),
+          maxHealth: Number(state.maxHealth),
+          char: Number(state.char) || user.char || 1
+        });
+        return true;
+      }
+      // --- Başarımlar ---------------------------------------------------------
+      async readAchievements(userId) {
+        const list = this.achievements.get(String(userId));
+        return Array.isArray(list) ? list.slice() : [];
+      }
+      async saveAchievements(userId, ids) {
+        if (!this.usersById.get(String(userId))) return false;
+        this.achievements.set(String(userId), Array.isArray(ids) ? ids.slice() : []);
+        return true;
+      }
+      // --- Kalıcı dünya durumu ------------------------------------------------
+      async loadWorldState() {
+        return {
+          removed: Array.isArray(this.worldState.removed) ? this.worldState.removed.map((item) => ({ ...item })) : [],
+          drops: Array.isArray(this.worldState.drops) ? this.worldState.drops.map((item) => ({ ...item })) : [],
+          placed: Array.isArray(this.worldState.placed) ? this.worldState.placed.map((item) => ({ ...item })) : [],
+          dropSeq: Number(this.worldState.dropSeq) || 0,
+          placedSeq: Number(this.worldState.placedSeq) || 0
+        };
+      }
+      async saveWorldState(state) {
+        if (!state) return false;
+        this.worldState = {
+          removed: Array.isArray(state.removed) ? state.removed.map((item) => ({ ...item })) : [],
+          drops: Array.isArray(state.drops) ? state.drops.map((item) => ({ ...item })) : [],
+          placed: Array.isArray(state.placed) ? state.placed.map((item) => ({ ...item })) : [],
+          dropSeq: Math.max(0, Math.floor(Number(state.dropSeq) || 0)),
+          placedSeq: Math.max(0, Math.floor(Number(state.placedSeq) || 0))
+        };
+        return true;
+      }
+      async resetWorldState() {
+        this.worldState = { removed: [], drops: [], placed: [], dropSeq: 0, placedSeq: 0 };
+        return true;
+      }
       // --- Envanter -----------------------------------------------------------
       async list(userId) {
         const bag = this.inventory.get(String(userId));
@@ -39327,6 +44900,28 @@ var require_MemoryUserRepository = __commonJS({
         entry.count += amount;
         bag.set(itemId, entry);
         return { ...entry };
+      }
+      // Bellekteki envanterin tamamini veritabani karsiligiyla esitler.
+      async syncInventory(userId, items) {
+        const user = this.usersById.get(String(userId));
+        if (!user) return false;
+        const bag = /* @__PURE__ */ new Map();
+        for (const item of items || []) {
+          const itemId = item && (item.itemId || item.id);
+          if (!itemId) continue;
+          const count = Math.max(0, Math.floor(Number(item.count) || 0));
+          if (count <= 0) continue;
+          const existing = bag.get(itemId);
+          if (existing) existing.count += count;
+          else bag.set(itemId, {
+            itemId,
+            itemType: item.itemType || item.item_type || "misc",
+            count,
+            acquiredAt: item.acquiredAt || /* @__PURE__ */ new Date()
+          });
+        }
+        this.inventory.set(String(userId), bag);
+        return true;
       }
       async take(userId, itemId, count = 1) {
         const bag = this.inventory.get(String(userId));
@@ -39549,10 +45144,14 @@ var require_PrismaUserRepository = __commonJS({
           return { ok: true, balance };
         });
       }
-      async addXp(userId, amount) {
+      async addXp(userId, amount, xpPerLevel = 100) {
         const gain = Math.max(0, Math.floor(Number(amount) || 0));
+        const perLevel = Number(xpPerLevel) > 0 ? Math.floor(Number(xpPerLevel)) : 100;
         const rows = await this.db.$queryRaw`
-      UPDATE user_progress SET xp = xp + ${gain}, updated_at = now()
+      UPDATE user_progress
+      SET xp = xp + ${gain},
+          level = GREATEST(1, floor((xp + ${gain}) / ${perLevel}) + 1),
+          updated_at = now()
       WHERE user_id = ${userId}::uuid RETURNING level, xp`;
         return rows[0] ? { level: Number(rows[0].level), xp: Number(rows[0].xp) } : null;
       }
@@ -39573,6 +45172,113 @@ var require_PrismaUserRepository = __commonJS({
       SELECT revoked_at AS "revokedAt" FROM user_sessions WHERE id = ${id}::uuid LIMIT 1`;
         return Boolean(rows[0] && rows[0].revokedAt);
       }
+      // --- Oyuncu durumu (konum / can / karakter) -----------------------------
+      // user_progress satirinda tutulur; hesap sunucuya ozel oldugu icin ayni
+      // kullanici adi baska bir sunucuda ayri kayittir.
+      async readPlayerState(userId) {
+        if (!userId) return null;
+        const rows = await this.db.$queryRaw`
+      SELECT pos_x AS "x", pos_y AS "y", health,
+             max_health AS "maxHealth", char_id AS "char"
+      FROM user_progress WHERE user_id = ${userId}::uuid LIMIT 1`;
+        const row = rows[0];
+        if (!row || row.x === null || row.x === void 0 || row.y === null || row.y === void 0) {
+          return null;
+        }
+        return {
+          x: Number(row.x),
+          y: Number(row.y),
+          health: row.health === null || row.health === void 0 ? 100 : Number(row.health),
+          maxHealth: row.maxHealth === null || row.maxHealth === void 0 ? 100 : Number(row.maxHealth),
+          char: row.char === null || row.char === void 0 ? 1 : Number(row.char)
+        };
+      }
+      async savePlayerState(userId, state) {
+        if (!userId || !state) return false;
+        const x = Number(state.x);
+        const y = Number(state.y);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+        const health = Number.isFinite(Number(state.health)) ? Math.max(0, Math.round(Number(state.health))) : 100;
+        const maxHealth = Number(state.maxHealth) > 0 ? Math.round(Number(state.maxHealth)) : 100;
+        const char = Math.max(1, Math.round(Number(state.char) || 1));
+        await this.db.$executeRaw`
+      INSERT INTO user_progress (user_id, level, xp, pos_x, pos_y, health, max_health, char_id, updated_at)
+      VALUES (${userId}::uuid, 1, 0, ${x}, ${y}, ${health}, ${maxHealth}, ${char}, now())
+      ON CONFLICT (user_id) DO UPDATE SET
+        pos_x = EXCLUDED.pos_x,
+        pos_y = EXCLUDED.pos_y,
+        health = EXCLUDED.health,
+        max_health = EXCLUDED.max_health,
+        char_id = EXCLUDED.char_id,
+        updated_at = now()`;
+        return true;
+      }
+      // --- Başarımlar ---------------------------------------------------------
+      async readAchievements(userId) {
+        if (!userId) return [];
+        const rows = await this.db.$queryRaw`
+      SELECT achievements FROM user_progress WHERE user_id = ${userId}::uuid LIMIT 1`;
+        const value = rows[0] ? rows[0].achievements : [];
+        if (Array.isArray(value)) return value.slice();
+        if (typeof value === "string") {
+          try {
+            const parsed = JSON.parse(value);
+            return Array.isArray(parsed) ? parsed : [];
+          } catch (error) {
+            return [];
+          }
+        }
+        return [];
+      }
+      async saveAchievements(userId, ids) {
+        if (!userId) return false;
+        const list = Array.isArray(ids) ? ids : [];
+        await this.db.$executeRaw`
+      INSERT INTO user_progress (user_id, level, xp, achievements, updated_at)
+      VALUES (${userId}::uuid, 1, 0, ${JSON.stringify(list)}::jsonb, now())
+      ON CONFLICT (user_id) DO UPDATE SET
+        achievements = EXCLUDED.achievements,
+        updated_at = now()`;
+        return true;
+      }
+      // --- Kalıcı dünya durumu ------------------------------------------------
+      async loadWorldState() {
+        const rows = await this.db.$queryRaw`
+      SELECT removed, drops, placed, drop_seq AS "dropSeq", placed_seq AS "placedSeq"
+      FROM world_state WHERE id = 1 LIMIT 1`;
+        const row = rows[0];
+        if (!row) return { removed: [], drops: [], placed: [], dropSeq: 0, placedSeq: 0 };
+        return {
+          removed: parseJsonArray(row.removed),
+          drops: parseJsonArray(row.drops),
+          placed: parseJsonArray(row.placed),
+          dropSeq: Math.max(0, Number(row.dropSeq) || 0),
+          placedSeq: Math.max(0, Number(row.placedSeq) || 0)
+        };
+      }
+      async saveWorldState(state) {
+        if (!state) return false;
+        const removed = JSON.stringify(Array.isArray(state.removed) ? state.removed : []);
+        const drops = JSON.stringify(Array.isArray(state.drops) ? state.drops : []);
+        const placed = JSON.stringify(Array.isArray(state.placed) ? state.placed : []);
+        const dropSeq = Math.max(0, Math.floor(Number(state.dropSeq) || 0));
+        const placedSeq = Math.max(0, Math.floor(Number(state.placedSeq) || 0));
+        await this.db.$executeRaw`
+      INSERT INTO world_state (id, removed, drops, placed, drop_seq, placed_seq, updated_at)
+      VALUES (1, ${removed}::jsonb, ${drops}::jsonb, ${placed}::jsonb, ${dropSeq}, ${placedSeq}, now())
+      ON CONFLICT (id) DO UPDATE SET
+        removed = EXCLUDED.removed,
+        drops = EXCLUDED.drops,
+        placed = EXCLUDED.placed,
+        drop_seq = EXCLUDED.drop_seq,
+        placed_seq = EXCLUDED.placed_seq,
+        updated_at = now()`;
+        return true;
+      }
+      async resetWorldState() {
+        await this.db.$executeRaw`DELETE FROM world_state WHERE id = 1`;
+        return true;
+      }
       // --- Envanter (aynı sınıfta toplandı: tek bağlantı, tek işlem sınırı) ---
       async list(userId) {
         const rows = await this.db.$queryRaw`
@@ -39592,6 +45298,35 @@ var require_PrismaUserRepository = __commonJS({
       RETURNING item_id AS "itemId", item_type AS "itemType", count`;
         return rows[0] ? { ...rows[0], count: Number(rows[0].count) } : null;
       }
+      // Envanterin tamamini tek islemde esitler: oyuncunun anlik envanteri
+      // veritabaniyla birebir ayni kalir (toplama, birakma, uretim, /give).
+      async syncInventory(userId, items) {
+        if (!userId) return false;
+        const merged = /* @__PURE__ */ new Map();
+        for (const item of items || []) {
+          const itemId = item && (item.itemId || item.id);
+          if (!itemId) continue;
+          const count = Math.max(0, Math.floor(Number(item.count) || 0));
+          if (count <= 0) continue;
+          const existing = merged.get(itemId);
+          if (existing) existing.count += count;
+          else merged.set(itemId, {
+            itemId,
+            itemType: item.itemType || item.item_type || "misc",
+            count
+          });
+        }
+        return this.db.$transaction(async (tx) => {
+          await tx.$executeRaw`
+        DELETE FROM user_inventory WHERE user_id = ${userId}::uuid`;
+          for (const item of merged.values()) {
+            await tx.$executeRaw`
+          INSERT INTO user_inventory (user_id, item_id, item_type, count)
+          VALUES (${userId}::uuid, ${item.itemId}, ${item.itemType}, ${item.count})`;
+          }
+          return true;
+        });
+      }
       // Atomik düşme: yeterli adet yoksa hiçbir şey silinmez/azaltılmaz.
       async take(userId, itemId, count = 1) {
         const amount = Math.max(1, Math.floor(Number(count) || 1));
@@ -39610,6 +45345,18 @@ var require_PrismaUserRepository = __commonJS({
         });
       }
     };
+    function parseJsonArray(value) {
+      if (Array.isArray(value)) return value;
+      if (typeof value === "string") {
+        try {
+          const parsed = JSON.parse(value);
+          return Array.isArray(parsed) ? parsed : [];
+        } catch (error) {
+          return [];
+        }
+      }
+      return [];
+    }
     function normalizeAccount(row) {
       return {
         id: row.id,
@@ -39787,17 +45534,19 @@ var fs = require("fs");
 var path = require("path");
 var { Server } = require_dist2();
 var { GameWorld } = require_GameWorld();
+var GameData = require_GameData();
 var { GameClock, PlayerRegistry } = require_GameClock();
 var { InventoryStore } = require_InventoryStore();
 var { attachSocketHandlers } = require_SocketHandlers();
+var { AdminStore } = require_AdminStore();
 var { createAuthLayer, tryCreatePrismaClient } = require_auth();
 var { PrismaUserRepository } = require_PrismaUserRepository();
 var { createAuthRouter, limiterResetRoute } = require_routes();
 var app = express();
 var server = http.createServer(app);
 var io = new Server(server, { cors: { origin: "*" } });
-var MIN_VERSION = "1.0.0";
-var MAX_VERSION = "1.0.0";
+var MIN_VERSION = "1.3.0";
+var MAX_VERSION = "1.3.0";
 function isVersionAllowed(v) {
   if (!v) return false;
   return v >= MIN_VERSION && v <= MAX_VERSION;
@@ -39816,7 +45565,15 @@ io.use((socket, next) => {
 });
 var url = "http://127.0.0.1:12090/";
 var text = "Oyun sunucusu \xE7al\u0131\u015F\u0131yor";
-var CLIENT_ROOT = path.join(__dirname, "..");
+var CLIENT_ROOT_CANDIDATES = [
+  path.join(__dirname, ".."),
+  path.join(__dirname, "..", ".."),
+  path.join(__dirname, "..", "..", ".."),
+  process.cwd()
+];
+var CLIENT_ROOT = CLIENT_ROOT_CANDIDATES.find(
+  (dir) => fs.existsSync(path.join(dir, "index.html"))
+) || path.join(__dirname, "..");
 app.use(express.static(CLIENT_ROOT));
 app.use("/shared", express.static(path.join(CLIENT_ROOT, "shared")));
 var prisma = tryCreatePrismaClient();
@@ -39832,30 +45589,100 @@ var store = new InventoryStore(world);
 var players = new PlayerRegistry();
 var clock = new GameClock(io);
 clock.start();
-attachSocketHandlers(io, world, store, clock, players, authLayer);
-var serverSettingsPath = path.join(
-  __dirname,
-  "..",
-  "shared",
-  "serverSettings.json"
+var adminStore = new AdminStore();
+var gameHandlers = attachSocketHandlers(
+  io,
+  world,
+  store,
+  clock,
+  players,
+  authLayer,
+  adminStore
 );
-var serverSettings = { port: 12090, corsOrigin: "*" };
+function startTerminal() {
+  const readline = require("readline");
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    prompt: "mapex> "
+  });
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      rl.close();
+    } catch (error) {
+    }
+    let exited = false;
+    const done = () => {
+      if (exited) return;
+      exited = true;
+      process.exit(0);
+    };
+    try {
+      io.close();
+    } catch (error) {
+    }
+    try {
+      server.close(done);
+    } catch (error) {
+      done();
+    }
+    const timer = setTimeout(done, 1500);
+    if (timer.unref) timer.unref();
+  };
+  console.log(
+    "[Terminal] /komut yazabilirsin (\xF6rn. /help, /hitbox on, /grid on). Kapat: /exit"
+  );
+  rl.prompt();
+  rl.on("line", async (line) => {
+    const text2 = String(line || "").trim();
+    if (text2) {
+      try {
+        const result = await gameHandlers.runCommand(text2);
+        if (result && result.reply) console.log(result.reply);
+        if (result && result.exit) {
+          shutdown();
+          return;
+        }
+      } catch (error) {
+        console.error("[Terminal] Komut hatas\u0131:", error.message);
+      }
+    }
+    rl.prompt();
+  });
+}
+var settingsCandidates = [
+  path.join(__dirname, "..", "..", "shared", "settings.json"),
+  path.join(__dirname, "..", "shared", "settings.json"),
+  path.join(CLIENT_ROOT, "shared", "settings.json")
+];
+var settingsPath = settingsCandidates.find((file) => fs.existsSync(file)) || settingsCandidates[0];
+var serverSettings = { port: 12090, corsOrigin: "*", enableEnemies: true };
 try {
+  const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   serverSettings = {
     ...serverSettings,
-    ...JSON.parse(fs.readFileSync(serverSettingsPath, "utf8"))
+    ...parsed && parsed.server ? parsed.server : {}
   };
 } catch (error) {
   console.warn(
-    "[Sunucu] serverSettings.json okunamad\u0131, varsay\u0131lanlar kullan\u0131l\u0131yor:",
+    "[Sunucu] settings.json okunamad\u0131, varsay\u0131lanlar kullan\u0131l\u0131yor:",
     error.message
   );
 }
+var enemyTickMs = Math.max(20, Number(GameData.enemiesGlobal().tickRateMs) || 50);
+setInterval(() => {
+  world.update(io, clock, players, serverSettings);
+}, enemyTickMs);
 var PORT = process.env.PORT || serverSettings.port;
-server.listen(
-  PORT,
-  () => console.log(`[Sunucu] \x1B]8;;${url}\x07${text}\x1B]8;;\x07`)
-);
+server.listen(PORT, () => {
+  console.log(
+    `\x1B[32m[Sunucu]\x1B[0m \x1B]8;;${url}\x07${text}\x1B]8;;\x07`
+  );
+  startTerminal();
+});
 /*! Bundled license information:
 
 depd/index.js:

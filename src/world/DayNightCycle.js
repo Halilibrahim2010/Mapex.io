@@ -4,8 +4,6 @@ export const NIGHT_MAX_ALPHA = 0.975; // gece neredeyse kapkara: fenerler gerçe
 export const DAY_LENGTH_MS = 15 * 60 * 1000; // one full in-game day = 15 real minutes
 export const START_HOUR = 10;
 export const TIME_SKIP_FACTOR = 40;   // Zaman hızlandırma tuşu (") basılıyken zaman kaç kat hızlı akar
-export const LIGHT_RADIUS = 56;       // varsayılan çekirdek; gerçek değer objectDefs.json -> lighting'den gelir
-export const LIGHT_FALLOFF = 2.0;     // varsayılan sönümleme; objectDefs.json -> lighting'den okunur
 // Fener ışığının sıcak turuncu parıltısı (karanlık delmenin üstüne eklenir).
 export const LAMP_GLOW_COLOR = 'rgba(255, 170, 80, 0.14)';
 // Gece katmanı canvas'ı ekran çözünürlüğünden bağımsız sınırlı boyutta çizilir;
@@ -15,6 +13,7 @@ const NIGHT_DRAW_INTERVAL_MS = 33; // en fazla ~30 fps yeniden çizim
 
 import { getSettings, onSettingsChange, keyCodeName } from '../core/GameSettings.js';
 import { getLightingSettings } from '../core/ObjectDefs.js';
+import { dayInfoAt } from '../core/SharedRules.js';
 
 // Hours where darkness transitions happen.
 const SUNRISE_START = 5, SUNRISE_END = 7;
@@ -29,6 +28,9 @@ export class DayNightCycle {
     this.clockText = null;
     // Sunucu saat senkronizasyonu: { serverNow, dayLength, recvAt }
     this.syncedTime = null;
+    this.bloodMoon = false;
+    this.bloodMoonEdge = null;
+    this._bloodMoonBannerDay = null;
     // Zaman hızlandırma (") yalnızca yönetici (op) yetkisiyle açıktır.
     this.isAdmin = false;
     this._skipAccumulator = 0;
@@ -57,6 +59,8 @@ export class DayNightCycle {
     this.syncedTime = {
       serverNow: state.serverNow,
       dayLength: state.dayLength || DAY_LENGTH_MS,
+      dayNumber: Number.isFinite(Number(state.dayNumber)) ? Number(state.dayNumber) : null,
+      bloodMoon: state.bloodMoon === undefined ? undefined : Boolean(state.bloodMoon),
       recvAt: performance.now()
     };
   }
@@ -97,6 +101,7 @@ export class DayNightCycle {
     }).setOrigin(1, 0).setScrollFactor(0).setDepth(NIGHT_OVERLAY_DEPTH + 1);
     // Ana menüde arka planda sadece harita görünsün: saat yazısı oyun başlayana dek gizli.
     this.clockText.setVisible(false);
+    this._createBloodMoonEdge(w, h);
     this._bindTimeSkipKey();
     this._unbindSettings = onSettingsChange(() => this._bindTimeSkipKey());
     this.refreshSize();
@@ -119,6 +124,74 @@ export class DayNightCycle {
     this.nightTex = this.scene.textures.createCanvas('night_canvas', size.width, size.height);
   }
 
+  // Kanlı ay kenar efekti: ekranın kenarlarına doğru kızaran yumuşak halka.
+  _createBloodMoonEdge(w, h) {
+    const scene = this.scene;
+    if (!scene || !scene.textures || typeof scene.textures.createCanvas !== 'function') return;
+    if (!scene.add || typeof scene.add.image !== 'function') return;
+    const key = 'blood_moon_edge';
+    if (scene.textures.exists(key)) scene.textures.remove(key);
+    const cw = Math.max(2, Math.min(480, Math.round(w)));
+    const ch = Math.max(2, Math.min(270, Math.round(h)));
+    const tex = scene.textures.createCanvas(key, cw, ch);
+    const ctx = tex && tex.context;
+    if (!ctx || typeof ctx.createRadialGradient !== 'function') return;
+    const grad = ctx.createRadialGradient(
+      cw / 2, ch / 2, Math.min(cw, ch) * 0.26,
+      cw / 2, ch / 2, Math.hypot(cw, ch) * 0.52
+    );
+    grad.addColorStop(0, 'rgba(170,0,0,0)');
+    grad.addColorStop(0.6, 'rgba(170,0,0,0.16)');
+    grad.addColorStop(1, 'rgba(210,0,0,0.7)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, cw, ch);
+    if (typeof tex.refresh === 'function') tex.refresh();
+    this.bloodMoonEdge = scene.add.image(0, 0, key)
+      .setOrigin(0, 0).setScrollFactor(0)
+      .setDepth(NIGHT_OVERLAY_DEPTH + 0.8)
+      .setDisplaySize(w, h).setVisible(false);
+  }
+
+  _updateBloodMoon() {
+    let active = false;
+    let dayNumber = 0;
+    if (this.syncedTime) {
+      const s = this.syncedTime;
+      const absolute = s.serverNow + (performance.now() - s.recvAt);
+      const info = dayInfoAt(absolute, s.dayLength);
+      // Sunucu durumu kanlı ay bayrağını açıkça taşıyorsa ona da güven;
+      // aksi halde sunucu saatinden türet (istemci saati kullanılmaz).
+      active = info.bloodMoon || Boolean(s.bloodMoon);
+      dayNumber = s.dayNumber || info.dayNumber;
+    }
+    const was = this.bloodMoon;
+    this.bloodMoon = active;
+    const edge = this.bloodMoonEdge;
+    if (edge) {
+      if (typeof edge.setVisible === 'function') edge.setVisible(active);
+      if (active && typeof edge.setAlpha === 'function') {
+        edge.setAlpha(0.55 + 0.25 * Math.sin(performance.now() / 420));
+      }
+    }
+    if (active) {
+      if (!was && this._bloodMoonBannerDay !== dayNumber) {
+        this._bloodMoonBannerDay = dayNumber;
+        const banner = this.scene && this.scene.eventBanner;
+        if (banner && typeof banner.push === 'function') {
+          banner.push({
+            id: `bloodMoon:${dayNumber}`,
+            kind: 'bloodMoon',
+            title: 'KANLI AY',
+            text: 'Tüm yaratıklar uyanıyor ve güçlendi!',
+            durationMs: 9000
+          });
+        }
+      }
+    } else if (this._bloodMoonBannerDay !== null) {
+      this._bloodMoonBannerDay = null;
+    }
+  }
+
   // Keep the overlay covering the screen on resize.
   refreshSize(width, height) {
     if (!this.overlay) return;
@@ -127,6 +200,9 @@ export class DayNightCycle {
     this._createNightCanvas(w, h);
     this.overlay.setTexture('night_canvas');
     this.overlay.setDisplaySize(w, h);
+    if (this.bloodMoonEdge && typeof this.bloodMoonEdge.setDisplaySize === 'function') {
+      this.bloodMoonEdge.setDisplaySize(w, h);
+    }
     this._lastDrawKey = null;
     if (this.clockText) this.clockText.setPosition(w - 12, 12);
   }
@@ -179,14 +255,20 @@ export class DayNightCycle {
       }
     }
 
+    this._updateBloodMoon();
+
     const nightness = this.nightness;
     if (nightness <= 0.01) {
-      this.overlay.setVisible(false);
+      if (this.overlay && typeof this.overlay.setVisible === 'function') {
+        this.overlay.setVisible(false);
+      }
       this._lastDrawKey = null;
       this._setClockText();
       return;
     }
-    this.overlay.setVisible(true);
+    if (this.overlay && typeof this.overlay.setVisible === 'function') {
+      this.overlay.setVisible(true);
+    }
 
     // Canvas'ı yeniden çiz: karanlık katman + karakter etrafında ışık dairesi.
     const w = this.scene.scale.width;

@@ -1,6 +1,6 @@
 import { createCharAnims } from "../animations/CharAnims.js";
 import { ANIM_STATE, animKeyOf } from "./AnimState.js";
-import { getObjectDef, getCombatDefs, getHeldItemSettings } from "../core/ObjectDefs.js";
+import { getObjectDef, getCombatDefs, getHeldItemSettings, getEnemiesGlobal } from "../core/ObjectDefs.js";
 
 // Uzak oyuncunun kesme barı: kendi barımız yeşil, başkasınınki sarı.
 const HOLD_BAR_WIDTH = 52;
@@ -36,6 +36,7 @@ export class RemotePlayer {
     this.targetY = y;
     this.facingLeft = false;
     this.animState = ANIM_STATE.IDLE; // Sunucudan gelen animasyon durumu
+    this._lastAnimKey = `${this.charKey}_idle`;
     this.health = 100;
     this.maxHealth = 100;
     this.invincible = false;
@@ -44,6 +45,12 @@ export class RemotePlayer {
     this.holdBar = scene.add.graphics();
     this.holdBar.setVisible(false);
     this.hold = { id: null, progress: 0, x: 0, y: 0 };
+
+    // Baş üstü can barı: düşmanlarla aynı JSON görünümü (render.healthBar).
+    const renderCfg = (getEnemiesGlobal() || {}).render || {};
+    this.healthBarCfg = renderCfg.healthBar || {};
+    this.healthBar = scene.add.graphics();
+    this.healthBar.setVisible(false);
 
     this.heldItemId = null;
     this.heldItemSprite = scene.add.sprite(x, y, this.charKey).setVisible(false);
@@ -69,9 +76,50 @@ export class RemotePlayer {
   }
 
   setHealth(health, maxHealth) {
+    const wasDead = this.health <= 0;
     if (Number.isFinite(maxHealth) && maxHealth > 0) this.maxHealth = maxHealth;
     if (Number.isFinite(health))
       this.health = Math.max(0, Math.min(this.maxHealth, health));
+    if (this.health <= 0) {
+      this.animState = ANIM_STATE.DEATH;
+    } else if (wasDead) {
+      this.animState = ANIM_STATE.RESPAWN;
+    }
+    this._drawHealthBar();
+  }
+
+  // Baş üstü can barı: yalnızca canı 0 ile max arasında olan (hasarlı ve
+  // canlı) uzak oyuncularda görünür. Ölü oyuncuda gizlenir.
+  _drawHealthBar(depth) {
+    const bar = this.healthBar;
+    if (!bar) return;
+    const cfg = this.healthBarCfg || {};
+    const width = Number(cfg.width) || 46;
+    const height = Number(cfg.height) || 5;
+    const offsetY = Number(cfg.offsetY) || 86;
+    const ratio = this.health / Math.max(1, this.maxHealth);
+    if (!(this.health > 0 && ratio > 0 && ratio < 1)) {
+      if (bar.visible) bar.clear();
+      bar.setVisible(false);
+      return;
+    }
+    const pad = Number(cfg.borderPadding) || 1;
+    const bx = this.sprite.x - width / 2;
+    const by = this.sprite.y - offsetY;
+    const borderColor = Number.isFinite(Number(cfg.borderColor))
+      ? Number(cfg.borderColor)
+      : 0x000000;
+    const borderAlpha = cfg.borderAlpha === undefined ? 0.55 : Number(cfg.borderAlpha);
+    bar.clear();
+    bar.setVisible(true);
+    bar.setDepth(9400);
+    bar.fillStyle(borderColor, borderAlpha);
+    bar.fillRoundedRect(bx - pad, by - pad, width + pad * 2, height + pad * 2, 2);
+    bar.fillStyle(Number(cfg.trackColor) || 0x3a2a18, 1);
+    bar.fillRoundedRect(bx, by, width, height, 1);
+    const fillWidth = Math.max(2, width * ratio);
+    bar.fillStyle(Number(cfg.fillColor) || 0xe0e000, 1);
+    bar.fillRoundedRect(bx, by, fillWidth, height, 1);
   }
 
   setName(name) {
@@ -80,14 +128,16 @@ export class RemotePlayer {
   }
 
   // /tp komutu: isinlanan oyuncu kayarak degil aninda yeni konumda gorunur.
-  teleport(x, y) {
+  teleport(x, y, respawn = false) {
     const nextX = Number.isFinite(Number(x)) ? Number(x) : this.sprite.x;
     const nextY = Number.isFinite(Number(y)) ? Number(y) : this.sprite.y;
     this.targetX = nextX;
     this.targetY = nextY;
     this.sprite.setPosition(nextX, nextY);
     this.nameText.setPosition(nextX, nextY - 44);
+    if (respawn) this.animState = ANIM_STATE.RESPAWN;
     if (this.holdBar) this.holdBar.clear();
+    this._drawHealthBar();
     if (this.heldItemSprite && this.heldItemSprite.visible) {
       const holdCfg = getHeldItemSettings();
       const offX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
@@ -154,6 +204,7 @@ export class RemotePlayer {
     this.charKey = key;
     createCharAnims(this.scene, key);
     this.sprite.setTexture(key);
+    this._lastAnimKey = `${key}_idle`;
     this.sprite.play(`${key}_idle`, true);
   }
 
@@ -177,13 +228,12 @@ export class RemotePlayer {
       this.nameText.setPosition(roundedX, roundedY - 44);
     }
 
-    // Animasyon: sunucudan gelen durum (idle/walk/chop) uygulanır.
+    // Animasyon: sunucudan gelen durum (idle/walk/chop/ölüm/doğuş) uygulanır.
+    // Tek seferlik ölüm/doğuş animasyonları bittiğinde baştan oynatılmaz.
     const targetAnim = animKeyOf(this.charKey, this.animState);
-    if (
-      !this.sprite.anims.isPlaying ||
-      this.sprite.anims.currentAnim.key !== targetAnim
-    ) {
+    if (targetAnim !== this._lastAnimKey) {
       this.sprite.play(targetAnim, true);
+      this._lastAnimKey = targetAnim;
     }
 
     // Kamera-göreli y-sort
@@ -195,6 +245,9 @@ export class RemotePlayer {
     // Karşı oyuncunun kesme barı (sarı) hedef nesnenin üstünde çizilir.
     this._drawHoldBar();
     if (this.holdBar.visible) this.holdBar.setDepth(feetY + 1);
+
+    // Baş üstü can barı (yalnızca hasarlı ve canlıyken görünür).
+    this._drawHealthBar(feetY);
 
     if (this.heldItemSprite && this.heldItemSprite.visible) {
       const holdCfg = getHeldItemSettings();
@@ -215,6 +268,7 @@ export class RemotePlayer {
     this.sprite.destroy();
     this.nameText.destroy();
     if (this.holdBar) this.holdBar.destroy();
+    if (this.healthBar) this.healthBar.destroy();
     if (this.heldItemSprite) this.heldItemSprite.destroy();
   }
 }

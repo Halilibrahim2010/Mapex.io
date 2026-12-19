@@ -41,6 +41,8 @@ export class PauseMenu {
     );
 
     escKey.on('down', () => {
+      // Ana menüdeyken ESC duraklatma menüsü açmaz.
+      if (!this.scene.isStarted) return;
       // Ayarlar paneli açıkken ESC'yi o panel yönetir; panel az önce ESC ile
       // kapandıysa bu basımı menü tekrar kapatmasın diye yok sayarız.
       if (this.scene.settingsOpen) return;
@@ -103,7 +105,10 @@ export class PauseMenu {
       { label: 'Başarımlar', action: () => { self.close(); if (self.callbacks.onOpenAchievements) self.callbacks.onOpenAchievements(); } },
       { label: 'Dükkan', action: () => { self.close(); if (self.callbacks.onOpenShop) self.callbacks.onOpenShop(); } },
       { label: 'Nasıl Oynanır?', action: () => { self.close(); if (self.callbacks.onOpenHelp) self.callbacks.onOpenHelp(); } },
-      { label: 'Ana Menü', action: () => { window.location.reload(); } }
+      { label: 'Ana Menü', action: () => {
+        if (self.scene && typeof self.scene.returnToMainMenu === 'function') self.scene.returnToMainMenu();
+        else window.location.reload();
+      } }
     ];
 
     const bw = 260;

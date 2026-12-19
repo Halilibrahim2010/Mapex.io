@@ -1,0 +1,479 @@
+{
+  "crafting": {
+    "version": 1,
+    "recipes": [
+      {
+        "id": "stick",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "stick",
+          "count": 1
+        }
+      },
+      {
+        "id": "stone_axe",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 2
+          },
+          {
+            "itemId": "stone",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "stone_axe",
+          "count": 1
+        }
+      },
+      {
+        "id": "campfire",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 3
+          },
+          {
+            "itemId": "stone",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "campfire",
+          "count": 1
+        }
+      },
+      {
+        "id": "stone_sword",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 3
+          }
+        ],
+        "output": {
+          "itemId": "stone_sword",
+          "count": 1
+        }
+      },
+      {
+        "id": "hearty_stew",
+        "inputs": [
+          {
+            "itemId": "berry",
+            "count": 3
+          },
+          {
+            "itemId": "wood",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "hearty_stew",
+          "count": 1
+        }
+      },
+      {
+        "id": "torch",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "torch",
+          "count": 1
+        }
+      },
+      {
+        "id": "hero_brew",
+        "inputs": [
+          {
+            "itemId": "red_essence",
+            "count": 1
+          },
+          {
+            "itemId": "shadow_dust",
+            "count": 1
+          },
+          {
+            "itemId": "ember_shard",
+            "count": 1
+          },
+          {
+            "itemId": "berry",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "hero_brew",
+          "count": 1
+        }
+      },
+      {
+        "id": "speed_tonic",
+        "inputs": [
+          {
+            "itemId": "red_essence",
+            "count": 1
+          },
+          {
+            "itemId": "shadow_dust",
+            "count": 1
+          },
+          {
+            "itemId": "berry",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "speed_tonic",
+          "count": 1
+        }
+      },
+      {
+        "id": "chest",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 6
+          },
+          {
+            "itemId": "stone",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "chest",
+          "count": 1
+        }
+      },
+      {
+        "id": "fishing_rod",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 2
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "fishing_rod",
+          "count": 1
+        }
+      },
+      {
+        "id": "fish_skewer",
+        "inputs": [
+          {
+            "itemId": "fish",
+            "count": 2
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "fish_skewer",
+          "count": 1
+        }
+      },
+      {
+        "id": "stone_skin",
+        "inputs": [
+          {
+            "itemId": "stone",
+            "count": 3
+          },
+          {
+            "itemId": "ember_shard",
+            "count": 1
+          },
+          {
+            "itemId": "berry",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "stone_skin",
+          "count": 1
+        }
+      },
+      {
+        "id": "stone_wall",
+        "inputs": [
+          {
+            "itemId": "stone",
+            "count": 4
+          }
+        ],
+        "output": {
+          "itemId": "stone_wall",
+          "count": 1
+        }
+      },
+      {
+        "id": "wood_fence",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 2
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wood_fence",
+          "count": 1
+        }
+      },
+      {
+        "id": "wood_axe",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "wood_axe",
+          "count": 1
+        }
+      },
+      {
+        "id": "wood_sword",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "wood_sword",
+          "count": 1
+        }
+      },
+      {
+        "id": "wood_knife",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wood_knife",
+          "count": 1
+        }
+      },
+      {
+        "id": "stone_knife",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "stone_knife",
+          "count": 1
+        }
+      },
+      {
+        "id": "barrel",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 5
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "barrel",
+          "count": 1
+        }
+      }
+    ]
+  },
+  "fishing": {
+    "cooldownMs": 3500,
+    "range": 96,
+    "requiresItem": "fishing_rod",
+    "pool": [
+      {
+        "itemId": "fish",
+        "weight": 66,
+        "count": 1
+      },
+      {
+        "itemId": "rare_fish",
+        "weight": 18,
+        "count": 1
+      },
+      {
+        "itemId": "berry",
+        "weight": 10,
+        "count": 1
+      },
+      {
+        "itemId": "stick",
+        "weight": 6,
+        "count": 1
+      }
+    ]
+  },
+  "events": {
+    "firstJoin": {
+      "id": "controls",
+      "kind": "notice",
+      "title": "Hoş geldin!",
+      "text": "W A S D ile hareket et, shift ile koş",
+      "delayMs": 500,
+      "durationMs": 8000
+    },
+    "firstChopHint": {
+      "id": "firstChopHint",
+      "kind": "goal",
+      "title": "İlk Görev",
+      "text": "Ağaç kırarak bi başlangıç yapabilirsin!",
+      "delayMs": 15000
+    },
+    "achievementNotice": {
+      "kind": "notice",
+      "durationMs": 7500
+    },
+    "death": {
+      "id": "death",
+      "kind": "notice",
+      "title": "Vefat Ettin",
+      "text": "Envanterinin yarısı yere düştü.",
+      "durationMs": 7000
+    },
+    "placeWater": {
+      "id": "placeWater",
+      "kind": "notice",
+      "text": "Suyun üstüne bir şey koyamazsın.",
+      "durationMs": 3500
+    },
+    "levelUp": {
+      "kind": "notice",
+      "title": "Seviye Atladın!",
+      "text": "Yeni seviye: {level}",
+      "durationMs": 6000
+    },
+    "nightFalls": {
+      "id": "nightFalls",
+      "kind": "notice",
+      "title": "Gece Çöktü",
+      "text": "Canavarlar uyanıyor; kamp ateşi ve meşale ışığında kal.",
+      "durationMs": 5500
+    },
+    "dayBreaks": {
+      "id": "dayBreaks",
+      "kind": "notice",
+      "title": "Gün Ağardı",
+      "text": "Güneş yüzünü gösterdi. Toplama ve üretim zamanı!",
+      "durationMs": 5000
+    },
+    "fishNoWater": {
+      "id": "fishNoWater",
+      "kind": "notice",
+      "title": "Olta",
+      "text": "Balık tutmak için su kenarına yaklaş.",
+      "durationMs": 3000
+    },
+    "fishCaught": {
+      "id": "fishCaught",
+      "kind": "notice",
+      "title": "Balık Tuttun!",
+      "text": "{item} yakaladın.",
+      "durationMs": 3500
+    },
+    "goldGained": {
+      "id": "goldGained",
+      "kind": "notice",
+      "title": "Altın Kazandın!",
+      "text": "+{amount} altın (Dükkandan harcayabilirsin)",
+      "durationMs": 2400
+    }
+  },
+  "help": {
+    "title": "NASIL OYNANIR",
+    "sections": [
+      {
+        "heading": "Hareket ve Savaş",
+        "lines": [
+          "W A S D / ok tuşları: hareket • Sol Shift: koş (enerji harcar)",
+          "Sol tık: ağaç/kütük kes veya yumruk at • 1-5: hotbar seç"
+        ]
+      },
+      {
+        "heading": "Toplama ve Envanter",
+        "lines": [
+          "E: yerdeki eşyayı al veya yere konan nesneyi geri al",
+          "I: envanter / üretim • Q: seçili eşyayı yere bırak",
+          "F: yiyecek/iksir tüket veya eşya yerleştir • G: seçili yiyecek/iksiri kullan",
+          "Sandıkta E ile aç, tek tıkla hepsini koy/al; envanterde Sırala düğmesi var."
+        ]
+      },
+      {
+        "heading": "Hayatta Kalma",
+        "lines": [
+          "Gece canavarları uyanır; kamp ateşi ve meşale ışığında kal.",
+          "Kamp ateşi yakınındaki oyuncuları iyileştirir; çilek ve yahni can verir.",
+          "Ölünce envanterinin yarısı yere düşer — dikkatli ol!"
+        ]
+      },
+      {
+        "heading": "Keşif ve İlerleme",
+        "lines": [
+          "K: başarımlar • M: mini harita • Enter: sohbet (/help yazar)",
+          "Ağaç, canavar, üretim ve başarımlar XP kazandırır; seviye atlayınca güçlenirsin.",
+          "Erzak sandıklarını kır, canavar ganimetleriyle Kahraman İksiri üret.",
+          "Olta ile göl kenarında balık tut (G); balıklar can ve enerji verir.",
+          "B: dükkan — altınla alışveriş yap, fazla kaynakları altına sat."
+        ]
+      }
+    ]
+  }
+}

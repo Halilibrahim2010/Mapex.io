@@ -1,4 +1,4 @@
-// Başarımlar paneli: shared/achievements.json'daki tüm başarımları listeler,
+// Başarımlar paneli: shared/economy.json (achievements)'daki tüm başarımları listeler,
 // açılanları altın rozetiyle işaretler. Açma/kapama sahne tarafından yönetilir;
 // panel yalnızca çizim yapar ve durum bilgisini okur.
 import { getAchievementsDefs } from '../core/ObjectDefs.js';

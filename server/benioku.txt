@@ -8,6 +8,11 @@ Aşağıda sunucuyu derlemek ve çalıştırılabilir dosyaya dönüştürmek i�
 
 ```
 
+# package.json içindeki build betiği (esbuild devDependency olarak kurulur):
+npm install
+npm run build
+
+# eşdeğer komut:
 npx esbuild server.js --bundle --platform=node --target=node18 --outfile=dist/bundle.js --external:@prisma/client --external:.prisma
 
 if (!(Test-Path "node.exe")) {

@@ -1,0 +1,72 @@
+{
+  "audio": {
+    "music": {
+      "enabled": true,
+      "day": {
+        "tempoMs": 620,
+        "wave": "triangle",
+        "gain": 0.045,
+        "restEvery": 5,
+        "notes": [
+          523.25,
+          587.33,
+          659.25,
+          783.99,
+          659.25,
+          587.33,
+          523.25,
+          392.0,
+          440.0,
+          523.25
+        ]
+      },
+      "night": {
+        "tempoMs": 1150,
+        "wave": "sine",
+        "gain": 0.05,
+        "restEvery": 4,
+        "notes": [
+          220.0,
+          261.63,
+          329.63,
+          246.94,
+          196.0,
+          220.0,
+          174.61,
+          196.0
+        ]
+      }
+    }
+  },
+  "weather": {
+    "enabled": true,
+    "cycle": {
+      "chanceRain": 0.45,
+      "minClearMs": 45000,
+      "maxClearMs": 120000,
+      "minRainMs": 18000,
+      "maxRainMs": 42000,
+      "transitionMs": 3500
+    },
+    "rain": {
+      "dropCount": 150,
+      "speedMin": 620,
+      "speedMax": 980,
+      "slant": 80,
+      "length": 13,
+      "alpha": 0.42,
+      "color": 1898295
+    },
+    "thunder": {
+      "enabled": true,
+      "minMs": 9000,
+      "maxMs": 24000,
+      "flashAlpha": 0.34,
+      "flashMs": 90
+    },
+    "sound": {
+      "gain": 0.14,
+      "lowpassHz": 1500
+    }
+  }
+}

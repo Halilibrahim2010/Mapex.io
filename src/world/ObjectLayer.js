@@ -1,8 +1,9 @@
 // Dünyadaki nesneler (taş, kaya, ağaç, çiçek, lamba…) tek katmanda yaşar.
-// Hangi türün nasıl çizileceği tamamen shared/objectDefs.json'dan gelir:
+// Hangi türün nasıl çizileceği tamamen shared/world.json'dan gelir:
 // yeni bir nesne eklemek için buraya kod yazmak GEREKMEZ.
 import { eachChunkInWindow } from '../world/WindowHelper.js';
 import { getObjectDef, getGameData, resolveCollider, resolveGroundOffset } from '../core/ObjectDefs.js';
+import { tileIsDesertAtWorld } from '../core/SharedRules.js';
 
 const SHADOW_DEPTH = 1;
 
@@ -126,10 +127,21 @@ export class ObjectLayer {
   // nesnenin hemen ARKASINA (depth - 1) yumuşak bir leke çizilir.
   // Hangi gölge asset'inin (1..6) kullanılacağı ve ne kadar yayılacağı
   // tamamen JSON'dan gelir; kodda nesne adı geçmez.
+  _isDesertAt(x, y) {
+    const gen = this.gen || (this.terrain && this.terrain.generator) || null;
+    const cfg = gen && gen.biomeConfig;
+    if (!cfg) return false;
+    const chunkSize = Math.max(1, Number(gen.chunkSize) || 16);
+    const tileSize = Math.max(1, Number(gen.tileSize) || 32);
+    return tileIsDesertAtWorld(cfg, chunkSize, tileSize, x, y);
+  }
+
   _createShadow(def, x, groundY) {
     const shadow = def.shadow;
     const texture = def.shadowTexture;
     if (!shadow || !texture || !this.scene.textures.exists(texture)) return null;
+    // Çöl karolarında gölge oluşmaz.
+    if (this._isDesertAt(x, groundY)) return null;
     // offsetY yer çizgisinden ölçülür; 0 gölgeyi tam ayağın üstüne oturtur.
     const sprite = this.scene.add.image(x + (shadow.offsetX || 0), groundY + (shadow.offsetY || 0), texture);
     if (shadow.width && shadow.height) sprite.setDisplaySize(shadow.width, shadow.height);
@@ -198,6 +210,7 @@ export class ObjectLayer {
   // Verilen gölge bloğundan sprite üretir (stump gibi yerel gölgeler için).
   _createShadowFrom(shadow, x, y) {
     if (!shadow) return null;
+    if (this._isDesertAt(x, y)) return null;
     const texture = this._shadowFile(shadow);
     if (!texture || !this.scene.textures.exists(texture)) return null;
     const sprite = this.scene.add.image(x + (shadow.offsetX || 0), y + (shadow.offsetY || 0), texture);

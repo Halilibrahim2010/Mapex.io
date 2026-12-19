@@ -1,7 +1,8 @@
 // Auth HTTP uçlarının sözleşmesi: sunucu 12090'da çalışıyor olmalı.
 // Asıl doğrulanan: jeton geçersizse oyunun KİLİTLENMEDİĞİ (misafir döner).
 // Çalıştır:  node test/auth-http.mjs
-const BASE = 'http://localhost:12090/auth';
+const URL = process.env.SERVER_URL || 'http://localhost:12090';
+const BASE = URL + '/auth';
 
 // Hız sınırı test kancası: sunucu MAPEX_ALLOW_TEST_HOOKS=1 ile açılmalı.
 // Yoksa bu çağrı sessizce yok sayılır ve testler limiti aşarsa görünür şekilde

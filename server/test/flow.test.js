@@ -171,13 +171,26 @@ async function main() {
 
   const dropId = spawnedDrops.drops[0].id;
   const stoneBeforePickup = totalOf(invDrop, 'stone');
-  const peerRemoved = once(peer, 'dropRemoved');
+  const peerRemovedIds = [];
+  const onPeerRemoved = (data) => { if (data && data.id) peerRemovedIds.push(data.id); };
+  peer.on('dropRemoved', onPeerRemoved);
+  let pickupStateEvents = 0;
+  const onPickupState = () => { pickupStateEvents++; };
+  socket.on('inventoryState', onPickupState);
   socket.emit('pickup', { id: dropId });
   const invTaken = await once(socket, 'inventoryState');
-  const removed = await peerRemoved;
-  check('alınan eşya herkesten silindi', removed.id === dropId, removed);
-  check('alınan eşya envantere girdi', totalOf(invTaken, 'stone') === stoneBeforePickup + 1,
+  await wait(250);
+  socket.off('inventoryState', onPickupState);
+  peer.off('dropRemoved', onPeerRemoved);
+  check('aynı türden tüm düşenler tek seferde alındı',
+    totalOf(invTaken, 'stone') === stoneBeforePickup + 2,
     `${stoneBeforePickup} -> ${totalOf(invTaken, 'stone')}`);
+  check('toplamada tek envanter durumu yayınlandı', pickupStateEvents === 1, pickupStateEvents);
+  check('alınan iki eşya da herkesten silindi',
+    spawnedDrops.drops.length === 2
+      && spawnedDrops.drops.every((d) => peerRemovedIds.includes(d.id))
+      && peerRemovedIds.length === 2,
+    { expected: spawnedDrops.drops.map((d) => d.id), removed: peerRemovedIds });
 
   socket.emit('timeSkip', { ms: 5000 });
   socket.disconnect();

@@ -1,4 +1,4 @@
-// Başarım takibi: tanımlar shared/achievements.json'dan gelir. Sunucu
+// Başarım takibi: tanımlar shared/economy.json'dan (achievements) gelir. Sunucu
 // yetkilidir; hangi başarımın açıldığını burada izlenir ve onUnlock kancasıyla
 // altın ödenir + istemciye duyurulur.
 const GameData = require('./GameData');

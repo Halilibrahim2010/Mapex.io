@@ -1,9 +1,9 @@
-// Sunucunun veri katmanı: tek kaynak shared/objectDefs.json.
+// Sunucunun veri katmanı: tek kaynak shared/*.json (gruplanmış alan dosyaları).
 // İstemci ObjectDefs.js'i, sunucu ise GameData.js kullanır → tanım iki yerde tutulmaz.
 const fs = require('fs');
 const path = require('path');
 
-const jsonPath = path.join(__dirname, '..', '..', 'shared', 'objectDefs.json');
+const jsonPath = path.join(__dirname, '..', '..', 'shared', 'world.json');
 const data = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
 
 function readSharedJson(file, fallback) {
@@ -16,13 +16,18 @@ function readSharedJson(file, fallback) {
   }
 }
 
-const enemies = readSharedJson('enemiesDefs.json', { global: {}, enemies: {} });
-const combat = readSharedJson('combatDefs.json', {
+const creatures = readSharedJson('creatures.json', { animations: {}, combat: {}, enemies: {} });
+const economy = readSharedJson('economy.json', { achievements: [], progression: {}, shop: {} });
+const gameplay = readSharedJson('gameplay.json', { crafting: {}, fishing: {}, events: {}, help: {} });
+const environment = readSharedJson('environment.json', { audio: {}, weather: {} });
+
+const enemies = creatures.enemies || { global: {}, enemies: {} };
+const combat = creatures.combat || {
   player: { attack: {}, holdItem: {} },
   effects: {}
-});
-const animations = readSharedJson('animationsDefs.json', {});
-const events = readSharedJson('eventsDefs.json', {
+};
+const animations = creatures.animations || {};
+const events = (gameplay.events) || {
   firstJoin: {
     id: 'controls',
     kind: 'notice',
@@ -37,13 +42,13 @@ const events = readSharedJson('eventsDefs.json', {
     delayMs: 15000
   },
   achievementNotice: { kind: 'notice', durationMs: 7500 }
-});
-const achievements = readSharedJson('achievements.json', { achievements: [] });
-const progression = readSharedJson('progression.json', {
+};
+const achievements = { achievements: Array.isArray(economy.achievements) ? economy.achievements : [] };
+const progression = economy.progression || {
   xpPerLevel: 100,
   xp: { chopTree: 4, chopLog: 2, pick: 1, craft: 6, killEnemy: 12, killPlayer: 20, achievement: 25, fish: 3 }
-});
-const fishing = readSharedJson('fishingDefs.json', {
+};
+const fishing = (gameplay.fishing) || {
   cooldownMs: 3500,
   range: 96,
   requiresItem: 'fishing_rod',
@@ -51,14 +56,20 @@ const fishing = readSharedJson('fishingDefs.json', {
     { itemId: 'fish', weight: 70, count: 1 },
     { itemId: 'rare_fish', weight: 20, count: 1 }
   ]
-});
-const shop = readSharedJson('shopDefs.json', { items: [] });
+};
+const shop = economy.shop || { items: [] };
+const audio = environment.audio || {};
+const weather = environment.weather || {};
 
 const objects = data.objects || {};
 const stats = data.stats || [];
 
 function def(id) {
   return Object.prototype.hasOwnProperty.call(objects, id) ? objects[id] : null;
+}
+
+function weatherDefs() {
+  return weather;
 }
 
 function enemiesGlobal() {
@@ -222,6 +233,7 @@ module.exports = {
   data,
   objects,
   def,
+  weatherDefs,
   enemiesGlobal,
   enemyDef,
   enemyNames,

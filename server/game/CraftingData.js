@@ -1,11 +1,11 @@
-// Uretim tarifleri: tek kaynak shared/crafting.json.
+// Uretim tarifleri: tek kaynak shared/gameplay.json -> crafting.
 // Tarif dosyasi SADECE ne girer / ne cikar bilgisini tutar; esya gorunumu
-// objectDefs.json'da tanimlanir. Istemci src/core/Crafting.js'i kullanir.
+// world.json'da tanimlanir. Istemci src/core/Crafting.js'i kullanir.
 const fs = require('fs');
 const path = require('path');
 const GameData = require('./GameData');
 
-const jsonPath = path.join(__dirname, '..', '..', 'shared', 'crafting.json');
+const jsonPath = path.join(__dirname, '..', '..', 'shared', 'gameplay.json');
 let data = null;
 
 function isValidRecipe(recipe) {
@@ -26,7 +26,8 @@ function isValidRecipe(recipe) {
 
 function load() {
   if (data) return data;
-  const source = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  const root = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+  const source = root.crafting || {};
   const recipes = [];
   const byId = new Map();
   for (const recipe of source.recipes || []) {

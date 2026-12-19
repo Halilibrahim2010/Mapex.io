@@ -191,7 +191,6 @@ const SPECS = {
   }
 };
 
-export const COMMAND_NAMES = Object.keys(SPECS);
 
 export function isCommand(text) {
   return String(text || '').trim().startsWith('/');
@@ -649,8 +648,4 @@ export function parseCommand(text, options = {}) {
     return parsed.error ? { ...base, ok: false, error: parsed.error } : { ...base, ...parsed };
   }
   return { ...base, ok: false, error: usageError('help', context) };
-}
-
-export function allCommandSpecs() {
-  return SPECS;
 }

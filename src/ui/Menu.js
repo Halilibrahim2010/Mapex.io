@@ -1,4 +1,4 @@
-// Karakter ızgarası ve isim girişi. Karakter listesi shared/objectDefs.json'dan
+// Karakter ızgarası ve isim girişi. Karakter listesi shared/world.json'dan
 // gelir; yeni karakter eklemek için bu dosyaya dokunmak gerekmez.
 // PreloadScene veriyi zaten yüklediyse fetch yapılmaz (tek istek).
 import { ensureGameData, getCharacters } from '../core/ObjectDefs.js';

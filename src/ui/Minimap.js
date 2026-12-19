@@ -70,7 +70,7 @@ export class Minimap {
   layout(width, height) {
     const w = Number(width) || (this.scene.scale && this.scene.scale.width) || 1280;
     this.x = Math.round(w - 12 - SIZE);
-    this.y = 40;
+    this.y = 45;
     if (this.image) this.image.setPosition(this.x, this.y);
     this._drawFrame();
   }

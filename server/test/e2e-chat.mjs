@@ -3,7 +3,7 @@
 // Sunucu 12090'da çalışıyor olmalı:  node test/e2e-chat.mjs
 import { io } from 'socket.io-client';
 
-const URL = 'http://localhost:12090';
+const URL = process.env.SERVER_URL || 'http://localhost:12090';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const results = [];
@@ -52,7 +52,7 @@ async function main() {
 
   // --- 2. Özel mesaj: yalnızca hedef ---------------------------------------
   await sleep(SPAM_WINDOW_MS);
-  await connect('Hasan'); // üçüncü oyuncu: özel mesajı görmemeli
+  const hasan = await connect('Hasan'); // üçüncü oyuncu: özel mesajı görmemeli
   await sleep(400);
 
   b.events.chatMessage.length = 0;
@@ -99,10 +99,12 @@ async function main() {
   console.log(`\n${results.length - failed.length}/${results.length} sohbet kontrolü geçti`);
   a.socket.close();
   b.socket.close();
+  hasan.socket.close();
   if (failed.length) {
     console.log('BAŞARISIZ: ' + failed.map((f) => f.name).join(' | '));
     process.exit(1);
   }
+  process.exit(0);
 }
 
 main();

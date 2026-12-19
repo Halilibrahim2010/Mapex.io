@@ -20,8 +20,8 @@ global.Phaser = {
   Physics: { Arcade: { Sprite: class {} } }
 };
 
-const objectSource = JSON.parse(fs.readFileSync(path.join(root, 'shared', 'objectDefs.json'), 'utf8'));
-const { loadGameData, resolveCollider, resolveGroundOffset } = await import(
+const objectSource = JSON.parse(fs.readFileSync(path.join(root, 'shared', 'world.json'), 'utf8'));
+const { loadGameData, resolveCollider, resolveGroundOffset, getMenuBackgroundSettings, getObjectDef } = await import(
   new URL('../../src/core/ObjectDefs.js', import.meta.url).href
 );
 loadGameData(objectSource);
@@ -38,6 +38,7 @@ const clientGen = new WorldGenerator(chunkSize, tileSize);
 const terrain = new TerrainSystem(clientGen);
 clientGen.isWaterAt = (x, y) => terrain.isWaterAt(x, y);
 const server = new WorldCollision();
+const worldRules = require('../../shared/worldRules.js');
 
 // --- 1. Su üretimi / sorgusu ------------------------------------------------
 let waterMismatch = null;
@@ -202,6 +203,444 @@ if (edge) {
     }
   }
   check('su kısıtı oyuncuyla aynı (30px ayak ofseti)', !waterMismatch, waterMismatch);
+}
+
+// --- 6. Biyom eşdeğerliği (plains / forest / desert) -----------------------
+let biomeMismatch = null;
+const seenBiomes = new Set();
+for (let cy = -4; cy <= 4 && !biomeMismatch; cy++) {
+  for (let cx = -4; cx <= 4 && !biomeMismatch; cx++) {
+    const clientBiome = clientGen.biomeAt(cx, cy);
+    const serverBiome = server.biomeAt(cx, cy);
+    seenBiomes.add(clientBiome);
+    if (clientBiome !== serverBiome) {
+      biomeMismatch = { cx, cy, client: clientBiome, server: serverBiome };
+      break;
+    }
+    if (clientGen.groundTextureAt(cx, cy) !== server.groundTextureAt(cx, cy)) {
+      biomeMismatch = { cx, cy, clientGround: clientGen.groundTextureAt(cx, cy), serverGround: server.groundTextureAt(cx, cy) };
+      break;
+    }
+  }
+}
+check('biyom seçimi ve zemin dokusu istemci ve sunucuda aynı', !biomeMismatch, biomeMismatch);
+
+// Karo bazlı zemin/geçiş dokusu da istemci ve sunucuda aynı.
+const tilesetCfg = objectSource.biomes.tileset;
+const tileNumberText = (n) => (String(n).length === 1 ? '0' + String(n) : String(n));
+const naturalTexture = tilesetCfg.atlas.replace('{n}', tileNumberText(tilesetCfg.naturalTile));
+const desertTexture = tilesetCfg.atlas.replace('{n}', tileNumberText(tilesetCfg.desertTile));
+let cellMismatch = null;
+let transitionCells = 0;
+let naturalTilesInDesertChunk = 0;
+let desertTilesInNaturalChunk = 0;
+let scaleMismatch = null;
+let tileMismatch = null;
+let transitionMismatch = null;
+let blockMismatch = null;
+let mixedAdjacentTiles = 0;
+const transitionTilesUsed = new Set();
+const cornerTilesUsed = new Set();
+const groundBlock = Math.max(1, Math.floor(Number(tilesetCfg.blockTiles) || 1));
+const texForNumber = (n) => tilesetCfg.atlas.replace('{n}', tileNumberText(n));
+for (let cy = -4; cy <= 4 && !cellMismatch; cy++) {
+  for (let cx = -4; cx <= 4 && !cellMismatch; cx++) {
+    const chunkBiome = clientGen.biomeAt(cx, cy);
+    for (let row = 0; row < chunkSize && !cellMismatch; row++) {
+      for (let col = 0; col < chunkSize; col++) {
+        const a = clientGen.groundTextureAtCell(cx, cy, col, row);
+        const b = server.groundTextureAtCell(cx, cy, col, row);
+        const ta = clientGen.groundTileAtCell(cx, cy, col, row);
+        const tb = server.groundTileAtCell(cx, cy, col, row);
+        if (a !== b) { cellMismatch = { cx, cy, col, row, client: a, server: b }; break; }
+        if (!scaleMismatch && (ta.scale !== 2 || ta.sourceSize !== 32
+          || ta.blockTiles !== groundBlock)) {
+          scaleMismatch = { cx, cy, col, row, scale: ta.scale, sourceSize: ta.sourceSize, blockTiles: ta.blockTiles };
+        }
+        const gx = cx * chunkSize + col;
+        const gy = cy * chunkSize + row;
+        const blockCol = Math.floor(gx / groundBlock) * groundBlock;
+        const blockRow = Math.floor(gy / groundBlock) * groundBlock;
+        const offCol = ((gx % groundBlock) + groundBlock) % groundBlock;
+        const offRow = ((gy % groundBlock) + groundBlock) % groundBlock;
+        const anchor = clientGen.groundTileAtCell(cx, cy, col - offCol, row - offRow);
+        // Beklenen karo: doğal bloklar 38; çöl blokları komşu doğal
+        // bloklara göre transitionTiles / cornerTiles seçer.
+        const sample = { x: blockCol + Math.floor(groundBlock / 2), y: blockRow + Math.floor(groundBlock / 2) };
+        const anchorInfo = { block: groundBlock, gx: blockCol, gy: blockRow };
+        const cardinal = worldRules.groundBlockNeighborMask(
+          objectSource.biomes, chunkSize, anchorInfo, sample, false);
+        const diagonal = worldRules.groundBlockNeighborMask(
+          objectSource.biomes, chunkSize, anchorInfo, sample, true);
+        let expectedEntry;
+        if (!anchor.desert) expectedEntry = tilesetCfg.naturalTile;
+        else if (cardinal !== 0) expectedEntry = tilesetCfg.transitionTiles[cardinal];
+        else if (diagonal !== 0) expectedEntry = tilesetCfg.cornerTiles[diagonal];
+        else expectedEntry = tilesetCfg.desertTile;
+        const expectedNumber = expectedEntry && typeof expectedEntry === 'object'
+          ? expectedEntry.tile : expectedEntry;
+        const expectedFlipX = Boolean(expectedEntry && expectedEntry.flipX);
+        const expectedFlipY = Boolean(expectedEntry && expectedEntry.flipY);
+        const expectedTexture = texForNumber(expectedNumber);
+        if (!tileMismatch && (ta.texture !== expectedTexture || tb.texture !== expectedTexture
+          || ta.desert !== tb.desert
+          || Boolean(ta.flipX) !== expectedFlipX || Boolean(tb.flipX) !== expectedFlipX
+          || Boolean(ta.flipY) !== expectedFlipY || Boolean(tb.flipY) !== expectedFlipY)) {
+          tileMismatch = {
+            cx, cy, col, row, client: ta, server: tb, expectedTexture,
+            expectedNumber, expectedFlipX, expectedFlipY, cardinal, diagonal
+          };
+        }
+        if (anchor.desert && cardinal !== 0) {
+          transitionCells++;
+          transitionTilesUsed.add(expectedNumber);
+          if (!transitionMismatch && ta.texture !== tb.texture) {
+            transitionMismatch = { cx, cy, col, row, ta, tb };
+          }
+        }
+        if (anchor.desert && cardinal === 0 && diagonal !== 0) cornerTilesUsed.add(expectedNumber);
+        if (!blockMismatch && (
+          ta.blockCol !== blockCol || ta.blockRow !== blockRow
+          || ta.cropSize !== 0
+          || ta.desert !== anchor.desert || ta.texture !== anchor.texture
+          || tb.desert !== anchor.desert || tb.texture !== anchor.texture
+          || tb.blockCol !== blockCol || tb.blockRow !== blockRow
+        )) {
+          blockMismatch = {
+            cx, cy, col, row,
+            client: ta, server: tb, anchor,
+            expectBlock: { blockCol, blockRow }
+          };
+        }
+        if (col > 0) {
+          const left = clientGen.groundTileAtCell(cx, cy, col - 1, row);
+          if (left.desert !== ta.desert) mixedAdjacentTiles++;
+        }
+        if (chunkBiome === 'desert' && !ta.desert) naturalTilesInDesertChunk++;
+        if (chunkBiome !== 'desert' && ta.desert) desertTilesInNaturalChunk++;
+      }
+    }
+  }
+}
+check('karo bazlı zemin/geçiş dokusu istemci ve sunucuda aynı', !cellMismatch, cellMismatch);
+check('eski FieldsTile dokuları 32px kaynaktan 2x ölçekle 2x2 blok kaplıyor (kırpma yok)',
+  !scaleMismatch && !tileMismatch && !blockMismatch && Number(tilesetCfg.scale) === 2
+    && Number(tilesetCfg.blockTiles) === 2 && Number(tilesetCfg.sourceSize) === 32,
+  { scaleMismatch, tileMismatch, blockMismatch, tileset: tilesetCfg });
+check('zemin seçimi komşu 2x2 bloklarda değişebiliyor',
+  mixedAdjacentTiles > 0, { mixedAdjacentTiles });
+check('çöl ve doğal zemin dokuları eski tilesetten üretiliyor',
+  transitionCells > 0
+    && tilesetCfg.atlas === 'assets/Tiles0/FieldsTile_{n}.png'
+    && naturalTexture === 'assets/Tiles0/FieldsTile_38.png'
+    && desertTexture === 'assets/Tiles0/FieldsTile_01.png',
+  { transitionCells, naturalTexture, desertTexture });
+check('çöl ↔ doğal sınırında geçiş karoları kullanılıyor',
+  Boolean(tilesetCfg.transitionTiles && tilesetCfg.transitionTiles.length === 16)
+    && Boolean(tilesetCfg.cornerTiles && tilesetCfg.cornerTiles.length === 16)
+    && transitionCells > 0 && transitionTilesUsed.size >= 4 && !transitionMismatch,
+  { transitionCells, used: Array.from(transitionTilesUsed), transitionMismatch });
+check('çöl ve doğal biyomlar tile düzeyinde iç içe geçebiliyor',
+  naturalTilesInDesertChunk > 0 && desertTilesInNaturalChunk > 0,
+  { naturalTilesInDesertChunk, desertTilesInNaturalChunk });
+check('üç biyom da (plains/forest/desert) üretiliyor',
+  seenBiomes.has('plains') && seenBiomes.has('forest') && seenBiomes.has('desert'),
+  Array.from(seenBiomes));
+const biomeDefs = objectSource.biomes.list;
+check('orman ağaç ve çalı yoğunluğu artırılmış',
+  Number(biomeDefs.forest.spawnMultipliers.tree) > 1
+    && Number(biomeDefs.forest.spawnMultipliers.berryBush) > 1
+    && Number(biomeDefs.desert.grass.chanceMultiplier) === 0);
+check('biyom bölgeleri genişletilmiş, tileset 32x32 kaynak ve 2x ölçekli',
+  Number(objectSource.biomes.regionSizeChunks) >= 3
+    && objectSource.biomes.tileset
+    && Number(objectSource.biomes.tileset.sourceSize) === 32
+    && Number(objectSource.biomes.tileset.scale) === 2);
+check('çim ölçeği 3 ve çiçek spawn ayarı tanımlı',
+  Number(objectSource.terrain.grass.scale) === 3
+    && objectSource.objects.flower
+    && objectSource.objects.flower.spawn
+    && Number(objectSource.objects.flower.spawn.chance) > 0);
+
+// --- 6a. GroundLayer: 32px kaynak 2x ölçekle 64x64 (2x2 karo) çizilir ------
+{
+  const { GroundLayer } = await import(new URL('../../src/world/GroundLayer.js', import.meta.url).href);
+  const images = [];
+  const makeImage = (x, y, texture) => {
+    const img = {
+      x, y, texture, originX: 0.5, originY: 0.5, scaleX: 1, scaleY: 1,
+      depth: 0, cropped: false,
+      setOrigin(ox, oy) { this.originX = ox; this.originY = oy; return this; },
+      setDepth(d) { this.depth = d; return this; },
+      setScale(sx, sy) { this.scaleX = sx; this.scaleY = sy === undefined ? sx : sy; return this; },
+      setFlipX() { return this; }, setFlipY() { return this; },
+      setCrop() { this.cropped = true; return this; },
+      setAlpha() { return this; }, destroy() { this.destroyed = true; }
+    };
+    images.push(img);
+    return img;
+  };
+  const renderScene = {
+    RENDER_DISTANCE: 0,
+    textures: { exists: () => true },
+    cameras: { main: { scrollX: 0, scrollY: 0 } },
+    add: {
+      group() {
+        const children = [];
+        return {
+          children,
+          add(o) { children.push(o); return this; },
+          destroy() { this.destroyed = true; }
+        };
+      },
+      image: (x, y, texture) => makeImage(x, y, texture),
+      rectangle: (x, y, w, h) => makeImage(x, y, '__rect__'),
+      graphics: () => makeImage(0, 0, '__gfx__'),
+      text: () => makeImage(0, 0, '__text__')
+    }
+  };
+  const gf = new WorldGenerator(chunkSize, tileSize);
+  gf.isWaterAt = () => false;
+  // Su/göl çizimini devre dışı bırak: yalnızca zemin bloklarını incele.
+  const noWaterTerrain = {
+    generator: gf,
+    groundTileAtCell: (cx, cy, col, row) => gf.groundTileAtCell(cx, cy, col, row),
+    groundTextureAt: (cx, cy) => gf.groundTextureAt(cx, cy),
+    waterDepthAt: () => -1,
+    isWaterAt: () => false
+  };
+  const layer = new GroundLayer(renderScene, gf, noWaterTerrain, new Set());
+  layer._render(0, 0, '0,0');
+  const groundImages = images.filter((img) => img.texture && img.texture.startsWith('assets/Tiles0/FieldsTile_'));
+  const expectedPerSide = chunkSize / groundBlock;
+  const expectedCount = expectedPerSide * expectedPerSide;
+  const sourceSize = Number(tilesetCfg.sourceSize);
+  const rendered = groundImages.map((img) => ({
+    x: img.x, y: img.y, w: sourceSize * img.scaleX, h: sourceSize * img.scaleY,
+    originX: img.originX, originY: img.originY, scale: img.scaleX, cropped: img.cropped
+  }));
+  const xs = new Set(rendered.map((r) => r.x));
+  const ys = new Set(rendered.map((r) => r.y));
+  const pitch = tileSize * groundBlock;
+  let coverageOk = true;
+  for (const r of rendered) {
+    if (r.x % pitch !== 0 || r.y % pitch !== 0 || r.originX !== 0 || r.originY !== 0
+      || r.scale !== Number(tilesetCfg.scale) || r.cropped
+      || r.w !== pitch || r.h !== pitch) {
+      coverageOk = false;
+      break;
+    }
+  }
+  check('GroundLayer zemin görsellerini 2x2 karo (64x64) bloklar halinde boşluksuz çizer',
+    groundImages.length === expectedCount && rendered.length === expectedCount
+      && xs.size === expectedPerSide && ys.size === expectedPerSide && coverageOk
+      && pitch === 64 && sourceSize * Number(tilesetCfg.scale) === 64,
+    { count: groundImages.length, expectedCount, xs: xs.size, ys: ys.size, coverageOk, sample: rendered[0] });
+}
+
+// --- 6b. Çöl karolarında çim / çiçek / ağaç ve gölge olmaz ----------------
+const desertBlockedTypes = Object.keys(objectSource.objects).filter((id) => {
+  const def = objectSource.objects[id];
+  return def && def.spawn && def.spawn.chance > 0
+    && worldRules.biomeSpawnMultiplier(objectSource.biomes, 'desert', id) <= 0;
+});
+let blockedOnDesert = 0;
+let blockedOnNatural = 0;
+let blockedInDesertChunkNatural = 0;
+let grassOnDesert = 0;
+let grassOnNatural = 0;
+let grassInDesertChunkNatural = 0;
+let desertPoint = null;
+let naturalPoint = null;
+for (let cy = -4; cy <= 4; cy++) {
+  for (let cx = -4; cx <= 4; cx++) {
+    const chunkBiome = clientGen.biomeAt(cx, cy);
+    const perType = clientGen.generateObjects(cx, cy);
+    for (const type of desertBlockedTypes) {
+      for (const item of perType[type] || []) {
+        const isDesert = worldRules.tileIsDesertAtWorld(
+          clientGen.biomeConfig, chunkSize, tileSize, item.x, item.y);
+        if (isDesert) blockedOnDesert++;
+        else {
+          blockedOnNatural++;
+          if (chunkBiome === 'desert') blockedInDesertChunkNatural++;
+        }
+      }
+    }
+    for (const grass of clientGen.generateGround(cx, cy)) {
+      const isDesert = worldRules.tileIsDesertAtWorld(
+        clientGen.biomeConfig, chunkSize, tileSize, grass.x, grass.y);
+      if (isDesert) grassOnDesert++;
+      else {
+        grassOnNatural++;
+        if (chunkBiome === 'desert') grassInDesertChunkNatural++;
+      }
+    }
+    for (let row = 0; row < chunkSize && (!desertPoint || !naturalPoint); row++) {
+      for (let col = 0; col < chunkSize; col++) {
+        const tx = cx * chunkSize + col;
+        const ty = cy * chunkSize + row;
+        const x = (tx + 0.5) * tileSize;
+        const y = (ty + 0.5) * tileSize;
+        const d = worldRules.tileIsDesertAtWorld(clientGen.biomeConfig, chunkSize, tileSize, x, y);
+        if (d && !desertPoint) desertPoint = { x, y };
+        if (!d && !naturalPoint) naturalPoint = { x, y };
+        if (desertPoint && naturalPoint) break;
+      }
+    }
+  }
+}
+check('çöl karolarında yasaklı çiçek/ağaç/çalı/kasa/log üretilmez',
+  desertBlockedTypes.length >= 2 && blockedOnDesert === 0 && blockedOnNatural > 0,
+  { desertBlockedTypes, blockedOnDesert, blockedOnNatural });
+check('çöl chunk içindeki doğal ceplerde bitkiler görülebilir',
+  blockedInDesertChunkNatural > 0, { blockedInDesertChunkNatural });
+check('çöl karolarında çim üretilmez, doğal karolarda üretilir',
+  grassOnDesert === 0 && grassOnNatural > 0 && grassInDesertChunkNatural > 0,
+  { grassOnDesert, grassOnNatural, grassInDesertChunkNatural });
+check('çöl ve doğal test noktaları bulundu',
+  Boolean(desertPoint && naturalPoint)
+    && worldRules.tileIsDesertAtWorld(clientGen.biomeConfig, chunkSize, tileSize, desertPoint.x, desertPoint.y)
+    && !worldRules.tileIsDesertAtWorld(clientGen.biomeConfig, chunkSize, tileSize, naturalPoint.x, naturalPoint.y),
+  { desertPoint, naturalPoint });
+
+const shadowLayer = new ObjectLayer(makeScene(), clientGen, terrain, {});
+const stoneDef = getObjectDef('stone');
+const treeDef = getObjectDef('tree');
+check('çöl karosunda nesne gölgesi oluşmaz, doğal karoda oluşur',
+  stoneDef && stoneDef.shadowTexture && treeDef && treeDef.shadowTexture
+    && shadowLayer._createShadow(stoneDef, desertPoint.x, desertPoint.y) === null
+    && shadowLayer._createShadow(treeDef, desertPoint.x, desertPoint.y) === null
+    && Boolean(shadowLayer._createShadow(stoneDef, naturalPoint.x, naturalPoint.y))
+    && shadowLayer._createShadowFrom(stoneDef.shadow, desertPoint.x, desertPoint.y) === null
+    && Boolean(shadowLayer._createShadowFrom(stoneDef.shadow, naturalPoint.x, naturalPoint.y)),
+  { desertPoint, naturalPoint });
+
+const { PlacedSystem } = await import(new URL('../../src/systems/PlacedSystem.js', import.meta.url).href);
+const placedScene = {
+  generator: clientGen,
+  textures: { exists: () => true },
+  add: { image: () => makeSprite() }
+};
+// makeSprite zincirleme setDepth/setScale döndürmeli.
+placedScene.add.image = () => {
+  const sprite = makeSprite();
+  sprite.setDepth = function () { return this; };
+  sprite.setScale = function () { return this; };
+  sprite.setOrigin = function () { return this; };
+  sprite.setDisplaySize = function () { return this; };
+  sprite.setAlpha = function () { return this; };
+  return sprite;
+};
+const placed = new PlacedSystem(placedScene);
+const placedDesert = placed.add({ id: 'pl-desert', itemId: 'campfire', x: desertPoint.x, y: desertPoint.y });
+const placedNatural = placed.add({ id: 'pl-natural', itemId: 'campfire', x: naturalPoint.x, y: naturalPoint.y });
+check('yerleştirilen nesnenin gölgesi çölde yok, doğal karoda var',
+  Boolean(placedDesert && placedNatural)
+    && placedDesert.shadow === null && Boolean(placedNatural.shadow),
+  { desert: placedDesert && Boolean(placedDesert.shadow), natural: placedNatural && Boolean(placedNatural.shadow) });
+
+// --- 7. Çevrimdışı LocalServer: toplu toplama + rastgele doğuş ------------
+const { LocalServer } = await import(new URL('../../src/network/LocalServer.js', import.meta.url).href);
+{
+  const localScene = {
+    player: { x: 0, y: 0, setPosition() {} },
+    terrain: { isWaterAt: () => false },
+    layer: { colliders: new Map() },
+    playerName: 'Yerel'
+  };
+  const local = new LocalServer(localScene);
+  local.inventory = new Array(objectSource.inventorySlots).fill(null);
+  local.drops = [
+    { id: 'lw1', itemId: 'wood', x: 0, y: 0 },
+    { id: 'lw2', itemId: 'wood', x: 0, y: 0 },
+    { id: 'ls1', itemId: 'stone', x: 0, y: 0 }
+  ];
+  const events = [];
+  const unsub = [];
+  for (const name of ['inventoryState', 'dropRemoved', 'playerTeleport']) {
+    local.on(name, (data) => events.push({ name, data }));
+  }
+  local._takeDrop('lw1');
+  const removed = events.filter((e) => e.name === 'dropRemoved').map((e) => e.data.id);
+  const invEvents = events.filter((e) => e.name === 'inventoryState');
+  check('yerel modda aynı türden düşenler tek durumla toplandı',
+    invEvents.length === 1 && local.inventory[0] && local.inventory[0].count === 2
+      && removed.length === 2 && removed.includes('lw1') && removed.includes('lw2')
+      && local.drops.length === 1 && local.drops[0].id === 'ls1',
+    { invEvents: invEvents.length, removed, drops: local.drops.map((d) => d.id) });
+
+  // Dolu envanter: hiçbir drop kaldırılmaz, dropRemoved yayınlanmaz.
+  local.inventory = new Array(objectSource.inventorySlots).fill(null)
+    .map(() => ({ itemId: 'stone', count: 99 }));
+  local.drops = [
+    { id: 'lw3', itemId: 'wood', x: 0, y: 0 },
+    { id: 'lw4', itemId: 'wood', x: 0, y: 0 }
+  ];
+  events.length = 0;
+  local._takeDrop('lw3');
+  check('yerel modda dolu envanterde toplama geri alındı',
+    local.drops.length === 2 && events.every((e) => e.name !== 'dropRemoved')
+      && local.inventory.every((slot) => slot && slot.itemId === 'stone' && slot.count === 99),
+    events.map((e) => e.name));
+
+  local.dead = true;
+  events.length = 0;
+  local._handleRespawn();
+  const teleport = events.find((e) => e.name === 'playerTeleport');
+  check('yerel modda doğuş [-100, 100] karo → [-3200, 3200] piksel noktasına ışınlar',
+    Boolean(teleport) && teleport.data.respawn === true
+      && teleport.data.x % 32 === 0 && teleport.data.y % 32 === 0
+      && teleport.data.x >= -3200 && teleport.data.x <= 3200
+      && teleport.data.y >= -3200 && teleport.data.y <= 3200,
+    teleport && teleport.data);
+}
+
+// --- 8. Arayüz: uzak oyuncu can barı, menü arka planı ayarları -------------
+{
+  const { RemotePlayer } = await import(new URL('../../src/entities/RemotePlayer.js', import.meta.url).href);
+  const { isEnemySpawnActive, timeToMinutes } = await import(new URL('../../src/systems/MenuBackdrop.js', import.meta.url).href);
+  const bar = {
+    visible: false, depth: 0, fillCalls: 0, clearCalls: 0,
+    clear() { this.clearCalls++; return this; },
+    setVisible(v) { this.visible = v; return this; },
+    setDepth(d) { this.depth = d; return this; },
+    fillStyle() { return this; },
+    fillRoundedRect() { this.fillCalls++; return this; }
+  };
+  const remote = {
+    healthBar: bar,
+    healthBarCfg: { width: 46, height: 5, offsetY: 86, trackColor: 3811864, fillColor: 14694703, borderColor: 0, borderAlpha: 0.55, borderPadding: 1 },
+    sprite: { x: 100, y: 200 },
+    health: 100, maxHealth: 100
+  };
+  RemotePlayer.prototype._drawHealthBar.call(remote, 3100);
+  const hiddenFull = bar.visible === false;
+  remote.health = 45;
+  RemotePlayer.prototype._drawHealthBar.call(remote, 3100);
+  const shownHalf = bar.visible === true && bar.depth === 9400 && bar.fillCalls >= 3;
+  remote.health = 0;
+  RemotePlayer.prototype._drawHealthBar.call(remote, 3100);
+  const hiddenDead = bar.visible === false;
+  check('uzak oyuncu can barı dolu/ölüyken gizli, hasarlıyken üstte görünür',
+    hiddenFull && shownHalf && hiddenDead,
+    { hiddenFull, shownHalf, hiddenDead, depth: bar.depth });
+  check('yerel oyuncuda can barı çizimi yok',
+    !Object.prototype.hasOwnProperty.call((await import(new URL('../../src/entities/Player.js', import.meta.url).href)).Player.prototype, '_drawHealthBar'));
+
+  const menuCfg = getMenuBackgroundSettings();
+  check('menü arka planı negatif rastgele başlangıç ve sağa kayma ayarına sahip',
+    menuCfg.scrollSpeed > 0 && menuCfg.startMinX < 0 && menuCfg.startMaxX <= -1
+      && menuCfg.startMinX <= menuCfg.startMaxX && menuCfg.creatureMax >= 0,
+    menuCfg);
+  const dayDef = { spawn: { startTime: '05:30', endTime: '09:00' } };
+  const nightDef = { spawn: { startTime: '18:30', endTime: '04:00' } };
+  check('menü yaratıkları yalnızca saat penceresi uygunsa doğar',
+    isEnemySpawnActive(dayDef, timeToMinutes('06:30')) === true
+      && isEnemySpawnActive(dayDef, timeToMinutes('10:00')) === false
+      && isEnemySpawnActive(nightDef, timeToMinutes('23:00')) === true
+      && isEnemySpawnActive(nightDef, timeToMinutes('02:00')) === true
+      && isEnemySpawnActive(nightDef, timeToMinutes('12:00')) === false);
 }
 
 console.log(failed === 0 ? 'Dünya çarpışma eşdeğerlik testi geçti' : `Dünya çarpışma eşdeğerlik testi BAŞARISIZ (${failed})`);

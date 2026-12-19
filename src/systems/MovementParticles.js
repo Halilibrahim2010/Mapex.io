@@ -1,5 +1,5 @@
 // Oyuncu hareket tozu: yürürken çok az ve küçük, koşarken belirgin biçimde
-// daha fazla parçacık üretir. Tüm değerler shared/combatDefs.json içinden gelir.
+// daha fazla parçacık üretir. Tüm değerler shared/creatures.json (combat) içinden gelir.
 import { getParticleSettings } from "../core/ObjectDefs.js";
 
 function clamp(value, min, max) {

@@ -52,7 +52,17 @@ io.use((socket, next) => {
 const url = "http://127.0.0.1:12090/";
 const text = "Oyun sunucusu çalışıyor";
 
-const CLIENT_ROOT = path.join(__dirname, "..");
+// İstemci kökü: kaynak çalıştırmada server/../, paketlenmiş bundle'da
+// server/dist/../.. (proje kökü). index.html bulunan aday seçilir.
+const CLIENT_ROOT_CANDIDATES = [
+  path.join(__dirname, ".."),
+  path.join(__dirname, "..", ".."),
+  path.join(__dirname, "..", "..", ".."),
+  process.cwd(),
+];
+const CLIENT_ROOT = CLIENT_ROOT_CANDIDATES.find((dir) =>
+  fs.existsSync(path.join(dir, "index.html")),
+) || path.join(__dirname, "..");
 app.use(express.static(CLIENT_ROOT));
 // İstemci ve sunucu aynı tanım dosyasını okur (tek doğruluk kaynağı).
 app.use("/shared", express.static(path.join(CLIENT_ROOT, "shared")));
@@ -136,29 +146,31 @@ function startTerminal() {
   });
 }
 
-// Sunucu ayarları shared/serverSettings.json'dan okunur (yeni port: 12090).
-const serverSettingsPath = path.join(
-  __dirname,
-  "..",
-  "shared",
-  "serverSettings.json",
-);
+// Sunucu ayarları shared/settings.json -> server'dan okunur (yeni port: 12090).
+// Kaynak modda server/../shared, bundle modda server/dist/../../shared.
+const settingsCandidates = [
+  path.join(__dirname, "..", "..", "shared", "settings.json"),
+  path.join(__dirname, "..", "shared", "settings.json"),
+  path.join(CLIENT_ROOT, "shared", "settings.json"),
+];
+const settingsPath = settingsCandidates.find((file) => fs.existsSync(file)) || settingsCandidates[0];
 
-let serverSettings = { port: 12090, corsOrigin: "*" };
+let serverSettings = { port: 12090, corsOrigin: "*", enableEnemies: true };
 try {
+  const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   serverSettings = {
     ...serverSettings,
-    ...JSON.parse(fs.readFileSync(serverSettingsPath, "utf8")),
+    ...(parsed && parsed.server ? parsed.server : {}),
   };
 } catch (error) {
   console.warn(
-    "[Sunucu] serverSettings.json okunamadı, varsayılanlar kullanılıyor:",
+    "[Sunucu] settings.json okunamadı, varsayılanlar kullanılıyor:",
     error.message,
   );
 }
 
-// Oyun döngüsü: düşman simülasyonu shared/enemiesDefs.json'daki tickRateMs ile döner.
-// serverSettings.json yüklendikten sonra başlatılır.
+// Oyun döngüsü: düşman simülasyonu shared/creatures.json'daki tickRateMs ile döner.
+// settings.json yüklendikten sonra başlatılır.
 const enemyTickMs = Math.max(20, Number(GameData.enemiesGlobal().tickRateMs) || 50);
 setInterval(() => {
   world.update(io, clock, players, serverSettings);

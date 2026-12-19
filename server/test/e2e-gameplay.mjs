@@ -182,8 +182,8 @@ async function main() {
   const consumed = ahmet.events.itemConsumed[0];
   check('çilek yendi ve envanterden düştü (2 -> 1)',
     total(invAfterEat, 'berry') === 1, total(invAfterEat, 'berry'));
-  check('çilek canı 18 yeniledi (40 -> 58)',
-    Boolean(consumed) && healUpdate && healUpdate.health === 58, JSON.stringify(healUpdate));
+  check('çilek canı 15 yeniledi (40 -> 55)',
+    Boolean(consumed) && healUpdate && healUpdate.health === 55, JSON.stringify(healUpdate));
   check('itemConsumed enerji kazancı bildirdi',
     Boolean(consumed) && consumed.energy === 12, JSON.stringify(consumed));
 
@@ -266,9 +266,20 @@ async function main() {
   ahmet.socket.emit('chatSend', { kind: 'chat', text: '/tp Mehmet 1 0' });
   await sleep(400);
   ahmet.events.achievementUnlocked.length = 0;
+  mehmet.events.playerTeleport.length = 0;
   ahmet.socket.emit('chatSend', { kind: 'chat', text: '/hp Mehmet 10' });
   await sleep(400);
-  // Önceki ölümden sonra Mehmet hâlâ "ölü" sayılıyor olabilir: canı 10 yapınca doğar.
+  // Önceki ölümden sonra Mehmet hâlâ "ölü" sayılıyor olabilir: canı 10 yapınca
+  // rastgele [-100, 100] karo → [-3200, 3200] piksel noktasına doğar.
+  const respawnTp = mehmet.events.playerTeleport[mehmet.events.playerTeleport.length - 1];
+  check('ölümden dönüş rastgele [-100, 100] karo → piksel noktasına ışınlandı',
+    Boolean(respawnTp) && respawnTp.id === mehmet.socket.id && respawnTp.respawn === true
+      && respawnTp.x % 32 === 0 && respawnTp.y % 32 === 0
+      && respawnTp.x >= -3200 && respawnTp.x <= 3200
+      && respawnTp.y >= -3200 && respawnTp.y <= 3200,
+    JSON.stringify(respawnTp));
+  ahmet.socket.emit('chatSend', { kind: 'chat', text: '/tp Mehmet 1 0' });
+  await sleep(400);
   ahmet.socket.emit('playerAttackPlayer', { targetId: mehmet.socket.id });
   await sleep(350);
   const pvp = ahmet.events.achievementUnlocked.find((a) => a.id === 'first_pvp');

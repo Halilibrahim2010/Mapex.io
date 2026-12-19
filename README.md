@@ -15,7 +15,9 @@ yeterlidir.
 
 - **Açık, sonsuz ve deterministik dünya** — Harita prosedürel üretilir ama
   her oyuncu aynı dünyayı görür: çayırlar, göller, ağaçlar, kayalar, kütükler,
-  çiçekler, gaz lambaları.
+  çiçekler, gaz lambaları. Başlangıç bölgesi yeşil **ovalar**dır; dışarıda
+  ağaç ve çalıların sıklaştığı **ormanlar** ile turuncu zeminli **çöller**
+  birbirini izler.
 - **Görev ve etkinlik sistemi** — İlk girişte kontrolleri anlatan, başlamak
   için yol gösteren üst şeritler; kalıcı görevler ve tamamlanınca kaybolan
   bildirimler.
@@ -28,9 +30,15 @@ yeterlidir.
 - **Gündüz / gece döngüsü** — 1 oyun günü 15 gerçek dakikadır. Gece karanlık
   çöker; oyuncunun ışığı, gaz lambaları ve ateş böcekleri görünür olur.
 - **Savaş ve enerji** — Sol tıkla yumruk at, Shift ile koş; enerji tükenince
-  yavaşlarsın. Ölünce envanterinin yarısı yere düşer.
+  yavaşlarsın. Ölünce envanterinin yarısı yere düşer; ölüm ve doğuş
+  animasyonlarıyla rastgele bir noktada (her koordinat -100..100) yeniden
+  doğarsın. Uzak oyuncuların baş üstünde can barları görünür.
 - **Toplama, envanter ve üretim** — 15 slotluk envanter, 5 slotluk hotbar ve
-  tarifle eşya üretme. Kırılan nesnelerden düşen eşyaları herkes görebilir.
+  tarifle eşya üretme. Kırılan nesnelerden düşen eşyaları herkes görebilir;
+  aynı türden yerdeki tüm düşenler tek seferde ve atomik olarak toplanır.
+  Üretim paneli açılınca envanter sola kayar; tarif paneli ekran kenarına yapışmadan sağdaki alanı kullanır.
+- **Canlı ana menü** — Menü arka planı her açılışta rastgele bir noktadan
+  yavaşça sağa kayar; günün saatine uygun yaratıklar ortaya çıkabilir.
 - **Türkçe sohbet** — Genel sohbet, özel mesaj (`#isim mesaj`) ve bahsetme
   (`@isim`); ayrıca sohbetten çalışan yönetici/kolaylaştırıcı komutları.
 - **Çok oyunculu ve kalıcı dünya** — Sunucu yetkilidir: kesilen nesneler,
@@ -39,13 +47,14 @@ yeterlidir.
   sunucu bellek içi modda eksiksiz çalışır.
 - **Seviye ve deneyim (XP)** — Ağaç kesmek, avlamak, üretim yapmak ve başarım
   açmak XP kazandırır; seviye atlayınca şerit bildirimi gelir.
-- **Silahlar ve yapılar** — Taş balta, taş kılıç gibi silahlar hasarı artırır;
-  kamp ateşi, meşale ve sandık gibi yerleştirilebilir nesneler ışık verir,
-  oyuncuyu iyileştirir veya 15 slotluk ortak depolama sunar (`F` ile
-  yerleştir, `E` ile aç/geri al).
+- **Silahlar ve yapılar** — Tahta/taş kılıç, bıçak ve baltalar hasarı ya da
+  kesme hızını artırır; kamp ateşi, meşale, sandık ve fıçı gibi
+  yerleştirilebilir nesneler ışık verir, oyuncuyu iyileştirir veya ortak
+  depolama sunar (`F` ile yerleştir, `E` ile aç/geri al).
 - **Yiyecek, ganimet ve iksirler** — Çilek çalılarından çilek topla, çilek
   yahnisi pişir; canavarlardan düşen özlerle Rüzgar İksiri, Taş Deri İksiri ve
-  Kahraman İksiri üret. Erzak sandıklarını kırarak rastgele ödüller bul.
+  Kahraman İksiri üret. Dünyada rastgele çıkan kırılabilir sandıkları
+  parçalayarak rastgele ödüller bul.
 - **Balık tutma** — Olta üret, göl kenarında `G` ile oltayı at; balıkları
   yiyebilir ya da şiş yapabilirsin. Şanslı Balık daha çok can/enerji verir.
 - **Dükkan** — Başarımlardan ve canavarlardan kazandığın altınla `B` tuşuyla
@@ -71,8 +80,9 @@ yeterlidir.
 3. Taşları **E** ile al; ağaç ve kütükleri basılı sol tıkla kes.
 4. Düşmana veya başka bir oyuncuya tıklayarak yumruk at.
 5. **I** ile envanteri aç, **Q** ile eşya bırak, envanterden üretim yap.
-6. **F** ile seçili yerleştirilebilir eşyayı önüne koy; **E** ile aç/geri al,
-   **G** ile seçili yiyecek veya iksiri kullan, **1-5** ile hotbar seç.
+6. **F** ile seçili yiyecek/iksiri tüket ya da yerleştirilebilir eşyayı önüne koy;
+   **E** ile aç/geri al, **G** ile de seçili yiyecek veya iksiri kullanabilirsin,
+   **1-5** ile hotbar seç.
 7. **B** dükkanı, **K** başarımları, **M** mini haritayı, **Enter** ise sohbeti açar; `/help`
    komutları listeler (`/who`, `/where`, `/top`, `/stats`, `/achievements`,
    `/roll` dahil).
@@ -86,7 +96,7 @@ yeterlidir.
 | Sol tık (basılı) | Ağaç / kütük kes |
 | Sol tık | Yumruk / saldırı |
 | E | Yerdeki eşyayı al; sandığı aç / yere konan nesneyi geri al |
-| F | Seçili eşyayı yere yerleştir |
+| F | Seçili yiyecek/iksiri tüket veya eşyayı yere yerleştir |
 | G | Seçili yiyecek / iksiri kullan |
 | 1-5 | Hotbar slotu seç |
 | I | Envanter / üretim |
@@ -109,7 +119,7 @@ npm start          # http://localhost:12090
 ```
 
 Sunucu kapalıysa istemci otomatik olarak **tek kişilik yerel moda** geçer.
-Port `shared/serverSettings.json` dosyasından değiştirilebilir.
+Port `shared/settings.json` (`server` bölümü) dosyasından değiştirilebilir.
 
 ### Sunucu komutları
 
@@ -138,31 +148,32 @@ Oyun içeriği `shared/` altındaki JSON dosyalarından yönetilir:
 
 | Dosya | İçerik |
 |---|---|
-| `objectDefs.json` | Nesneler, nesne istatistikleri, aydınlatma, arayüz |
-| `combatDefs.json` | Hareket, enerji, saldırı, parçacık ayarları |
-| `enemiesDefs.json` | Yaratık türleri, doğma pencereleri, AI |
-| `crafting.json` | Üretim tarifleri |
-| `achievements.json` | Başarım isimleri, açıklamaları ve altın ödülleri |
-| `eventsDefs.json` | Karşılama, ipucu ve bildirim metinleri |
-| `audioDefs.json` | Gündüz/gece müzik notaları |
-| `weatherDefs.json` | Yağmur, gök gürültüsü ve hava durumu ayarları |
-| `progression.json` | Deneyim puanları, seviye eşiği, tavan bonusları, unvanlar |
-| `helpDefs.json` | "Nasıl Oynanır?" paneli metinleri |
-| `fishingDefs.json` | Balık tutma bekleme süresi, menzil ve av havuzu |
-| `shopDefs.json` | Dükkan ürünleri, adetleri ve altın fiyatları |
+| `world.json` | Nesneler, biyomlar (eski FieldsTile karoları 2x ölçekle), arazi, aydınlatma, nesne istatistikleri, arayüz, karakterler, menü arka planı |
+| `creatures.json` | Animasyon kare aralıkları, savaş/hareket/enerji ayarları, yaratık türleri ve AI |
+| `economy.json` | Başarımlar, deneyim/seviye ilerlemesi, dükkan ürün ve satış listeleri |
+| `gameplay.json` | Üretim tarifleri, balıkçılık, etkinlik/bildirim metinleri, yardım paneli |
+| `environment.json` | Gündüz/gece müzik notaları, yağmur/gök gürültüsü ayarları |
+| `settings.json` | Sunucu port/CORS/yaratık ayarları ve render ölçek ayarları |
+| `worldRules.js` | İstemci+sunucu ortak kurallar: chunk tohumu, göl, biyom, spawn, çarpışma, doğuş noktası, toplama menzili |
 | `commands.js` | Ortak komut kataloğu ve ayrıştırıcı |
-| `adminSettings.json` | Yönetici ve engelli oyuncu listeleri |
+| `adminSettings.json` | Yönetici ve engelli oyuncu listeleri (AdminStore tarafından yazılır) |
 
 İstemci (`src/core/ObjectDefs.js`) ve sunucu (`server/game/GameData.js`) aynı
-dosyaları okur; tek doğruluk kaynağı budur.
+dosyaları okur; deterministik dünya kuralları ise tek kaynak olan
+`shared/worldRules.js` üzerinden paylaşılır. Tek doğruluk kaynağı budur.
 
 ## Test
 
 ```bash
 cd server
-npm test              # birim testleri ve başsız sunucu testleri
-npm run test:auth     # hesap katmanı + HTTP uçları
-npm run test:e2e      # sunucu açıkken uçtan uca kontroller
+npm test              # birim + izole sunuculu tüm uçtan uca testler
+npm run test:unit     # yalnızca sunucu gerektirmeyen testler
+npm run test:e2e      # geçici portta sunucu başlatıp e2e kontrolleri
+npm run build         # server/dist/bundle.js üretir (esbuild)
+npm run test:auth     # hesap katmanı + HTTP uçları (sunucu açıkken)
 npm run test:browser  # gerçek tarayıcı testleri
-npm run test:http     # asset'lerin HTTP durumu
+npm run test:http     # asset'lerin HTTP durumu (sunucu açıkken)
 ```
+
+`npm test` kendi izole sunucusunu geçici bir portta ve geçici bir admin
+kopyasıyla başlatır; `shared/adminSettings.json` dosyasına dokunmaz.

@@ -2,7 +2,6 @@
 // yan yana gösterir. Bir eşyaya tıklamak yığını diğer tarafa aktarır.
 // İçerik tamamen sunucudan gelen "chestState" + envanter durumundan gelir.
 import { UI_DEPTH } from './uiDepth.js';
-import { getObjectDef } from '../core/ObjectDefs.js';
 
 const PANEL_W = 420;
 const PANEL_H = 580;
@@ -202,6 +201,3 @@ export class ChestPanel {
 
 // Not: '__ICON_EMPTY__' dokusu InventoryView tarafından oluşturulur; yoksa
 // Phaser eksik doku gösterir ve simge zaten gizli olduğundan sorun çıkmaz.
-export function chestItemDef(itemId) {
-  return getObjectDef(itemId);
-}

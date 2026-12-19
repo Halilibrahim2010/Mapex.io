@@ -1,5 +1,5 @@
 // "Nasıl Oynanır?" paneli: duraklatma menüsünden açılır, içerik
-// shared/helpDefs.json dosyasından gelir. Oyunu durdurur, ESC kapatır.
+// shared/gameplay.json (help) dosyasından gelir. Oyunu durdurur, ESC kapatır.
 import { UI_DEPTH } from './uiDepth.js';
 import { getHelpDefs } from '../core/ObjectDefs.js';
 

@@ -2,9 +2,9 @@
 // "placed" listesi çizilir, ışık yayanlar gece katmanına kaydedilir ve E ile
 // geri alınabilir. Yeni bir yerleştirilebilir nesne eklemek için JSON'daki
 // "placeable" bloğu yeterlidir (kodda tür adı geçmez).
+import { PICKUP_RANGE, tileIsDesertAtWorld } from '../core/SharedRules.js';
 import { getObjectDef } from '../core/ObjectDefs.js';
 
-const PICKUP_RANGE = 60;
 
 export class PlacedSystem {
   constructor(scene) {
@@ -29,7 +29,7 @@ export class PlacedSystem {
       .setScale(def.sprite.scale || 1);
     if (def.sprite.originY !== undefined) sprite.setOrigin(0.5, def.sprite.originY);
     let shadow = null;
-    if (def.shadowTexture && scene.textures.exists(def.shadowTexture)) {
+    if (def.shadowTexture && scene.textures.exists(def.shadowTexture) && !this._isDesertAt(data.x, data.y)) {
       shadow = scene.add.image(data.x, data.y + (def.shadow.offsetY || 0), def.shadowTexture)
         .setDepth((def.sprite.depth || 40) - 1);
       if (def.shadow.width && def.shadow.height) shadow.setDisplaySize(def.shadow.width, def.shadow.height);
@@ -61,6 +61,16 @@ export class PlacedSystem {
     }
     this._playAppear(record);
     return record;
+  }
+
+  _isDesertAt(x, y) {
+    const scene = this.scene;
+    const gen = scene && (scene.generator || (scene.layer && scene.layer.gen) || (scene.ground && scene.ground.gen));
+    const cfg = gen && gen.biomeConfig;
+    if (!cfg) return false;
+    const chunkSize = Math.max(1, Number(gen.chunkSize) || 16);
+    const tileSize = Math.max(1, Number(gen.tileSize) || 32);
+    return tileIsDesertAtWorld(cfg, chunkSize, tileSize, x, y);
   }
 
   _playAppear(record) {

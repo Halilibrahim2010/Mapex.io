@@ -2,8 +2,8 @@ import { createCharAnims } from "../animations/CharAnims.js";
 import { getEnemiesGlobal, getCombatDefs } from "../core/ObjectDefs.js";
 
 // Sunucudan gelen sayısal (eski) veya metin (yeni) animasyon durumunu
-// shared/animationsDefs.json'daki anahtara eşler.
-const LEGACY_ANIM = { 0: "idle", 1: "walk", 2: "punch", 3: "throw" };
+// shared/creatures.json (animations)'daki anahtara eşler.
+const LEGACY_ANIM = { 0: "idle", 1: "walk", 2: "punch", 3: "throw", 4: "death", 5: "respawn" };
 
 function nowMs() {
   return typeof performance !== "undefined" && performance.now

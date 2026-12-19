@@ -2,7 +2,7 @@
 // envanter kimliği. Sunucu 12090'da çalışıyor olmalı.
 import { io } from 'socket.io-client';
 
-const URL = 'http://localhost:12090';
+const URL = process.env.SERVER_URL || 'http://localhost:12090';
 const results = [];
 function check(name, ok, extra = '') {
   results.push({ name, ok });
@@ -95,6 +95,7 @@ async function main() {
     console.log('BAŞARISIZ: ' + failed.map((f) => f.name).join(' | '));
     process.exit(1);
   }
+  process.exit(0);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

@@ -6,7 +6,7 @@
 // kayıtlı oyuncu için aynı kodu çalıştırır.
 import { io } from 'socket.io-client';
 
-const URL = 'http://localhost:12090';
+const URL = process.env.SERVER_URL || 'http://localhost:12090';
 const API = URL + '/auth';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

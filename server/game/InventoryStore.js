@@ -115,7 +115,7 @@ class InventoryStore {
     return { drops, removed, kind };
   }
 
-  // Düşman ödülü: enemiesDefs.json'daki "loot" listesine göre yere eşya serper.
+  // Düşman ödülü: shared/creatures.json'daki "loot" listesine göre yere eşya serper.
   dropLoot(x, y, lootList) {
     const drops = [];
     for (const loot of lootList || []) {
@@ -188,7 +188,7 @@ class InventoryStore {
     return { itemId, consume: def.consume, snapshot: this.snapshot(trackerId) };
   }
 
-  // Balık tutma: olta envanterde olmalı; fishingDefs.json havuzundan ağırlıklı
+  // Balık tutma: olta envanterde olmalı; gameplay.json fishing havuzundan ağırlıklı
   // rastgele bir av seçilip envantere eklenir.
   fish(socketId, defs) {
     const trackerId = this.stats.idOf(socketId);
@@ -335,21 +335,93 @@ class InventoryStore {
     this.dropSeq = 0;
   }
 
-  // Yerdeki eşyayı al: dünyadan silinir, envantere girer.
-  takeDrop(socketId, dropId) {
+  // Yerdeki aynı türden eşyaları ATOMİK olarak toplar: hepsi envantere
+  // sığmıyorsa hiçbiri alınmaz (envanter ve yerdeki eşyalar değişmez).
+  // Başarıda { snapshot, removedIds, itemId, count } döner.
+  takeDrops(socketId, dropIds) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !Array.isArray(dropIds)) return null;
+    const uniqueIds = [];
+    const seen = new Set();
+    for (const id of dropIds) {
+      if (typeof id !== 'string' || seen.has(id)) continue;
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+    if (!uniqueIds.length) return null;
+    const drops = this.gameWorld.drops || [];
+    const found = [];
+    for (const id of uniqueIds) {
+      const drop = drops.find((d) => d && d.id === id);
+      if (drop) found.push(drop);
+    }
+    if (!found.length) return null;
+    const itemId = found[0].itemId;
+    const matching = found.filter((d) => d.itemId === itemId);
+    if (!matching.length) return null;
+    const total = matching.length;
+    const inv = this.of(trackerId);
+    const previewSlots = inv.slots.map((slot) => (slot ? { ...slot } : null));
+    const added = GameData.addToInventory({ slots: previewSlots }, itemId, total);
+    if (added.added < total) {
+      // Envanter dolu: hiçbir şey değişmez, hiçbir eşya kaldırılmış sayılmaz.
+      return {
+        snapshot: this.snapshot(trackerId),
+        removedIds: [],
+        itemId,
+        count: 0,
+        full: true
+      };
+    }
+    inv.slots = previewSlots;
+    const removeSet = new Set(matching.map((d) => d.id));
+    const removedIds = matching.map((d) => d.id);
+    for (let i = this.gameWorld.drops.length - 1; i >= 0; i--) {
+      if (removeSet.has(this.gameWorld.drops[i].id)) this.gameWorld.drops.splice(i, 1);
+    }
+    this._creditResource(trackerId, itemId, total);
+    return {
+      snapshot: this.snapshot(trackerId),
+      removedIds,
+      itemId,
+      count: total,
+      full: false
+    };
+  }
+
+  // Geriye uyumlu tek çağrı: varsayılan olarak aynı türden tüm yerdeki
+  // eşyaları toplar; options.ids veya options.range ile sınırlanabilir.
+  takeDrop(socketId, dropId, options = {}) {
     const trackerId = this.stats.idOf(socketId);
     if (!trackerId) return null;
-    const index = this.gameWorld.drops.findIndex((d) => d.id === dropId);
-    if (index === -1) return null;
-    const drop = this.gameWorld.drops.splice(index, 1)[0];
-    const result = GameData.addToInventory(this.of(trackerId), drop.itemId, 1);
-    if (result.added === 0) {
-      // Envanter dolu: eşya yerinde kalsın.
-      this.gameWorld.drops.splice(index, 0, drop);
-      return this.snapshot(trackerId);
+    if (typeof dropId !== 'string') return null;
+    const drops = this.gameWorld.drops || [];
+    const target = drops.find((d) => d && d.id === dropId);
+    if (!target) return null;
+    let ids;
+    if (Array.isArray(options)) {
+      ids = options;
+    } else if (options && Array.isArray(options.ids)) {
+      ids = options.ids;
+    } else {
+      const hasRange = options && Number.isFinite(Number(options.range)) && Number(options.range) > 0;
+      const range = hasRange ? Number(options.range) : Infinity;
+      ids = drops
+        .filter((d) => d && d.itemId === target.itemId && (
+          d.id === dropId || range === Infinity ||
+          Math.hypot((Number(d.x) || 0) - (Number(target.x) || 0),
+            (Number(d.y) || 0) - (Number(target.y) || 0)) <= range
+        ))
+        .map((d) => d.id);
     }
-    this._creditResource(trackerId, drop.itemId, result.added);
-    return this.snapshot(trackerId);
+    const result = this.takeDrops(socketId, ids);
+    if (!result) return null;
+    const snapshot = result.snapshot;
+    snapshot.removedIds = result.removedIds;
+    snapshot.collectedItemId = result.itemId;
+    snapshot.collectedCount = result.count;
+    snapshot.full = Boolean(result.full);
+    return snapshot;
   }
 
   // Üretim: istemci tarif kimliği + slot içeriğini gönderir, sunucu doğrular.

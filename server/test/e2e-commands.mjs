@@ -138,11 +138,17 @@ async function main() {
   check('/time değersiz saat getirir', timeGet.some((m) => m.text.includes('Saat:')));
   await command(ahmet, '/time day');
   await sleep(150);
+  const baseTime = mehmet.events.timeState[mehmet.events.timeState.length - 1];
   mehmet.events.timeState.length = 0;
   mehmet.socket.emit('timeSkip', { ms: 1000 });
   await sleep(220);
-  check('yönetici olmayan zaman hızlandıramaz', mehmet.events.timeState.length === 0,
-    mehmet.events.timeState.length);
+  // Periyodik sync yayını bu pencereye denk gelebilir; hızlandırma olup
+  // olmadığını sunucu saatinin ~1000 ms atmamasından anlarız.
+  const jumpedByNonAdmin = baseTime
+    ? mehmet.events.timeState.some((s) => s.serverNow - baseTime.serverNow >= 800)
+    : false;
+  check('yönetici olmayan zaman hızlandıramaz', !jumpedByNonAdmin,
+    { count: mehmet.events.timeState.length, jumpedByNonAdmin });
   ahmet.events.timeState.length = 0;
   ahmet.socket.emit('timeSkip', { ms: 1000 });
   await sleep(220);

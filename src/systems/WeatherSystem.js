@@ -1,6 +1,7 @@
 // Hava durumu: açık havadan yağmura yumuşak geçiş, eğik yağmur çizgileri,
-// ara sıra şimşek ve prosedürel yağmur sesi. Tamamen istemci taraflıdır ve
-// shared/weatherDefs.json'dan ayarlanır; ses dosyası gerektirmez.
+// ara sıra şimşek ve prosedürel yağmur sesi. Yağmur/açık durumu sunucu
+// yetkilidir (timeState.weather); istemci yalnızca görsel geçişi yumuşatır.
+// Ayarlar shared/environment.json (weather)'dan gelir; ses dosyası gerektirmez.
 import { NIGHT_OVERLAY_DEPTH } from '../world/DayNightCycle.js';
 import { getWeatherDefs } from '../core/ObjectDefs.js';
 import { getSettings } from '../core/GameSettings.js';
@@ -35,6 +36,8 @@ export class WeatherSystem {
     this._sound = null;
     this._soundGain = null;
     this._rainStarted = false;
+    this._pendingState = null;
+    this._lastType = 'clear';
   }
 
   create() {
@@ -52,7 +55,38 @@ export class WeatherSystem {
       .setScrollFactor(0)
       .setDepth(FLASH_DEPTH);
     if (this.flash.setVisible) this.flash.setVisible(false);
-    this._scheduleClear();
+    this._applyState(this._pendingState || { type: 'clear' });
+    this._pendingState = null;
+  }
+
+  // Sunucudan gelen yetkili hava durumunu uygular: { type: 'clear'|'rain' }.
+  // Aynı tür tekrar gelirse görsel geçiş sıfırlanmaz.
+  syncState(state) {
+    if (!state || (state.type !== 'clear' && state.type !== 'rain')) return;
+    if (!this.enabled) {
+      this._pendingState = state;
+      return;
+    }
+    this._applyState(state);
+  }
+
+  _applyState(state) {
+    const type = state && state.type === 'rain' ? 'rain' : 'clear';
+    const prevType = this._lastType;
+    this.state = type;
+    this._lastType = type;
+    if (type === 'rain') {
+      this.targetIntensity = 1;
+      if (prevType !== 'rain' || !this.drops.length) this._prepareDrops();
+      this._ensureSound();
+      const thunder = this._thunderCfg();
+      if (thunder.enabled !== false && !(this.thunderTimer > 0)) {
+        this.thunderTimer = range(thunder.minMs ?? 9000, thunder.maxMs ?? 24000);
+      }
+    } else {
+      this.targetIntensity = 0;
+      this.thunderTimer = 0;
+    }
   }
 
   get isRaining() {
@@ -69,26 +103,6 @@ export class WeatherSystem {
 
   _thunderCfg() {
     return (getWeatherDefs() || {}).thunder || {};
-  }
-
-  _scheduleClear() {
-    const cycle = this._cycle();
-    this.state = 'clear';
-    this.targetIntensity = 0;
-    this.timer = range(cycle.minClearMs ?? 45000, cycle.maxClearMs ?? 120000);
-  }
-
-  _startRain() {
-    const cycle = this._cycle();
-    this.state = 'rain';
-    this.targetIntensity = 1;
-    this.timer = range(cycle.minRainMs ?? 18000, cycle.maxRainMs ?? 42000);
-    const thunder = this._thunderCfg();
-    if (thunder.enabled !== false) {
-      this.thunderTimer = range(thunder.minMs ?? 9000, thunder.maxMs ?? 24000);
-    }
-    this._prepareDrops();
-    this._ensureSound();
   }
 
   _prepareDrops() {
@@ -130,19 +144,9 @@ export class WeatherSystem {
       if (this.state === 'rain') this._prepareDrops();
     }
 
-    // Durum geçişi: süre dolunca açık hava <-> yağmur.
-    this.timer -= dt;
-    if (this.timer <= 0) {
-      if (this.state === 'clear') {
-        const cycle = this._cycle();
-        const chance = num(cycle.chanceRain, 0.45);
-        if (Math.random() < chance) this._startRain();
-        else this._scheduleClear();
-      } else {
-        this._scheduleClear();
-      }
-    }
-
+    // Durum geçişleri yalnızca sunucudan gelen timeState.weather ile olur;
+    // burada yalnızca yoğunluk görsel olarak hedeflenene yaklaşır.
+    this._applyPendingIfNeeded();
     const cycle = this._cycle();
     const transition = Math.max(1, num(cycle.transitionMs, 3500));
     const step = dt / transition;
@@ -155,6 +159,14 @@ export class WeatherSystem {
     this._updateThunder(dt);
     this._updateSound();
     this._draw(dt);
+  }
+
+  _applyPendingIfNeeded() {
+    if (this._pendingState) {
+      const state = this._pendingState;
+      this._pendingState = null;
+      this._applyState(state);
+    }
   }
 
   _updateThunder(dt) {

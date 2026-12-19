@@ -12,15 +12,18 @@ function check(label, ok, detail) {
   }
 }
 
-function makeDisplay(x, y) {
+function makeDisplay(x, y, w = 0, h = 0) {
   return {
-    x, y, visible: true, destroyed: false,
-    setOrigin() { return this; },
+    x, y, visible: true, destroyed: false, width: w, height: h, scale: 1,
+    setOrigin(ox = 0, oy = 0) { this.originX = ox; this.originY = oy; return this; },
     setDepth() { return this; },
     setScrollFactor() { return this; },
     setStrokeStyle() { return this; },
     setPosition(px, py) { this.x = px; this.y = py; return this; },
-    setVisible(v) { this.visible = v; return this; }
+    setVisible(v) { this.visible = v; return this; },
+    setScale(value) { this.scale = value; return this; },
+    setWordWrapWidth(value) { this.wordWrapWidth = value; return this; },
+    setText(value) { this.text = value; return this; }
   };
 }
 
@@ -36,8 +39,12 @@ const scene = {
         destroy() { this.destroyed = true; for (const c of children) c.destroyed = true; children.length = 0; }
       };
     },
-    rectangle(x, y, w, h) { return makeDisplay(x, y); },
-    text(x, y, text) { return makeDisplay(x, y); }
+    rectangle(x, y, w, h) { return makeDisplay(x, y, w, h); },
+    text(x, y, text) {
+      const obj = makeDisplay(x, y, Math.max(1, String(text || '').length * 9), 20);
+      obj.text = text;
+      return obj;
+    }
   }
 };
 
@@ -71,6 +78,35 @@ try {
   banner.completeGoal('firstChopHint');
   for (let i = 0; i < 80; i++) { now += 30; banner.update(); }
   check('goal tamamlanınca kayboldu', !banner.has('firstChopHint') && banner.count === 0);
+
+  const achievement = banner.push({
+    id: 'ach:first_tree',
+    kind: 'achievement',
+    title: 'Başarım Kazanıldı! - Oduncu Değil, Sanatçı',
+    text: 'İlk ağacını kestin. Orman seni affetmeyecek.',
+    reward: '+20 altın',
+    durationMs: 5000
+  });
+  for (let i = 0; i < 40; i++) { now += 30; banner.update(); }
+  check('başarım başlığı isimle birlikte tek satırda',
+    achievement.titleText.text === 'Başarım Kazanıldı! - Oduncu Değil, Sanatçı'
+      && achievement.titleText.scale <= 1 && achievement.height >= 66,
+    achievement.titleText.text);
+  const achX = achievement.bg.x;
+  check('başarım açıklaması ile altın ödülü aynı satırda ayrı hizalı',
+    achievement.bodyText.y === achievement.rewardText.y
+      && achievement.bodyText.x === achX + 14
+      && achievement.rewardText.x === achX + achievement.width - 14
+      && achievement.rewardText.originX === 1
+      && achievement.rewardText.x > achievement.bodyText.x + 100,
+    { bodyX: achievement.bodyText.x, rewardX: achievement.rewardText.x, achX, width: achievement.width });
+  const bodyLimit = achievement.width - 28 - Math.min(achievement.width * 0.42,
+    Math.max(1, '+20 altın'.length * 9) + 12);
+  check('başarım açıklaması ödül için ayrılan alana taşmaz',
+    achievement.bodyText.wordWrapWidth <= bodyLimit
+      && achievement.bodyText.scale <= 1,
+    { wrap: achievement.bodyText.wordWrapWidth, limit: bodyLimit, scale: achievement.bodyText.scale });
+  banner.clear();
 } finally {
   performance.now = realNow;
 }

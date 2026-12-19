@@ -28,9 +28,11 @@ global.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
 global.location = { hostname: 'localhost', protocol: 'http:', port: '12090', href: 'http://localhost:12090/' };
 
 const modules = [
+  'src/core/SharedRules.js',
   'src/core/ObjectDefs.js',
   'src/core/Inventory.js',
   'src/core/WorldGenerator.js',
+  'src/core/Respawn.js',
   'src/core/StartRequest.js',
   'src/chat/ChatTypes.js',
   'src/chat/ChatModel.js',
@@ -46,6 +48,7 @@ const modules = [
   'src/ui/ShopPanel.js',
   'src/ui/Minimap.js',
   'src/network/LocalServer.js',
+  'src/systems/MenuBackdrop.js',
   'src/scenes/PreloadScene.js',
   'src/scenes/MainScene.js'
 ];

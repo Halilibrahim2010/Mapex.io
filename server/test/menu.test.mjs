@@ -69,13 +69,21 @@ global.window = {
   location: { hostname: 'localhost' }
 };
 global.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
-global.fetch = async () => ({ ok: true, status: 200, json: async () => JSON.parse(fs.readFileSync(path.join(root, 'shared', 'objectDefs.json'), 'utf8')) });
+global.fetch = async (url) => {
+  const file = String(url).replace(/^shared\//, '');
+  try {
+    const text = fs.readFileSync(path.join(root, 'shared', file), 'utf8');
+    return { ok: true, status: 200, json: async () => JSON.parse(text) };
+  } catch (error) {
+    return { ok: false, status: 404, json: async () => ({}) };
+  }
+};
 
 // --- Test ------------------------------------------------------------------
 const { initMenu } = await import(new URL('../../src/ui/Menu.js', import.meta.url).href);
 await initMenu();
 
-const data = JSON.parse(fs.readFileSync(path.join(root, 'shared', 'objectDefs.json'), 'utf8'));
+const data = JSON.parse(fs.readFileSync(path.join(root, 'shared', 'world.json'), 'utf8'));
 check('karakter ızgarası dolduruldu', els['char-grid'].children.length === data.characters.count, els['char-grid'].children.length);
 check('büyük önizleme ayarlandı', String(els['char-big'].style.backgroundImage).includes('Character'), els['char-big'].style.backgroundImage);
 check('karakter adı yazıldı', els['char-name'].textContent.length > 0, els['char-name'].textContent);

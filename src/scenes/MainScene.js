@@ -1,6 +1,6 @@
 // Oyun sahnesi: yalnızca sistemleri kurar ve her frame onları çalıştırır.
 // Oyun mantığı sistemlerde (world/, systems/, ui/) yaşar; sahne ince kalır.
-import { getGameData, statsList, getCharacters, getCombatDefs, getEventsDefs, getFishingDefs, getObjectDef as getGameItemDef } from '../core/ObjectDefs.js';
+import { getGameData, statsList, getCharacters, getCombatDefs, getEventsDefs, getFishingDefs, getObjectDef as getGameItemDef, getMenuBackgroundSettings } from '../core/ObjectDefs.js';
 import { consumeStartRequest } from '../core/StartRequest.js';
 import { WorldGenerator } from '../core/WorldGenerator.js';
 import { safeSpawnPoint } from '../world/SpawnPoint.js';
@@ -11,6 +11,7 @@ import { PlacedSystem } from '../systems/PlacedSystem.js';
 import { AmbienceSystem } from '../systems/AmbienceSystem.js';
 import { WeatherSystem } from '../systems/WeatherSystem.js';
 import { EnemySystem } from '../systems/EnemySystem.js';
+import { MenuBackdrop, clockTextToMinutes } from '../systems/MenuBackdrop.js';
 import { NetworkManager } from '../network/NetworkManager.js';
 import { MovementSync } from '../network/MovementSync.js';
 import { GroundLayer, GROUND_KIND } from '../world/GroundLayer.js';
@@ -63,6 +64,11 @@ export class MainScene extends Phaser.Scene {
     this.lastAttackAt = -Infinity;
     this.dead = false;
     this.deathScreen = null;
+    this.menuBackdrop = null;
+    this.menuBackgroundConfig = null;
+    this.menuScrollX = null;
+    this.menuStartX = null;
+    this.menuElapsedMs = 0;
   }
 
   create() {
@@ -126,7 +132,7 @@ export class MainScene extends Phaser.Scene {
     this.chestPanel = new ChestPanel(this);
     this.shopPanel = new ShopPanel(this);
     this.deathScreen = new DeathScreen(this, {
-      onMainMenu: () => window.location.reload(),
+      onMainMenu: () => this.returnToMainMenu(),
       onRespawn: () => this.respawnPlayer()
     });
     this.dayNight = new DayNightCycle(this);
@@ -136,9 +142,9 @@ export class MainScene extends Phaser.Scene {
     this.weather.create();
     this.settingsPanel = new SettingsPanel(this);
 
+    this._startMenuBackground();
     this._bindInput();
-    this.ground.update(0, 0);
-    this.layer.update(0, 0);
+    this._updateMenuLayers();
 
     this.scale.on('resize', (gameSize) => {
       const w = gameSize.width;
@@ -154,6 +160,69 @@ export class MainScene extends Phaser.Scene {
     // Menü, oyun sahnesi hazır olmadan tıklandıysa bekleyen isteği şimdi uygula;
     // aksi halde sonraki tıklamayı bekle.
     consumeStartRequest((name, char, session, serverAddress) => this.startGame(name, char, session, serverAddress));
+  }
+
+  // Ana menü arka planı: her açılışta/yenilemede rastgele negatif bir x'ten
+  // başlar ve kamera yavaşça sağa kayar. Kamera takibi menüde kapalıdır.
+  _startMenuBackground() {
+    const cfg = getMenuBackgroundSettings();
+    this.menuBackgroundConfig = cfg;
+    const cam = this.cameras.main;
+    if (cam.stopFollow) cam.stopFollow();
+    const minX = Math.min(-1, cfg.startMinX);
+    const maxX = Math.min(-1, cfg.startMaxX);
+    const span = Math.max(0, maxX - minX);
+    const startX = Math.round(Math.max(minX, Math.min(maxX, minX + Math.random() * span)));
+    const playerY = this.player ? Number(this.player.y) || 0 : 0;
+    const viewH = Number(cam.height) > 0 ? Number(cam.height) : 0;
+    const startY = Math.round(playerY - viewH / 2);
+    this.menuStartX = startX;
+    this.menuScrollX = startX;
+    this.menuElapsedMs = 0;
+    if (typeof cam.setScroll === 'function') cam.setScroll(startX, startY);
+    else { cam.scrollX = startX; cam.scrollY = startY; }
+    if (this.menuBackdrop) this.menuBackdrop.clear();
+    this.menuBackdrop = new MenuBackdrop(this, cfg);
+  }
+
+  _menuClockMinutes() {
+    if (this.dayNight && typeof this.dayNight.formatClock === 'function') {
+      return clockTextToMinutes(this.dayNight.formatClock());
+    }
+    return 10 * 60;
+  }
+
+  _updateMenuLayers() {
+    const cam = this.cameras.main;
+    const centerX = (Number(cam.scrollX) || 0) + (Number(cam.width) || 0) / 2;
+    const centerY = (Number(cam.scrollY) || 0) + (Number(cam.height) || 0) / 2;
+    const chunkPixels = this.CHUNK_SIZE * this.TILE_SIZE;
+    const chunkX = Math.floor(centerX / chunkPixels);
+    const chunkY = Math.floor(centerY / chunkPixels);
+    this.ground.update(chunkX, chunkY);
+    this.layer.update(chunkX, chunkY);
+    this.layer.refreshDepths();
+  }
+
+  _updateMenuBackground(delta) {
+    const cfg = this.menuBackgroundConfig || getMenuBackgroundSettings();
+    const dt = Math.max(0, Math.min(120, Number(delta) || 0)) / 1000;
+    this.menuElapsedMs = (this.menuElapsedMs || 0) + dt * 1000;
+    const cam = this.cameras.main;
+    this.menuScrollX = (Number.isFinite(this.menuScrollX) ? this.menuScrollX : cam.scrollX) +
+      cfg.scrollSpeed * dt;
+    if (typeof cam.setScroll === 'function') cam.setScroll(this.menuScrollX, cam.scrollY);
+    else cam.scrollX = this.menuScrollX;
+    this._updateMenuLayers();
+    if (this.menuBackdrop) {
+      this.menuBackdrop.update(dt * 1000, this._menuClockMinutes());
+    }
+  }
+
+  // Ölüm ekranındaki "Ana Menü": sayfa yenilenir, menü arka planı yeni rastgele
+  // negatif x ile baştan kurulur.
+  returnToMainMenu() {
+    window.location.reload();
   }
 
   // Doğuş noktası mantığı world/SpawnPoint.js içinde (engel + su kontrolü).
@@ -180,11 +249,27 @@ export class MainScene extends Phaser.Scene {
     this.input.keyboard.on('keydown', (event) => this._handleKeydown(event));
   }
 
+  // Dünya girdisi (hareket/dokunma/toplama/kısayol) yalnızca oyun aktifken
+  // ve hiçbir modal (menü, ayarlar, sohbet, envanter, başarım, sandık, yardım,
+  // dükkan, ölüm ekranı) açık değilken çalışır. Her işlev kendi yerinde açılır.
+  _isWorldInputBlocked() {
+    if (!this.isStarted || this.dead) return true;
+    if (this.menuOpen || this.settingsOpen || this.chatOpen || this.inventoryOpen
+      || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen) return true;
+    if (this.settingsPanel && this.settingsPanel.open) return true;
+    return false;
+  }
+
   // Odak sirasi: sohbet > envanter > sohbet kisayolu. Sohbet acikken oyun
   // tuslari (hareket, envanter, kesme) calismaz; yazi yazma onceliklidir.
   _handleKeydown(event) {
+    if (!this.isStarted) return;
     if (this.dead) return;
     if (this.chatBox && this.chatBox.handleKeydown(event)) return;
+    // Üretim tarif araması odaktayken klavye girişi oraya gider (oyun
+    // kısayolları ve sayı bırakma tamponu çalışmaz).
+    if (this.craftingView && typeof this.craftingView.handleKeydown === 'function'
+      && this.craftingView.handleKeydown(event)) return;
     if (this._handleInventoryKeys(event)) return;
     if (this.achievementsOpen && (event.key === 'k' || event.key === 'K')) {
       this.toggleAchievements();
@@ -197,29 +282,31 @@ export class MainScene extends Phaser.Scene {
     }
     // Başarımlar paneli açıkken diğer oyun tuşları çalışmaz.
     if (this.achievementsOpen) return;
-    if (!this.chatOpen && !this.menuOpen && !this.settingsOpen) {
-      if ((event.key === 'k' || event.key === 'K') && !event.ctrlKey && !event.altKey && !event.metaKey) {
-        this.toggleAchievements();
-        return;
+    // Başka bir modal açıksa (menü/ayarlar/sohbet/envanter/sandık/yardım/dükkan)
+    // kısayol tuşları arka planda işlev tetiklemez.
+    if (this._isWorldInputBlocked()) return;
+    if ((event.key === 'k' || event.key === 'K') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      this.toggleAchievements();
+      return;
+    }
+    if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      if (this.minimap) this.minimap.toggle();
+      return;
+    }
+    if (event.key >= '1' && event.key <= '5') {
+      const index = parseInt(event.key, 10) - 1;
+      if (this.inventoryView && this.inventoryView.hotbar) {
+        this.inventoryView.selectHotbar(index);
+        if (this.player) this.player.setHeldItem(this.inventoryView.selectedHotbarItem);
       }
-      if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.altKey && !event.metaKey) {
-        if (this.minimap) this.minimap.toggle();
-        return;
-      }
-      if (event.key >= '1' && event.key <= '5') {
-        const index = parseInt(event.key, 10) - 1;
-        if (this.inventoryView && this.inventoryView.hotbar) {
-          this.inventoryView.selectHotbar(index);
-          if (this.player) this.player.setHeldItem(this.inventoryView.selectedHotbarItem);
-        }
-      }
+      return;
     }
     this._handleChatToggle(event);
   }
 
   _handleChatToggle(event) {
-    if (!this.chatBox) return;
-    if (this.menuOpen || this.settingsOpen) return;
+    if (!this.chatBox || !this.isStarted || this.dead) return;
+    if (this._isWorldInputBlocked()) return;
     const wanted = getSettings().keys.chatOpen;
     const name = keyNameOfEvent(event);
     if (!name || name !== wanted) return;
@@ -234,7 +321,7 @@ export class MainScene extends Phaser.Scene {
   }
 
   _pointerDown(pointer) {
-    if (this.dead || this.menuOpen || this.inventoryOpen || this.settingsOpen || this.chatOpen || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen) return;
+    if (this._isWorldInputBlocked()) return;
     const point = this._worldPoint(pointer);
     const cursorX = point.x + CURSOR_TIP_OFFSET_X;
     const cursorY = point.y + CURSOR_TIP_OFFSET_Y;
@@ -367,6 +454,9 @@ export class MainScene extends Phaser.Scene {
     if (this.dead && this.deathScreen && this.deathScreen.isOpen) {
       this.dead = false;
       this.deathScreen.destroy();
+      if (this.player && this.player.playRespawn && !this.player.isRespawning?.()) {
+        this.player.playRespawn();
+      }
       this.sendViewport();
     }
   }
@@ -374,7 +464,10 @@ export class MainScene extends Phaser.Scene {
   _triggerDeath() {
     if (this.dead) return;
     this.dead = true;
-    if (this.player) this.player.chopAnim = false;
+    if (this.player) {
+      this.player.chopAnim = false;
+      if (this.player.playDeath) this.player.playDeath();
+    }
     if (this.interactions && this.interactions.holdTarget) this.interactions.cancel();
     if (this.chatBox && this.chatBox.isOpen) this.chatBox.close();
     if (this.inventoryView && this.inventoryView.isOpen) {
@@ -408,12 +501,15 @@ export class MainScene extends Phaser.Scene {
     if (this.network && this.network.sendDeath && this.player) {
       this.network.sendDeath(this.player.x, this.player.y);
     }
+    // Ölüm animasyonu (#9) karşı tarafa hemen bildirilir (oyun döngüsü ölüyken
+    // hareket senkronunu çalıştırmaz).
+    if (this.movementSync) this.movementSync.update();
     if (this.cameras && this.cameras.main && this.cameras.main.flash) {
       this.cameras.main.flash(320, 150, 0, 0);
     }
     if (!this.deathScreen) {
       this.deathScreen = new DeathScreen(this, {
-        onMainMenu: () => window.location.reload(),
+        onMainMenu: () => this.returnToMainMenu(),
         onRespawn: () => this.respawnPlayer()
       });
     }
@@ -427,10 +523,15 @@ export class MainScene extends Phaser.Scene {
     if (this.deathScreen) this.deathScreen.destroy();
     if (this.player) {
       const max = this.player.maxHealth > 0 ? this.player.maxHealth : 100;
+      // Doğuş animasyonu (#10); sunucu rastgele doğuş noktasını playerTeleport
+      // ile gönderince konum da oraya taşınır.
+      if (this.player.playRespawn) this.player.playRespawn();
       this.player.setHealth(max, max);
       this.player.setEnergy(this.player.maxEnergy, this.player.maxEnergy);
     }
     this.lastAttackAt = -Infinity;
+    if (this.movementSync) this.movementSync.reset();
+    this._syncNetwork();
     this.sendViewport();
   }
 
@@ -457,6 +558,17 @@ export class MainScene extends Phaser.Scene {
   startGame(name, char, session, serverAddress) {
     if (this.isStarted) return;
     this.isStarted = true;
+    if (this.menuBackdrop) {
+      this.menuBackdrop.clear();
+      this.menuBackdrop = null;
+    }
+    const cam = this.cameras.main;
+    if (cam.stopFollow) cam.stopFollow();
+    if (cam.startFollow) cam.startFollow(this.player, true, 1, 1);
+    if (typeof cam.centerOn === 'function') cam.centerOn(this.player.x, this.player.y);
+    else if (typeof cam.setScroll === 'function') {
+      cam.setScroll(this.player.x - cam.width / 2, this.player.y - cam.height / 2);
+    }
     // Ana menü önizlemesi bitiyor: karakter, konum/saat yazıları ve hotbar görünür.
     this.player.setVisible(true);
     this.hud.setVisible(true);
@@ -618,15 +730,15 @@ export class MainScene extends Phaser.Scene {
     const defs = getEventsDefs() || {};
     const notice = defs.achievementNotice || {};
     const gold = Number(data.gold) || 0;
-    const text = gold > 0
-      ? `${data.name || data.id} — ${data.desc || ''} (+${gold} altın)`.trim()
-      : `${data.name || data.id} — ${data.desc || ''}`.trim();
+    const name = data.name || data.id;
+    const desc = String(data.desc || '').trim();
     if (this.eventBanner) {
       this.eventBanner.push({
         id: `ach:${data.id}`,
         kind: 'achievement',
-        title: 'Başarım Kazanıldı!',
-        text,
+        title: `Başarım Kazanıldı! - ${name}`,
+        text: desc,
+        reward: gold > 0 ? `+${gold} altın` : '',
         durationMs: notice.durationMs || 7500
       });
     }
@@ -845,36 +957,42 @@ export class MainScene extends Phaser.Scene {
 
   // Aksiyon tuşları Ayarlar'dan gelir; ayar değişince tuşlar canlı yeniden bağlanır.
   _bindKeyActions() {
-    const blocked = () => this.menuOpen || this.settingsOpen || this.chatOpen
-      || this.chestOpen || this.helpOpen || this.shopOpen;
     this._keyHandlers = {
       inventory: () => {
-        if (!blocked()) this.toggleInventory();
+        if (!this.isStarted || this.dead) return;
+        if (this.craftingView && this.craftingView.isSearchFocused) return;
+        if (this.inventoryView.isOpen) {
+          this.toggleInventory();
+          return;
+        }
+        if (this._isWorldInputBlocked()) return;
+        this.toggleInventory();
       },
       pickup: () => {
-        if (blocked()) return;
+        if (this._isWorldInputBlocked()) return;
         this.interactions.pickUpNearby(this.drops);
       },
       dropItem: () => {
-        if (blocked()) return;
+        if (this.craftingView && this.craftingView.isSearchFocused) return;
+        if (!this.inventoryView.isOpen || this.dead) return;
         const entry = this.inventoryView.selectedEntry;
-        if (this.inventoryView.isOpen && entry) this.dropItem(entry.slot.itemId, 1);
+        if (entry) this.dropItem(entry.slot.itemId, 1);
       },
       placeItem: () => {
-        if (blocked() || this.inventoryOpen) return;
+        if (this._isWorldInputBlocked()) return;
         this.placeSelectedItem();
       },
       useItem: () => {
-        if (blocked() || this.inventoryOpen) return;
+        if (this._isWorldInputBlocked()) return;
         this.useSelectedItem();
       },
       shop: () => {
-        if (this.menuOpen || this.settingsOpen || this.chatOpen || this.chestOpen
-          || this.helpOpen) return;
+        if (!this.isStarted || this.dead) return;
         if (this.shopOpen) {
           this.closeShop();
           return;
         }
+        if (this._isWorldInputBlocked()) return;
         this.openShop(false);
       }
     };
@@ -893,8 +1011,7 @@ export class MainScene extends Phaser.Scene {
     if (!event || !event.code) return;
     const match = /^(?:Digit|Numpad)([1-5])$/.exec(event.code);
     if (!match) return;
-    if (this.menuOpen || this.settingsOpen || this.chatOpen || this.inventoryOpen
-      || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen || this.dead) return;
+    if (this._isWorldInputBlocked()) return;
     if (this.chatBox && this.chatBox.isOpen) return;
     if (!this.inventoryView || !this.inventoryView.hotbar) return;
     const index = Number(match[1]) - 1;
@@ -958,11 +1075,14 @@ export class MainScene extends Phaser.Scene {
   // Seçili hotbar eşyası yerleştirilebilirse (ör. kamp ateşi) oyuncunun
   // önüne koyar. Su üstüne konamaz. Doğrulama sunucuda da yapılır.
   placeSelectedItem() {
-    if (!this.player || !this.network || !this.network.sendPlace) return false;
+    if (!this.player) return false;
     const itemId = (this.inventoryView && this.inventoryView.selectedHotbarItem)
       || (this.inventoryView && this.inventoryView.selectedEntry && this.inventoryView.selectedEntry.slot.itemId);
     if (!itemId) return false;
     const itemDef = this.inventoryDefOf(itemId);
+    // F: seçili eşya yiyecek/iksir ise tüket, yerleştirilebilirse yere koy.
+    if (itemDef && itemDef.consume) return this.useSelectedItem();
+    if (!this.network || !this.network.sendPlace) return false;
     if (!itemDef || !itemDef.placeable) return false;
     const side = this.player.facingLeft ? -48 : 48;
     const x = Math.round(this.player.x + side);
@@ -1112,13 +1232,16 @@ export class MainScene extends Phaser.Scene {
     this.inventoryView.addCraftButton(() => this.toggleCrafting());
   }
 
-  // Envanterin altındaki Üretim düğmesi: sağda tarif + üretim panelleri.
+  // Envanterin altındaki Üretim düğmesi: envanter sola kayar, sağdaki
+  // boşalan alanı tarif + üretim panelleri doldurur.
   toggleCrafting() {
     if (!this.inventoryView.isOpen) return;
     if (this.craftingView.isOpen) {
       this.craftingView.close();
+      if (this.inventoryView.setCraftingMode) this.inventoryView.setCraftingMode(false);
       return;
     }
+    if (this.inventoryView.setCraftingMode) this.inventoryView.setCraftingMode(true);
     this.craftingView.openPanel(this.inventoryView.panelBounds);
   }
 
@@ -1146,6 +1269,12 @@ export class MainScene extends Phaser.Scene {
 
   applyInventoryState(state) {
     if (!state) return;
+    // Sunucu mutlak envanteri uygulanmadan önce istemcideki yarım kalmış
+    // taşıma kipini bırak: aksi halde aynı yığın hem sunucudan hem hayaletten
+    // görünüp kopyalanabilir.
+    if (this.inventoryView && this.inventoryView.isDragging) {
+      this.inventoryView._cancelDrag(false);
+    }
     this.inventory.applyState(state.slots);
     this.stats = state.stats || {};
     if ((Number(this.stats.chopped) || 0) > 0) {
@@ -1216,7 +1345,7 @@ export class MainScene extends Phaser.Scene {
   // --- Frame döngüsü ---
 
   update(time, delta) {
-    if (this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen && !this.achievementsOpen) {
+    if (this.isStarted && this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen && !this.achievementsOpen) {
       // Katmanlar önce tazelenir: çarpışma çözümü güncel collider'larla yapılmalı.
       this._updateLayers();
       this.player.update(delta);
@@ -1233,6 +1362,7 @@ export class MainScene extends Phaser.Scene {
     this.updateClickEffects();
     this.ground.updateWater(time);
     this.dayNight.update(delta);
+    if (!this.isStarted) this._updateMenuBackground(delta);
     this._updateEnvironmentBanners();
     this._updateLowHealthWarning(delta);
     this._updateChestDistance();

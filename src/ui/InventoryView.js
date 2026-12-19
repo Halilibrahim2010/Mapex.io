@@ -40,6 +40,7 @@ export class InventoryView {
     this._ghostIcon = null;
     this._onPointerMove = null;
     this._onPointerUp = null;
+    this._onPointerDown = null;
     ensureIconPlaceholder(scene);
   }
 
@@ -306,63 +307,211 @@ export class InventoryView {
 
   // --- Tam envanter penceresi (I tuşu) ---
 
-  open(items) {
-    if (this.isOpen) return;
-    this.isOpen = true;
-    this.selectedIndex = null;
-    this.dropBuffer = "";
+  _computeGeometry(shifted) {
     const cam = this.scene.cameras.main;
+    const margin = 16;
+    const gap = 12;
+    let pw;
+    let ph;
+    let px;
+    let py;
+    let craftBounds = null;
+    if (!shifted) {
+      pw = Math.min(560, cam.width - 40);
+      ph = Math.min(440, cam.height - 40);
+      px = cam.width / 2;
+      py = cam.height / 2;
+    } else {
+      // Üretim açıkken envanter + üretim paneli tek bir bütün olarak ekranın
+      // ortasına hizalanır (sola yapışmaz). Panele ~100px daraltılmış genişlik
+      // ve kenarlarda güvenli boşluk verilir.
+      const maxTotal = Math.max(320, cam.width - margin * 2 - gap);
+      let invW = Math.min(560, Math.max(220, Math.floor(cam.width * 0.42)));
+      let craftW = Math.min(480, Math.max(170, Math.floor(cam.width * 0.36)));
+      if (invW + craftW > maxTotal) {
+        const k = maxTotal / (invW + craftW);
+        invW = Math.max(200, Math.floor(invW * k));
+        craftW = Math.max(120, Math.floor(craftW * k));
+        if (invW + craftW > maxTotal) craftW = Math.max(110, maxTotal - invW);
+      }
+      const total = invW + gap + craftW;
+      const startX = Math.max(margin, Math.round((cam.width - total) / 2));
+      pw = invW;
+      ph = Math.min(440, cam.height - 40);
+      px = startX + invW / 2;
+      py = cam.height / 2;
+      craftBounds = {
+        x: startX + invW + gap,
+        y: py - ph / 2,
+        w: craftW,
+        h: ph
+      };
+    }
+    const grid = { cols: 5, rows: 3, slot: 64, gap: 32 };
+    const maxGridW = Math.max(120, pw - 28);
+    const baseW = grid.cols * grid.slot + (grid.cols - 1) * grid.gap;
+    if (baseW > maxGridW) {
+      const k = maxGridW / baseW;
+      grid.slot = Math.max(34, Math.floor(grid.slot * k));
+      grid.gap = Math.max(6, Math.floor(grid.gap * k));
+    }
+    return {
+      px,
+      py,
+      pw,
+      ph,
+      bounds: { x: px - pw / 2, y: py - ph / 2, w: pw, h: ph },
+      craftBounds,
+      grid
+    };
+  }
+
+  _bindWindowInput() {
+    if (this._onPointerMove) return;
+    this._onPointerMove = (pointer) => {
+      if (this._ghostIcon && pointer) {
+        this._ghostIcon.setPosition(pointer.x, pointer.y);
+      }
+    };
+    // Panel dışına tıklama: taşınan yığının tamamı yere bırakılır. Hücre ve
+    // üretim slotu tıklamaları kendi pointerdown işleyicilerinde ele alınır.
+    this._onPointerDown = (pointer) => this._handleGlobalPointerDown(pointer);
+    this.scene.input.on("pointermove", this._onPointerMove);
+    this.scene.input.on("pointerdown", this._onPointerDown);
+  }
+
+  get isDragging() {
+    return Boolean(this._dragItem && this._dragItem.itemId && this._dragItem.count > 0);
+  }
+
+  _isRightPointer(pointer, event) {
+    if (event && Number(event.button) === 2) return true;
+    if (!pointer) return false;
+    if (Number(pointer.button) === 2) return true;
+    if (typeof pointer.rightButtonDown === 'function') return Boolean(pointer.rightButtonDown());
+    return false;
+  }
+
+  _stackLimit(itemId) {
+    if (this.scene.inventory && typeof this.scene.inventory.stackLimit === 'function') {
+      return this.scene.inventory.stackLimit(itemId);
+    }
+    const def = getObjectDef(itemId);
+    return (def && def.maxStack) || (this.scene.inventory && this.scene.inventory.maxStack) || 99;
+  }
+
+  _pointerOnCell(pointer) {
+    if (!this.window || !pointer) return false;
+    return this._targetCellAt(pointer.x, pointer.y) !== null;
+  }
+
+  _targetCellAt(x, y) {
+    if (!this.window || !Array.isArray(this.window.cells)) return null;
+    const slotSize = this.window.slotSize || 64;
+    const half = slotSize / 2;
+    for (let i = 0; i < this.window.cells.length; i++) {
+      const cell = this.window.cells[i];
+      const bg = cell && cell.bg;
+      if (!bg) continue;
+      if (x >= bg.x - half && x <= bg.x + half && y >= bg.y - half && y <= bg.y + half) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  _pointerOnCraftSlot(pointer) {
+    if (!pointer || !this.craftingView || !this.craftingView.isOpen) return false;
+    const cells = this.craftingView.slotCells || [];
+    for (let i = 0; i < cells.length; i++) {
+      const cell = cells[i];
+      const bg = cell && cell.bg;
+      if (!bg || !bg.active) continue;
+      if (typeof bg.getBounds === 'function') {
+        const b = bg.getBounds();
+        if (pointer.x >= b.left && pointer.x <= b.right && pointer.y >= b.top && pointer.y <= b.bottom) return true;
+      } else {
+        const w = Number(bg.width) || 0;
+        const h = Number(bg.height) || 0;
+        if (pointer.x >= bg.x - w / 2 && pointer.x <= bg.x + w / 2
+          && pointer.y >= bg.y - h / 2 && pointer.y <= bg.y + h / 2) return true;
+      }
+    }
+    return false;
+  }
+
+  _insideUiAt(pointer) {
+    if (!pointer) return false;
+    const b = this.window && this.window.panelBounds;
+    if (b && pointer.x >= b.x && pointer.x <= b.x + b.w
+      && pointer.y >= b.y && pointer.y <= b.y + b.h) return true;
+    const craft = this.craftingView && this.craftingView.isOpen
+      ? this.craftingView.panelBounds : null;
+    if (craft && pointer.x >= craft.x && pointer.x <= craft.x + craft.w
+      && pointer.y >= craft.y && pointer.y <= craft.y + craft.h) return true;
+    return false;
+  }
+
+  _handleGlobalPointerDown(pointer) {
+    if (!this.isOpen || !this.isDragging || !pointer) return;
+    // Hücre ve üretim slotu tıklamaları kendi işleyicilerinde çözülür.
+    if (this._pointerOnCell(pointer) || this._pointerOnCraftSlot(pointer)) return;
+    if (this._insideUiAt(pointer)) return;
+    if (this._isRightPointer(pointer)) {
+      this._cancelDrag(true);
+      return;
+    }
+    const item = this._dragItem;
+    if (!item) return;
+    this._cancelDrag(false);
+    if (this.scene.dropItem) this.scene.dropItem(item.itemId, item.count);
+    if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
+  }
+
+  _buildWindow(items, shifted) {
+    const cam = this.scene.cameras.main;
+    const geom = this._computeGeometry(shifted);
+    const { px, py, pw, ph, bounds, grid } = geom;
     const group = this.scene.add.group();
     const d = UI_DEPTH;
-    const pw = Math.min(560, cam.width - 40);
-    const ph = Math.min(440, cam.height - 40);
-    const px = cam.width / 2;
-    const py = cam.height / 2;
-    const panelBounds = { x: px - pw / 2, y: py - ph / 2, w: pw, h: ph };
 
-    group.add(
-      this.scene.add
-        .rectangle(px, py, cam.width, cam.height, 0x000000, 0.55)
-        .setDepth(d)
-        .setScrollFactor(0)
-        .setInteractive(),
-    );
-    group.add(
-      this.scene.add
-        .rectangle(px, py, pw, ph, 0x2b2118, 0.97)
-        .setDepth(d)
-        .setScrollFactor(0)
-        .setInteractive(),
-    );
-    group.add(
-      this.scene.add
-        .rectangle(px, py, pw, ph)
-        .setStrokeStyle(2, 0x8a5a2b, 1)
-        .setDepth(d)
-        .setScrollFactor(0),
-    );
-    group.add(
-      this.scene.add
-        .text(px, py - ph / 2 + 34, "Envanter", {
-          fontFamily: "Monocraft",
-          fontSize: "32px",
-          fontStyle: "bold",
-          color: "#ffe9b0",
-          stroke: "#000000",
-          strokeThickness: 3,
-        })
-        .setOrigin(0.5)
-        .setDepth(d)
-        .setScrollFactor(0),
-    );
-    group.add(
-      this.scene.add
-        .rectangle(px, py - ph / 2 + 68, pw - 90, 2, 0x8a5a2b, 0.9)
-        .setDepth(d)
-        .setScrollFactor(0),
-    );
+    const backdrop = this.scene.add
+      .rectangle(px, py, cam.width, cam.height, 0x000000, 0.55)
+      .setDepth(d)
+      .setScrollFactor(0)
+      .setInteractive();
+    group.add(backdrop);
+    const panel = this.scene.add
+      .rectangle(px, py, pw, ph, 0x2b2118, 0.97)
+      .setDepth(d)
+      .setScrollFactor(0)
+      .setInteractive();
+    group.add(panel);
+    const border = this.scene.add
+      .rectangle(px, py, pw, ph)
+      .setStrokeStyle(2, 0x8a5a2b, 1)
+      .setDepth(d)
+      .setScrollFactor(0);
+    group.add(border);
+    const title = this.scene.add
+      .text(px, py - ph / 2 + 34, "Envanter", {
+        fontFamily: "Monocraft",
+        fontSize: pw < 380 ? "26px" : "32px",
+        fontStyle: "bold",
+        color: "#ffe9b0",
+        stroke: "#000000",
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(d)
+      .setScrollFactor(0);
+    group.add(title);
+    const divider = this.scene.add
+      .rectangle(px, py - ph / 2 + 68, pw - 90, 2, 0x8a5a2b, 0.9)
+      .setDepth(d)
+      .setScrollFactor(0);
+    group.add(divider);
 
-    const grid = { cols: 5, rows: 3, slot: 64, gap: 32 };
     const maxSlots = this.scene.inventory ? this.scene.inventory.maxSlots : 15;
     const totalSlots = Math.min(grid.cols * grid.rows, maxSlots);
     const gridW = grid.cols * grid.slot + (grid.cols - 1) * grid.gap;
@@ -381,26 +530,60 @@ export class InventoryView {
       }
     }
 
-    this.window = { group, cells, items: [], panelBounds, slotSize: grid.slot };
+    this.window = {
+      group,
+      cells,
+      items: [],
+      panelBounds: { ...bounds },
+      craftBounds: geom.craftBounds || null,
+      slotSize: grid.slot,
+      grid,
+      shifted: Boolean(shifted),
+      objects: { backdrop, panel, border, title, divider }
+    };
+    this._bindWindowInput();
+    this.refresh(items || []);
+    // Üretim/Sırala düğmeleri yeniden kurulan pencerede korunur.
+    const craftHandler = this._craftHandler;
+    const sortHandler = this._sortHandler;
+    this._craftButton = null;
+    this._sortButton = null;
+    if (sortHandler) this.addSortButton(sortHandler);
+    if (craftHandler) this.addCraftButton(craftHandler);
 
     // Sürükleme için fare olaylarını bağla
-    this._onPointerMove = (pointer) => {
-      if (this._ghostIcon) {
-        this._ghostIcon.setPosition(pointer.x, pointer.y);
-      }
-    };
-    this._onPointerUp = (pointer) => {
-      if (
-        this._dragSourceIndex !== null &&
-        this._dragSourceIndex !== undefined
-      ) {
-        this._endDrag(pointer);
-      }
-    };
-    this.scene.input.on("pointermove", this._onPointerMove);
-    this.scene.input.on("pointerup", this._onPointerUp);
+    this._bindWindowInput();
+  }
 
-    this.refresh(items);
+  open(items) {
+    if (this.isOpen) return;
+    this.isOpen = true;
+    this.selectedIndex = null;
+    this.dropBuffer = "";
+    this._craftHandler = null;
+    this._sortHandler = null;
+    this._buildWindow(items, false);
+  }
+
+  // Üretim paneli açılınca envanteri sola kaydırır; kapanınca ortalar.
+  setCraftingMode(enabled) {
+    if (!this.isOpen || !this.window) return;
+    const next = Boolean(enabled);
+    if (Boolean(this.window.shifted) === next) return;
+    this._cancelDrag(true);
+    const items = (this.window.items || []).slice();
+    const craftHandler = this._craftHandler;
+    const sortHandler = this._sortHandler;
+    this._removeCraftButton();
+    this._craftHandler = craftHandler;
+    this._sortHandler = sortHandler;
+    if (this.window.group) this.window.group.destroy(true);
+    this.window = null;
+    this._buildWindow(items, next);
+  }
+
+  get isCraftingMode() {
+    return Boolean(this.window && this.window.shifted);
   }
 
   // Envanterin altına "Üretim" / "Sırala" düğmeleri: yan yana dururlar.
@@ -409,15 +592,16 @@ export class InventoryView {
     if (!this.window) return null;
     const { group, panelBounds } = this.window;
     const d = UI_DEPTH + 1;
-    const bw = 150;
+    const bw = Math.min(150, Math.max(84, Math.floor((panelBounds.w - 14) / 2)));
     const bh = 44;
-    const bx = panelBounds.x + panelBounds.w / 2 + side * 78;
+    const separation = bw / 2 + 3;
+    const bx = panelBounds.x + panelBounds.w / 2 + side * separation;
     const by = panelBounds.y + panelBounds.h + bh / 2 + 10;
     const bg = this.scene.add.rectangle(bx, by, bw, bh, 0x435d2d)
       .setDepth(d).setScrollFactor(0).setInteractive();
     group.add(bg);
     const label = this.scene.add.text(bx, by, labelText, {
-      fontFamily: 'Monocraft', fontSize: '20px', fontStyle: 'bold', color: '#d8f2a5'
+      fontFamily: 'Monocraft', fontSize: bw < 120 ? '16px' : '20px', fontStyle: 'bold', color: '#d8f2a5'
     }).setOrigin(0.5).setDepth(d).setScrollFactor(0);
     group.add(label);
     bg.on('pointerover', () => bg.setFillStyle(0x536f35));
@@ -436,12 +620,14 @@ export class InventoryView {
 
   addCraftButton(onPress) {
     if (!this.window) return;
+    this._craftHandler = onPress;
     this._removeOneButton('_craftButton');
     this._craftButton = this._addActionButton('Üretim', onPress, -1);
   }
 
   addSortButton(onPress) {
     if (!this.window) return;
+    this._sortHandler = onPress;
     this._removeOneButton('_sortButton');
     this._sortButton = this._addActionButton('Sırala', onPress, 1);
   }
@@ -493,35 +679,149 @@ export class InventoryView {
       .setVisible(false);
     group.add(label);
 
-    bg.on("pointerdown", (pointer) => {
-      this.select(index, bg);
-      this._startDrag(index, pointer);
+    bg.on("pointerdown", (pointer, localX, localY, event) => {
+      if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+      this._handleCellPointerDown(index, bg, pointer, event);
     });
     return { bg, icon, countText, label };
   }
 
-  _startDrag(index, pointer) {
+  // Sol tık: yığının tamamını taşıma kipine alır. Sağ tık: yığının yarısını
+  // (yukarı yuvarlanmış) taşıma kipine alır. Taşıma kipi fare bırakılınca
+  // bitmez; sonraki tıklama hedefe bırakır.
+  _handleCellPointerDown(index, bg, pointer, event) {
+    const isRight = this._isRightPointer(pointer, event);
+    if (this.isDragging) {
+      if (isRight) this._placeOneFromDrag(index);
+      else this._placeAllToCell(index, pointer);
+      return;
+    }
+    if (bg && bg.setStrokeStyle) this.select(index, bg);
     const entry = this._entryAt(index);
     if (!entry || !entry.slot) return;
+    const total = Math.max(1, Math.floor(Number(entry.slot.count) || 1));
+    const take = isRight ? Math.max(1, Math.ceil(total / 2)) : total;
+    this._pickupFromSlot(index, take, pointer);
+  }
+
+  _pickupFromSlot(index, takeCount, pointer) {
+    const slots = this.scene.inventory ? this.scene.inventory.slots : null;
+    if (!slots || !slots[index]) return;
+    const slot = slots[index];
+    const total = Math.max(1, Math.floor(Number(slot.count) || 1));
+    const take = Math.max(1, Math.min(total, Math.floor(Number(takeCount) || total)));
+    const remaining = total - take;
+    if (remaining > 0) slot.count = remaining;
+    else slots[index] = null;
+    const itemId = slot.itemId;
     this._dragSourceIndex = index;
-    this._dragItem = { itemId: entry.slot.itemId, count: entry.slot.count };
-    const iconKey = this.iconOf(entry.slot.itemId);
-    if (this._ghostIcon) this._ghostIcon.destroy();
+    this._dragItem = { itemId, count: take };
+    const px = pointer && Number.isFinite(pointer.x) ? pointer.x : 0;
+    const py = pointer && Number.isFinite(pointer.y) ? pointer.y : 0;
+    this._createGhost(itemId, px, py);
+    this.scene.input.setDefaultCursor("grabbing");
+    if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
+  }
+
+  _createGhost(itemId, x, y) {
+    if (this._ghostIcon && this._ghostIcon.destroy) this._ghostIcon.destroy();
+    const iconKey = this.iconOf(itemId);
     this._ghostIcon = this.scene.add
-      .image(pointer.x, pointer.y, iconKey || ICON_PLACEHOLDER)
+      .image(x, y, iconKey || ICON_PLACEHOLDER)
       .setScale(1.5)
       .setDepth(UI_DEPTH + 10)
       .setAlpha(0.85)
       .setScrollFactor(0);
     this._fitIcon(this._ghostIcon, 44);
-    this.scene.input.setDefaultCursor("grabbing");
+  }
+
+  _refreshAfterDragChange() {
+    if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
+  }
+
+  _placeOneFromDrag(targetIndex) {
+    if (!this.isDragging) return;
+    const slots = this.scene.inventory ? this.scene.inventory.slots : null;
+    if (!slots || targetIndex < 0 || targetIndex >= slots.length) return;
+    const cursor = this._dragItem;
+    const target = slots[targetIndex];
+    if (target && target.itemId !== cursor.itemId) return;
+    const limit = this._stackLimit(cursor.itemId);
+    if (target && target.count >= limit) return;
+    if (target) target.count += 1;
+    else slots[targetIndex] = { itemId: cursor.itemId, count: 1 };
+    cursor.count -= 1;
+    if (cursor.count <= 0) this._cancelDrag(false);
+    this._refreshAfterDragChange();
+  }
+
+  _placeAllToCell(targetIndex, pointer) {
+    if (!this.isDragging) return;
+    const slots = this.scene.inventory ? this.scene.inventory.slots : null;
+    if (!slots || targetIndex === null || targetIndex === undefined
+      || targetIndex < 0 || targetIndex >= slots.length) return;
+    const cursor = this._dragItem;
+    const target = slots[targetIndex];
+    if (target && target.itemId === cursor.itemId) {
+      const limit = this._stackLimit(cursor.itemId);
+      const space = Math.max(0, limit - target.count);
+      if (space <= 0) return;
+      const moved = Math.min(space, cursor.count);
+      target.count += moved;
+      cursor.count -= moved;
+      if (cursor.count <= 0) this._cancelDrag(false);
+    } else if (!target) {
+      slots[targetIndex] = { itemId: cursor.itemId, count: cursor.count };
+      this._cancelDrag(false);
+    } else {
+      // Dolu farklı slota bırakma: içerik takas edilir, taşıma kipi sürer.
+      slots[targetIndex] = { itemId: cursor.itemId, count: cursor.count };
+      this._dragItem = { itemId: target.itemId, count: target.count };
+      this._dragSourceIndex = targetIndex;
+      const gx = pointer && Number.isFinite(pointer.x) ? pointer.x : 0;
+      const gy = pointer && Number.isFinite(pointer.y) ? pointer.y : 0;
+      this._createGhost(this._dragItem.itemId, gx, gy);
+      this.scene.input.setDefaultCursor("grabbing");
+    }
+    this._refreshAfterDragChange();
+  }
+
+  // Üretim slotuna bırakma: sol tık yığının tamamını, sağ tık tek adet koyar.
+  // Üretim slotları sanaldır: eşyalar gerçekten üretimde harcanana kadar
+  // envanterde kalır (sunucu craft sırasında girdileri envanterden düşer).
+  dropOnCraftSlot(craftSlot, pointer, event) {
+    if (!this.isDragging || !this.craftingView || !this.craftingView.isOpen) return false;
+    const isRight = this._isRightPointer(pointer, event);
+    const cursor = this._dragItem;
+    const original = { itemId: cursor.itemId, count: cursor.count };
+    if (isRight) {
+      const existing = this.craftingView.slots[craftSlot];
+      if (existing && existing.itemId !== cursor.itemId) return false;
+      const nextCount = (existing ? (Number(existing.count) || 0) : 0) + 1;
+      this.craftingView.setSlot(craftSlot, cursor.itemId, nextCount);
+    } else {
+      this.craftingView.setSlot(craftSlot, cursor.itemId, cursor.count);
+    }
+    // Taşınan yığının tamamını envantere geri koy (görsel olarak üretim
+    // slotunda da durur); böylece panel kapanınca eşya kaybolmaz.
+    this._dragItem = original;
+    this._cancelDrag(true);
+    return true;
+  }
+
+  _startDrag(index, pointer) {
+    const entry = this._entryAt(index);
+    if (!entry || !entry.slot) return;
+    this._pickupFromSlot(index, Math.max(1, Math.floor(Number(entry.slot.count) || 1)), pointer);
   }
 
   // Üretim panelinin envanterin sağında açılabilmesi için panel konumu.
   // CraftingView bu çerçeveyi anchor olarak alır.
   get panelBounds() {
     if (!this.window) return null;
-    return { ...this.window.panelBounds };
+    const bounds = { ...this.window.panelBounds };
+    if (this.window.craftBounds) bounds.craftBounds = { ...this.window.craftBounds };
+    return bounds;
   }
 
   // Envanter hücresinden sürüklenen eşyayı üretim slotuna bırakma.
@@ -530,17 +830,64 @@ export class InventoryView {
     if (this.craftingView && this.craftingView.isOpen && this.craftingView.slotCells) {
       for (let i = 0; i < this.craftingView.slotCells.length; i++) {
         const cell = this.craftingView.slotCells[i];
-        if (!cell || !cell.bg || !cell.bg.active) continue;
-        const b = cell.bg.getBounds();
-        if (worldX >= b.left && worldX <= b.right && worldY >= b.top && worldY <= b.bottom) {
-          return { craftSlot: i };
+        const bg = cell && cell.bg;
+        if (!bg || bg.active === false) continue;
+        if (typeof bg.getBounds === 'function') {
+          const b = bg.getBounds();
+          if (worldX >= b.left && worldX <= b.right && worldY >= b.top && worldY <= b.bottom) {
+            return { craftSlot: i };
+          }
+        } else {
+          const w = Number(bg.width) || 0;
+          const h = Number(bg.height) || 0;
+          if (w > 0 && h > 0
+            && worldX >= bg.x - w / 2 && worldX <= bg.x + w / 2
+            && worldY >= bg.y - h / 2 && worldY <= bg.y + h / 2) {
+            return { craftSlot: i };
+          }
         }
       }
     }
     return null;
   }
 
-  _cancelDrag() {
+  _returnDragStackToInventory() {
+    if (!this._dragItem) return;
+    const slots = this.scene.inventory ? this.scene.inventory.slots : null;
+    if (!slots) return;
+    let remaining = Math.max(0, Math.floor(Number(this._dragItem.count) || 0));
+    const itemId = this._dragItem.itemId;
+    if (!itemId || remaining <= 0) return;
+    const limit = this._stackLimit(itemId);
+    const tryMerge = (index) => {
+      if (remaining <= 0 || index < 0 || index >= slots.length) return;
+      const slot = slots[index];
+      if (slot && slot.itemId === itemId && slot.count < limit) {
+        const take = Math.min(remaining, limit - slot.count);
+        slot.count += take;
+        remaining -= take;
+      }
+    };
+    // Önce eski kaynak slota, sonra aynı tür yığınlara, en son boş slotlara.
+    tryMerge(this._dragSourceIndex);
+    for (let i = 0; i < slots.length && remaining > 0; i++) tryMerge(i);
+    for (let i = 0; i < slots.length && remaining > 0; i++) {
+      if (slots[i]) continue;
+      const take = Math.min(remaining, limit);
+      slots[i] = { itemId, count: take };
+      remaining -= take;
+    }
+    if (remaining > 0 && this.scene.dropItem) {
+      this.scene.dropItem(itemId, remaining);
+    }
+  }
+
+  _cancelDrag(restore = false) {
+    if (restore) {
+      const hadItem = Boolean(this._dragItem);
+      this._returnDragStackToInventory();
+      if (hadItem) this._refreshAfterDragChange();
+    }
     if (this._ghostIcon) {
       this._ghostIcon.destroy();
       this._ghostIcon = null;
@@ -551,81 +898,24 @@ export class InventoryView {
   }
 
   _endDrag(pointer) {
-    if (
-      this._dragSourceIndex === null ||
-      this._dragSourceIndex === undefined ||
-      !this._dragItem
-    ) {
+    if (!this.isDragging) {
       this._cancelDrag();
       return;
     }
-
-    const bounds = this.window && this.window.panelBounds;
-    // a0) hedef üretim slotuysa: eşyayı oraya koy (envanterden düşmez,
-    // üretim anında sunucu/yerel doğrulama ile düşer).
     const craftTarget = this.dropTargetAt(pointer.x, pointer.y);
     if (craftTarget && this.craftingView) {
-      const dragItem = this._dragItem;
-      const fromIndex = this._dragSourceIndex;
-      this._cancelDrag();
-      // Sürüklenen yığının 1 tanesi üretim slotuna konur (adet tarifle eşleşir).
-      this.craftingView.setSlot(craftTarget.craftSlot, dragItem.itemId, 1);
-      if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
+      this.dropOnCraftSlot(craftTarget.craftSlot, pointer, null);
       return;
     }
-    // a) pointer panelBounds DIŞINDAYSA → scene.dropItem(itemId, count) ile yığının tamamını yere at
-    if (
-      bounds &&
-      (pointer.x < bounds.x ||
-        pointer.x > bounds.x + bounds.w ||
-        pointer.y < bounds.y ||
-        pointer.y > bounds.y + bounds.h)
-    ) {
+    if (!this._insideUiAt(pointer)) {
       const dropItem = this._dragItem;
-      this._cancelDrag();
-      if (this.scene.dropItem) {
-        this.scene.dropItem(dropItem.itemId, dropItem.count);
-      }
-      if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
+      this._cancelDrag(false);
+      if (this.scene.dropItem) this.scene.dropItem(dropItem.itemId, dropItem.count);
+      this._refreshAfterDragChange();
       return;
     }
-
-    // Hedef hücre tespiti
-    let targetIndex = null;
-    const slotSize = (this.window && this.window.slotSize) || 64;
-    const half = slotSize / 2;
-    for (let i = 0; i < this.window.cells.length; i++) {
-      const cell = this.window.cells[i];
-      if (
-        pointer.x >= cell.bg.x - half &&
-        pointer.x <= cell.bg.x + half &&
-        pointer.y >= cell.bg.y - half &&
-        pointer.y <= cell.bg.y + half
-      ) {
-        targetIndex = i;
-        break;
-      }
-    }
-
-    const fromIndex = this._dragSourceIndex;
-    this._cancelDrag();
-
-    // b) hücre yoksa veya aynı hücreyse → iptal (refresh ile eski görünüm)
-    if (targetIndex === null || targetIndex === fromIndex) {
-      if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
-      return;
-    }
-
-    // c) dolu→dolu → inventory.slots üzerinde içerik takası
-    // d) dolu→boş → taşıma (hedefe yaz, kaynaktan sil)
-    const slots = this.scene.inventory ? this.scene.inventory.slots : null;
-    if (slots && slots[fromIndex]) {
-      const temp = slots[fromIndex];
-      slots[fromIndex] = slots[targetIndex] || null;
-      slots[targetIndex] = temp;
-    }
-
-    if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
+    const targetIndex = this._targetCellAt(pointer.x, pointer.y);
+    if (targetIndex !== null) this._placeAllToCell(targetIndex, pointer);
   }
 
   // Slotlar envanterin yerleşik sırasını gösterir; seçili slot kare ile işaretlenir.
@@ -708,6 +998,8 @@ export class InventoryView {
     if (!this.isOpen) return;
     this.isOpen = false;
     this._removeCraftButton();
+    this._craftHandler = null;
+    this._sortHandler = null;
     if (this._onPointerMove) {
       this.scene.input.off("pointermove", this._onPointerMove);
       this._onPointerMove = null;
@@ -716,7 +1008,11 @@ export class InventoryView {
       this.scene.input.off("pointerup", this._onPointerUp);
       this._onPointerUp = null;
     }
-    this._cancelDrag();
+    if (this._onPointerDown) {
+      this.scene.input.off("pointerdown", this._onPointerDown);
+      this._onPointerDown = null;
+    }
+    this._cancelDrag(true);
     if (this.window) {
       this.window.group.destroy(true);
       this.window = null;

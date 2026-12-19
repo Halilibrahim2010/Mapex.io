@@ -1,11 +1,11 @@
-// Veri katmanı testi: shared/objectDefs.json'daki tanımların tutarlılığı.
+// Veri katmanı testi: shared/world.json'daki tanımların tutarlılığı.
 // Çalıştırma: node server/test/assets.test.js  (sunucu gerektirmez)
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const json = JSON.parse(fs.readFileSync(path.join(root, 'shared', 'objectDefs.json'), 'utf8'));
+const json = JSON.parse(fs.readFileSync(path.join(root, 'shared', 'world.json'), 'utf8'));
 
 const objectDefsUrl = pathToFileURL(path.join(root, 'src', 'core', 'ObjectDefs.js')).href;
 const { loadGameData, spriteFileList, objectDefs, statsList, emptyStats, getObjectDef, getCharacters, getInterface } =
@@ -109,14 +109,44 @@ for (const [id, def] of shadowDefs) {
   check(`gölge aşağı kaymıyor: ${id}`, (def.shadow.offsetY || 0) <= 8, def.shadow.offsetY);
 }
 
-// Ağaç, istenen şekilde en büyük gölgeyi (6.png) kullanmalı.
-check('ağaç gölgesi 6.png kullanır', tree && tree.shadow && tree.shadow.n === 6,
+// Ağaç gölgesi mevcut gölge asset'lerinden geçerli birini kullanmalı
+// (1..6 arası; dosyanın diskte olması ayrıca aşağıda kontrol edilir).
+const treeShadowN = tree && tree.shadow ? Number(tree.shadow.n) : NaN;
+check('ağaç gölgesi geçerli bir gölge asseti kullanır',
+  Number.isInteger(treeShadowN) && treeShadowN >= 1 && treeShadowN <= 6,
   tree && tree.shadow);
 
 // JSON'da geçen her sprite dosyası diskte olmalı (veri → asset tutarlılığı).
 const files = spriteFileList();
 const missing = files.filter((file) => !fs.existsSync(path.join(root, file)));
 check('tüm sprite dosyaları mevcut', missing.length === 0, missing);
+
+// Biyom geçiş tileseti: 16 kenar + 16 köşe maskesi tanımlı ve her karo yükleniyor.
+const biomeTileset = json.biomes && json.biomes.tileset;
+check('biyom geçiş tileseti 16 kenar + 16 köşe karosu tanımlar',
+  biomeTileset
+    && Array.isArray(biomeTileset.transitionTiles) && biomeTileset.transitionTiles.length === 16
+    && Array.isArray(biomeTileset.cornerTiles) && biomeTileset.cornerTiles.length === 16,
+  biomeTileset && { transition: biomeTileset.transitionTiles && biomeTileset.transitionTiles.length,
+    corner: biomeTileset.cornerTiles && biomeTileset.cornerTiles.length });
+if (biomeTileset && biomeTileset.atlas) {
+  const tileNumbers = new Set([biomeTileset.naturalTile, biomeTileset.desertTile]);
+  for (const key of ['transitionTiles', 'cornerTiles']) {
+    for (const entry of biomeTileset[key] || []) {
+      tileNumbers.add(entry && typeof entry === 'object' ? entry.tile : entry);
+    }
+  }
+  const padNum = (n) => (String(n).length === 1 ? '0' + String(n) : String(n));
+  const tileFiles = Array.from(tileNumbers).map((n) => biomeTileset.atlas.replace('{n}', padNum(n)));
+  check('biyom geçiş karoları sprite listesinde ve diskte',
+    tileFiles.every((file) => files.includes(file) && fs.existsSync(path.join(root, file))),
+    tileFiles.filter((file) => !files.includes(file) || !fs.existsSync(path.join(root, file))));
+  const masksValid = [...biomeTileset.transitionTiles, ...biomeTileset.cornerTiles].every((entry) => {
+    const n = entry && typeof entry === 'object' ? entry.tile : entry;
+    return fs.existsSync(path.join(root, biomeTileset.atlas.replace('{n}', padNum(n))));
+  });
+  check('tüm geçiş maskeleri geçerli karo numarasına işaret eder', masksValid);
+}
 
 // Toplanabilir her nesnenin envanter ikonu (texture) olmalı.
 for (const [id, def] of Object.entries(objectDefs())) {

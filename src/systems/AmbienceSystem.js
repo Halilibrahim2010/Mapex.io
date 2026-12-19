@@ -56,7 +56,7 @@ export class AmbienceSystem {
   }
 
   // Gündüz neo-halk müziği (parlak, orta tempo), gece ise yavaş, hüzünlü
-  // bir ninni. Notalar shared/audioDefs.json'dan gelir; çıkış ortam bus'ıdır
+  // bir ninni. Notalar shared/environment.json (audio)'dan gelir; çıkış ortam bus'ıdır
   // (Ayarlar'daki "Ortam Sesleri" kaydırıcısı müziği de kısar).
   _updateMusic(ctx, nightness, deltaMs) {
     const cfg = getAudioDefs().music || {};

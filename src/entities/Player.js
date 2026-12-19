@@ -7,7 +7,8 @@ import {
   getCombatDefs,
   getHeldItemSettings,
   getMovementSettings,
-  getEnergySettings
+  getEnergySettings,
+  getAnimationsDefs
 } from "../core/ObjectDefs.js";
 import { MovementParticles } from "../systems/MovementParticles.js";
 
@@ -44,6 +45,9 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.animState = ANIM_STATE.IDLE;
     this.hold = null; // { id, progress, x, y }
     this.attackUntil = 0;
+    this.deathAnimPlaying = false;
+    this.respawnUntil = 0;
+    this.respawnRemainingMs = 0;
 
     this.heldItemId = null;
     this.heldItemSprite = scene.add.sprite(x, y, charKey).setVisible(false);
@@ -111,6 +115,58 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       return this.scene.time.now;
     }
     return typeof performance !== "undefined" ? performance.now() : Date.now();
+  }
+
+  _animDurationMs(name, fallbackMs) {
+    try {
+      const defs = getAnimationsDefs() || {};
+      const cfg = defs[name];
+      if (cfg) {
+        const frames = Math.max(1, Number(cfg.end) - Number(cfg.start) + 1);
+        const rate = Number(cfg.frameRate) > 0 ? Number(cfg.frameRate) : 10;
+        const repeat = Number(cfg.repeat);
+        if (Number.isFinite(frames) && frames > 0) {
+          // repeat -1 (döngü) ise tek tur süresi kadar oynat.
+          return (frames / rate) * 1000;
+        }
+      }
+    } catch (error) { /* animasyon verisi henüz yüklenmediyse varsayılan */ }
+    return fallbackMs;
+  }
+
+  // Ölüm animasyonu (#9): tek seferlik, son karede kalır.
+  playDeath() {
+    this.chopAnim = false;
+    this.attackUntil = 0;
+    this.deathAnimPlaying = true;
+    this.respawnRemainingMs = 0;
+    this.respawnUntil = 0;
+    this.animState = ANIM_STATE.DEATH;
+    const key = animKeyOf(this.charKey, ANIM_STATE.DEATH);
+    if (this.anims && typeof this.anims.stop === 'function') this.anims.stop();
+    if (typeof this.play === 'function') this.play(key, true);
+    if (this.movementParticles && typeof this.movementParticles.update === 'function') {
+      this.movementParticles.update(0, false, false);
+    }
+  }
+
+  // Doğuş animasyonu (#10): tek seferlik; süresince hareket animasyonu ezilmez.
+  playRespawn() {
+    const duration = this._animDurationMs('respawn', 1000);
+    this.deathAnimPlaying = false;
+    this.chopAnim = false;
+    this.attackUntil = 0;
+    this.animState = ANIM_STATE.RESPAWN;
+    this.respawnRemainingMs = duration;
+    this.respawnUntil = this._now() + duration;
+    const key = animKeyOf(this.charKey, ANIM_STATE.RESPAWN);
+    if (this.anims && typeof this.anims.stop === 'function') this.anims.stop();
+    if (typeof this.play === 'function') this.play(key, true);
+    return duration;
+  }
+
+  isRespawning() {
+    return this.respawnRemainingMs > 0;
   }
 
   setEnergy(current, max = this.maxEnergy) {
@@ -259,6 +315,22 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
   }
 
   update(deltaMs) {
+    // Doğuş animasyonu bitene kadar karakter doğrulma karelerini oynatır.
+    if (this.respawnRemainingMs > 0) {
+      const step = Number.isFinite(Number(deltaMs)) && Number(deltaMs) > 0
+        ? Number(deltaMs)
+        : 16.7;
+      this.respawnRemainingMs = Math.max(0, this.respawnRemainingMs - step);
+      if (this.respawnRemainingMs > 0) {
+        this.animState = ANIM_STATE.RESPAWN;
+        const respawnKey = animKeyOf(this.charKey, ANIM_STATE.RESPAWN);
+        if (!this.anims.isPlaying || !this.anims.currentAnim || this.anims.currentAnim.key !== respawnKey) {
+          this.play(respawnKey, true);
+        }
+        return;
+      }
+      this.respawnUntil = 0;
+    }
     const { moveX, moveY, sprint } = this.inputHandler.getVector();
     const moving = moveX !== 0 || moveY !== 0;
     const sprinting = this._updateEnergy(deltaMs, moving, Boolean(sprint));

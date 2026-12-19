@@ -1,5 +1,6 @@
 // Deterministik oyun saati: tüm istemciler aynı saati görür (server authority).
 const GameData = require('./GameData');
+const { dayInfoAt, WeatherTimeline } = require('../../shared/timeRules.js');
 
 const DAY_LENGTH_MS = 15 * 60 * 1000;
 const START_HOUR = 10;
@@ -12,6 +13,9 @@ class GameClock {
     this.startedAt = Date.now();
     this.skipMs = 0;
     this.timer = null;
+    const weather = typeof GameData.weatherDefs === 'function' ? GameData.weatherDefs() : null;
+    this.weatherTimeline = new WeatherTimeline((weather && weather.cycle) || {}, { seed: 7919 });
+    this._timeOffsetMs = (START_HOUR / 24) * DAY_LENGTH_MS;
   }
 
   start() {
@@ -32,8 +36,24 @@ class GameClock {
     return String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0');
   }
 
+  weatherState() {
+    const weather = typeof GameData.weatherDefs === 'function' ? GameData.weatherDefs() : null;
+    if (weather && weather.enabled === false) {
+      return { type: 'clear', since: 0, until: 0 };
+    }
+    return this.weatherTimeline.stateAt(Math.max(0, this.now() - this._timeOffsetMs));
+  }
+
   state() {
-    return { serverNow: Math.floor(this.now()), dayLength: DAY_LENGTH_MS };
+    const now = this.now();
+    const info = dayInfoAt(now, DAY_LENGTH_MS);
+    return {
+      serverNow: Math.floor(now),
+      dayLength: DAY_LENGTH_MS,
+      dayNumber: info.dayNumber,
+      bloodMoon: info.bloodMoon,
+      weather: this.weatherState()
+    };
   }
 
   broadcast() {
@@ -185,10 +205,10 @@ class PlayerRegistry {
     player.x = nextX;
     player.y = nextY;
     player.facingLeft = Boolean(data.facingLeft);
-    // Animasyon durumu (0 idle, 1 walk, 2 chop/punch, 3 throw):
-    // karşı istemci aynı animasyonu oynatsın diye taşınır.
+    // Animasyon durumu (0 idle, 1 walk, 2 chop/punch, 3 throw,
+    // 4 death, 5 respawn): karşı istemci aynı animasyonu oynatsın diye taşınır.
     const anim = Number(data.anim);
-    if (Number.isInteger(anim) && anim >= 0 && anim <= 3) player.anim = anim;
+    if (Number.isInteger(anim) && anim >= 0 && anim <= 5) player.anim = anim;
     // Kesme barı bilgisi: { id, progress, x, y }. Uzak tarafta sarı bar çizilir.
     if (data.hold) player.hold = this.sanitizeHold(data.hold);
     // Elde tutulan eşya (hotbar seçimi).

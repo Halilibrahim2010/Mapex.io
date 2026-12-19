@@ -10,6 +10,9 @@ const GameData = require('./GameData');
 const { WorldCollision } = require('./WorldCollision');
 
 const TWO_PI = Math.PI * 2;
+const BLOOD_MOON_RATE_MULT = 1.5;
+const BLOOD_MOON_MAX_ALIVE_MULT = 1.4;
+const BLOOD_MOON_STAT_MULT = 1.15;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -142,6 +145,7 @@ class EnemySystem {
     this.projectileSeq = 0;
     this.groupSeq = 0;
     this.lastServerTime = 0;
+    this.bloodMoon = false;
     this.dirCache = { rays: 0, dirs: [] };
     // Dusmanlar suyu ve tum nesne hitbox'larini oyuncuyla ayni sekilde engel gorur.
     this.worldCollision = new WorldCollision();
@@ -157,13 +161,18 @@ class EnemySystem {
   }
 
   // --- Zaman penceresi ----------------------------------------------------
-  updateWindowState(minutes) {
+  updateWindowState(minutes, bloodMoon = false) {
     const next = new Map();
     for (const name of GameData.enemyNames()) {
       const config = GameData.enemyDef(name);
       const spawn = config && config.spawn;
       if (!spawn) {
         next.set(name, false);
+        continue;
+      }
+      // Kanlı ay: tüm yaratıklar zaman penceresinden bağımsız etkindir.
+      if (bloodMoon) {
+        next.set(name, true);
         continue;
       }
       const start = timeToMinutes(spawn.startTime);
@@ -295,10 +304,15 @@ class EnemySystem {
         continue;
       }
       const spawn = config.spawn;
-      const rate = Math.max(0, Number(spawn.ratePerSecond) || 0);
+      const bloodMoon = Boolean(this.bloodMoon);
+      const rate = Math.max(0, Number(spawn.ratePerSecond) || 0)
+        * (bloodMoon ? BLOOD_MOON_RATE_MULT : 1);
       if (rate <= 0) continue;
 
-      const maxAlive = Math.max(1, Number(spawn.maxAlive) || 1);
+      const baseMaxAlive = Math.max(1, Number(spawn.maxAlive) || 1);
+      const maxAlive = bloodMoon
+        ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT))
+        : baseMaxAlive;
       let acc = (this.spawnAcc.get(name) || 0) + rate * dtSec;
       if (this.countAlive(name) >= maxAlive) {
         this.spawnAcc.set(name, Math.min(acc, 1));
@@ -314,6 +328,24 @@ class EnemySystem {
         }
       }
       this.spawnAcc.set(name, Math.min(acc, 1));
+    }
+  }
+
+  // Kanlı aya geçişte tüm yaratık türlerini hemen doğur (zaman penceresi
+  // beklemeden), tür başına yükseltilmiş canlı sınırına kadar doldur.
+  triggerBloodMoonBurst(playersArr, now) {
+    if (!playersArr.length) return;
+    for (const name of GameData.enemyNames()) {
+      const config = GameData.enemyDef(name);
+      if (!config || !config.spawn) continue;
+      const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
+      const target = Math.max(1, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT));
+      let guard = 0;
+      while (this.countAlive(name) < target && guard++ < target + 6) {
+        const spawned = this.spawnForConfig(name, config, playersArr, now);
+        if (spawned <= 0) break;
+      }
+      this.spawnAcc.set(name, 0);
     }
   }
 
@@ -367,7 +399,10 @@ class EnemySystem {
     const minSize = Math.max(1, Number(group.minSize) || 2);
     const maxSize = Math.max(minSize, Number(group.maxSize) || minSize);
     const alive = this.countAlive(name);
-    const maxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
+    const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
+    const maxAlive = this.bloodMoon
+      ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT))
+      : baseMaxAlive;
     const capacity = Math.max(0, maxAlive - alive);
     // Sürü küçük parçalara bölünmesin: kalan yer en küçük sürü boyundan azsa
     // tek başına düşman doğurma, bir sonraki uygun anda tam sürü doğur.
@@ -424,10 +459,12 @@ class EnemySystem {
     const personality = ai.personality || {};
     const steering = ai.steering || {};
     const stats = config.stats || {};
+    const bloodMoon = Boolean(this.bloodMoon);
+    const statMult = bloodMoon ? BLOOD_MOON_STAT_MULT : 1;
     const speedJitter = Number(personality.speedJitter) || 0;
     const speedMul = 1 + (Math.random() * 2 - 1) * speedJitter;
-    const health = Number(stats.health) || 100;
-    const speed = (Number(stats.speed) || 80) * speedMul;
+    const health = Math.max(1, Math.round((Number(stats.health) || 100) * statMult));
+    const speed = (Number(stats.speed) || 80) * speedMul * statMult;
     const sepRadius =
       Number(steering.separationRadius) ||
       Number(aiGlobal.separationRadius) ||
@@ -448,7 +485,8 @@ class EnemySystem {
       facingLeft: Math.random() < 0.5,
       health,
       maxHealth: health,
-      damage: Number(stats.damage) || 0,
+      damage: Math.max(0, Math.round((Number(stats.damage) || 0) * statMult)),
+      bloodMoon,
       sepRadius,
       groupId: opts.groupId || null,
       groupIndex: opts.groupIndex || 0,
@@ -581,8 +619,13 @@ class EnemySystem {
     }
 
     const minutes = timeToMinutes(clock.getTimeString());
-    this.updateWindowState(minutes);
+    const clockState = clock && typeof clock.state === 'function' ? clock.state() : null;
+    const bloodMoon = Boolean(clockState && clockState.bloodMoon);
+    const wasBloodMoon = this.bloodMoon;
+    this.bloodMoon = bloodMoon;
+    this.updateWindowState(minutes, bloodMoon);
     if (dt > 0) {
+      if (bloodMoon && !wasBloodMoon) this.triggerBloodMoonBurst(playersArr, now);
       this.updateSpawning(playersArr, dt, now);
       this.updatePackTargets(now);
       this.updateEnemies(io, playersArr, dt, now);
@@ -1275,7 +1318,7 @@ class EnemySystem {
   }
 
   // Mermi oyuncunun gövdesine (merkez noktasına değil) değdiğinde hasar verir.
-  // Gövde kutusu shared/enemiesDefs.json -> global.playerHurtbox'tan gelir.
+  // Gövde kutusu shared/creatures.json (enemies) -> global.playerHurtbox'tan gelir.
   projectileHitsPlayer(projectile, player) {
     const hurtbox = this.globalConfig().playerHurtbox || {};
     const halfWidth = Number(hurtbox.halfWidth);
@@ -1412,7 +1455,7 @@ class EnemySystem {
     const energyCfg = (combat.player && combat.player.energy) || {};
     const range = Number(attack.range) || 90;
     const cooldown = Number(attack.cooldownMs) || 420;
-    // Elde tutulan silah (hotbar) ek hasar verir (objectDefs.json -> weapon).
+    // Elde tutulan silah (hotbar) ek hasar verir (world.json -> weapon).
     const heldDef = player.heldItem ? GameData.def(player.heldItem) : null;
     const weaponBonus = heldDef && heldDef.weapon
       ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)

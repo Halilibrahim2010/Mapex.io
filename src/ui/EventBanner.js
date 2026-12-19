@@ -9,11 +9,13 @@ const BANNER_GAP = 8;
 const EDGE_MARGIN = 14;
 const SLIDE_SPEED = 900; // px/sn
 const MAX_BANNERS = 4;
+const PAD_X = 14;
 
 const KIND_COLORS = {
-  goal: { fill: 0x14351c, stroke: 0x7ec850, title: '#d8ffc4', body: '#ffffff' },
-  notice: { fill: 0x2b2410, stroke: 0xf0d37a, title: '#fff2c2', body: '#ffffff' },
-  achievement: { fill: 0x2a1740, stroke: 0xd8a8ff, title: '#f0dcff', body: '#fff6d8' }
+  goal: { fill: 0x14351c, stroke: 0x7ec850, title: '#d8ffc4', body: '#ffffff', reward: '#ffe066' },
+  notice: { fill: 0x2b2410, stroke: 0xf0d37a, title: '#fff2c2', body: '#ffffff', reward: '#ffe066' },
+  achievement: { fill: 0x2a1740, stroke: 0xd8a8ff, title: '#f0dcff', body: '#fff6d8', reward: '#ffe066' },
+  bloodMoon: { fill: 0x3a0808, stroke: 0xff4d4d, title: '#ffd6d6', body: '#ffffff', reward: '#ffb347' }
 };
 
 export class EventBanner {
@@ -27,7 +29,26 @@ export class EventBanner {
     return KIND_COLORS[kind] || KIND_COLORS.notice;
   }
 
-  // Olayı ekle: { id, kind, title, text, durationMs }
+  _measureText(textObj) {
+    if (!textObj) return 0;
+    const width = Number(textObj.width);
+    if (Number.isFinite(width) && width > 0) return width;
+    const text = typeof textObj.text === 'string' ? textObj.text : '';
+    return text.length * 9;
+  }
+
+  _fitTextWidth(textObj, maxWidth, allowWrap = false) {
+    if (!textObj || !(maxWidth > 0)) return;
+    if (allowWrap && typeof textObj.setWordWrapWidth === 'function') {
+      textObj.setWordWrapWidth(maxWidth, true);
+    }
+    const width = Number(textObj.width);
+    if (Number.isFinite(width) && width > maxWidth && typeof textObj.setScale === 'function') {
+      textObj.setScale(Math.max(0.5, maxWidth / width));
+    }
+  }
+
+  // Olayı ekle: { id, kind, title, text, reward, durationMs }
   push(event) {
     if (!event || (!event.text && !event.title)) return null;
     const id = event.id || `ev:${Math.round(performance.now())}:${this.records.length}`;
@@ -45,8 +66,53 @@ export class EventBanner {
     const width = Math.min(BANNER_W, Math.max(260, scene.scale.width - 40));
     const title = event.title || '';
     const body = event.text || '';
+    const reward = event.reward ? String(event.reward) : '';
     const hasTitle = Boolean(title);
-    const height = hasTitle ? BANNER_H : 46;
+
+    let titleText = null;
+    if (hasTitle) {
+      titleText = scene.add.text(0, 0, title, {
+        fontFamily: 'Monocraft', fontSize: '15px', fontStyle: 'bold',
+        color: colors.title, stroke: '#000000', strokeThickness: 3
+      }).setOrigin(0, 0.5).setDepth(UI_DEPTH + 41).setScrollFactor(0);
+    }
+    const bodyText = scene.add.text(0, 0, body, {
+      fontFamily: 'Monocraft', fontSize: '17px', fontStyle: 'bold',
+      color: colors.body, stroke: '#000000', strokeThickness: 3
+    }).setOrigin(0, 0.5).setDepth(UI_DEPTH + 41).setScrollFactor(0);
+    let rewardText = null;
+    if (reward) {
+      rewardText = scene.add.text(0, 0, reward, {
+        fontFamily: 'Monocraft', fontSize: '17px', fontStyle: 'bold',
+        color: colors.reward || '#ffe066', stroke: '#000000', strokeThickness: 3
+      }).setOrigin(1, 0.5).setDepth(UI_DEPTH + 41).setScrollFactor(0);
+    }
+
+    // Başlık tek satır kalır; gövde sağdaki altın ödülüne yer bırakacak
+    // şekilde kısıtlanır (taşma olmaz). Uzun açıklama satırlanır ve şerit
+    // gerekirse yükselir.
+    const rewardReserve = rewardText
+      ? Math.min(width * 0.42, this._measureText(rewardText) + 12)
+      : 0;
+    const bodyMaxWidth = Math.max(50, width - PAD_X * 2 - rewardReserve);
+    // Başlık ve ödül tek satırdır: sığmazsa ölçeklenir. Yalnızca açıklama
+    // satır sonuna sarılır.
+    this._fitTextWidth(titleText, Math.max(50, width - PAD_X * 2), false);
+    this._fitTextWidth(rewardText, Math.max(50, width * 0.42), false);
+    this._fitTextWidth(bodyText, bodyMaxWidth, true);
+
+    const titleHeight = hasTitle
+      ? (Number.isFinite(Number(titleText.height)) ? Number(titleText.height) : 18)
+      : 0;
+    const bodyHeight = Number.isFinite(Number(bodyText.height)) ? Number(bodyText.height) : 20;
+    const topPad = hasTitle ? 11 : 10;
+    const titleY = hasTitle ? topPad + titleHeight / 2 : 0;
+    const bodyTop = hasTitle ? titleY + titleHeight / 2 + 6 : topPad;
+    const bodyY = bodyTop + bodyHeight / 2;
+    const height = Math.max(
+      hasTitle ? BANNER_H : 46,
+      Math.ceil(bodyTop + bodyHeight + 10)
+    );
 
     const group = scene.add.group();
     const bg = scene.add.rectangle(0, 0, width, height, colors.fill, 0.94)
@@ -55,19 +121,9 @@ export class EventBanner {
       .setScrollFactor(0)
       .setStrokeStyle(2, colors.stroke, 0.95);
     group.add(bg);
-    let titleText = null;
-    if (hasTitle) {
-      titleText = scene.add.text(0, 0, title, {
-        fontFamily: 'Monocraft', fontSize: '15px', fontStyle: 'bold',
-        color: colors.title, stroke: '#000000', strokeThickness: 3
-      }).setOrigin(0, 0.5).setDepth(UI_DEPTH + 41).setScrollFactor(0);
-      group.add(titleText);
-    }
-    const bodyText = scene.add.text(0, 0, body, {
-      fontFamily: 'Monocraft', fontSize: '17px', fontStyle: 'bold',
-      color: colors.body, stroke: '#000000', strokeThickness: 3
-    }).setOrigin(0, 0.5).setDepth(UI_DEPTH + 41).setScrollFactor(0);
+    if (titleText) group.add(titleText);
     group.add(bodyText);
+    if (rewardText) group.add(rewardText);
 
     const now = performance.now();
     const record = {
@@ -77,6 +133,11 @@ export class EventBanner {
       bg,
       titleText,
       bodyText,
+      rewardText,
+      reward,
+      titleY,
+      bodyY,
+      hasTitle,
       width,
       height,
       createdAt: now,
@@ -96,6 +157,7 @@ export class EventBanner {
       else this._startLeave(victim, now);
     }
     this._layout(now);
+    this._place(record, record.targetX !== undefined ? record.targetX : 0, record.y);
     return record;
   }
 
@@ -124,15 +186,15 @@ export class EventBanner {
   // Hedef konumları sırayla hesaplar; yumuşak kayma update'te yapılır.
   _layout(now) {
     const sceneW = this.scene.scale.width;
-    let index = 0;
+    let cursor = EDGE_MARGIN;
     for (const record of this.records) {
       if (record.leaving) {
         record.targetY = -(record.height + 20);
         continue;
       }
-      record.targetY = EDGE_MARGIN + index * (BANNER_H + BANNER_GAP);
+      record.targetY = cursor;
       record.targetX = Math.round((sceneW - record.width) / 2);
-      index += 1;
+      cursor += record.height + BANNER_GAP;
     }
   }
 
@@ -171,12 +233,14 @@ export class EventBanner {
 
   _place(record, x, y) {
     record.bg.setPosition(x, y);
-    const padX = 14;
+    const bodyY = y + (record.bodyY || (record.hasTitle ? 44 : record.height / 2));
     if (record.titleText) {
-      record.titleText.setPosition(x + padX, y + 20);
-      record.bodyText.setPosition(x + padX, y + 44);
-    } else {
-      record.bodyText.setPosition(x + padX, y + record.height / 2);
+      record.titleText.setPosition(x + PAD_X, y + (record.titleY || 20));
+    }
+    record.bodyText.setPosition(x + PAD_X, bodyY);
+    if (record.rewardText) {
+      // Ödül/altın açıklamanın karşısında sağa hizalı durur.
+      record.rewardText.setPosition(x + record.width - PAD_X, bodyY);
     }
   }
 

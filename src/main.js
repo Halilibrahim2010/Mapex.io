@@ -6,7 +6,7 @@ import { ensureCraftingData } from "./core/Crafting.js";
 import { initAccount } from "./account/index.js";
 import "./core/StartRequest.js";
 
-// Oyun verisi (shared/objectDefs.json) Phaser başlamadan önce yüklenir; böylece
+// Oyun verisi (shared/world.json) Phaser başlamadan önce yüklenir; böylece
 // PreloadScene dosya listesini tek turda, senkron olarak kurabilir.
 async function boot() {
   try {
@@ -23,7 +23,7 @@ async function boot() {
     const overlay = document.getElementById("menu-overlay");
     if (overlay) {
       overlay.innerHTML =
-        '<div class="menu-card"><h1 class="menu-title">Bağlantı hatası</h1><p class="menu-sub">objectDefs.json yüklenemedi. Sunucuyu çalıştırıp sayfayı yenile.</p></div>';
+        '<div class="menu-card"><h1 class="menu-title">Bağlantı hatası</h1><p class="menu-sub">world.json yüklenemedi. Sunucuyu çalıştırıp sayfayı yenile.</p></div>';
     }
     return;
   }
@@ -34,9 +34,9 @@ async function boot() {
   const session = await initAccount();
   console.log(`[hesap] oturum: ${session.kind} (${session.displayName})`);
 
-  // --- Scaling ayarları: shared/scalingSettings.json ---
+  // --- Scaling ayarları: shared/settings.json (scaling) ---
   // Sabit ilke: tüm nesneler aynı 3x ölçekte render edilir.
-  // - Tile grid: 32px (objectDefs.json tileSize)
+  // - Tile grid: 32px (world.json tileSize)
   // - Dikey görüş: 11 tile = 352px ≈ 360px (sanal dikey çözünürlük)
   // - Hor+ FOV: dikey tile sabit (11); yatay ekran oranına göre değişir
   const TILE_SIZE = 32; // grid birimi

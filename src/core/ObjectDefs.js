@@ -1,4 +1,4 @@
-// Veri odaklı nesne tanımları — tek kaynak: shared/objectDefs.json
+// Veri odaklı nesne tanımları — tek kaynak: shared/world.json
 // Sunucu da aynı dosyayı okur (server/game/GameData.js), böylece bir nesne
 // eklemek için tek yer yeterlidir: JSON'a entry ekle, istemci+sunucu hazır.
 //
@@ -12,6 +12,17 @@
 //  spawn       : deterministik üretim (chance, cells, salt, bigOnly, tex aralığı)
 //  harvest     : hold süresi ve vuruş alanı | pickup: alma menzili
 //  drop        : kırılınca düşen eşya | stump: kırıldıktan sonra kalan görsel
+
+import {
+  resolveVariant,
+  resolveFootprint,
+  resolveCollider,
+  resolveGroundOffset,
+  pickTexture,
+  formatTileNumber
+} from './SharedRules.js';
+
+export { resolveVariant, resolveFootprint, resolveCollider, resolveGroundOffset, pickTexture };
 
 function substitute(path, value) {
   return path.replace('{n}', String(value));
@@ -41,43 +52,6 @@ function readFootprint(raw) {
 // Varyant alanı hem footprint hem sprite.collider gibi alanları override edebilir —
 // böylece log1–log4 gibi aynı nesnenin farklı PNG'leri farklı box collider /
 // footprint taşıyabilir.
-export function resolveVariant(def, texture) {
-  if (!def || !def.variants || !def.variants.length || !texture) return null;
-  for (const variant of def.variants) {
-    if (variant.texture === texture) return variant;
-  }
-  return null;
-}
-
-// Nesnenin efektif footprint'ı: varyantta tanımlıysa onu, yoksa root'u döndürür.
-export function resolveFootprint(def, texture) {
-  const v = resolveVariant(def, texture);
-  if (v && (v.footprint || v.shape)) return v.footprint || v.shape;
-  return def ? (def.footprint || def.shape || { w: 1, h: 1 }) : { w: 1, h: 1 };
-}
-
-// Back-compat: eski kodlar hâlâ resolveShape çağırabiliyor.
-export const resolveShape = resolveFootprint;
-
-// Nesnenin efektif collider'ı: varyantta tanımlıysa onu, yoksa def.sprite'ı
-// döndürür. Tüketici artık "box" (w,h,angle,offsetY) okur; box yoksa çarpışma yok.
-export function resolveCollider(def, texture) {
-  const v = resolveVariant(def, texture);
-  if (v && v.sprite && v.sprite.box) return v.sprite;
-  return def && def.sprite ? def.sprite : null;
-}
-
-// Nesnenin efektif groundOffset'i (sprite merkezi ile yer çizgisi arası mesafe):
-// varyantta tanımlıysa onu, yoksa root sprite'ı, o da yoksa 0 döndürür.
-// Böylece Log1–Log4 gibi aynı nesnenin farklı PNG'leri farklı yer çizgisine
-// oturabilir.
-export function resolveGroundOffset(def, texture) {
-  const v = resolveVariant(def, texture);
-  if (v && v.sprite && v.sprite.groundOffset !== undefined) return v.sprite.groundOffset;
-  return def && def.sprite && def.sprite.groundOffset !== undefined
-    ? def.sprite.groundOffset : 0;
-}
-
 function normalizeVariant(variant) {
   if (!variant || typeof variant !== 'object') return variant;
   const footprint = variant.footprint || variant.shape || { w: 1, h: 1 };
@@ -119,7 +93,6 @@ let gameData = null;
 let animationsData = null;
 let combatData = null;
 let enemiesData = null;
-let heldItemSettings = null;
 let adminSettingsData = null;
 let eventsData = null;
 let achievementsData = null;
@@ -140,6 +113,8 @@ function buildGameData(source) {
     inventoryMaxStack: source.inventoryMaxStack,
     render: source.render,
     terrain: source.terrain,
+    biomes: source.biomes || null,
+    menuBackground: source.menuBackground || null,
     stats,
     characters: source.characters,
     ui: source.ui,
@@ -156,7 +131,7 @@ export function loadGameData(source) {
     gameData = buildGameData(source);
     return gameData;
   }
-  throw new Error('loadGameData(): veri kaynağı yok (objectDefs.json yüklenmeli)');
+  throw new Error('loadGameData(): veri kaynağı yok (world.json yüklenmeli)');
 }
 
 async function fetchSharedJson(file) {
@@ -166,54 +141,52 @@ async function fetchSharedJson(file) {
 }
 
 // Veri henüz yüklenmediyse dosyadan çeker (menü gibi Phaser dışı yerler için).
-// Oyun verisiyle birlikte animasyon, savaş ve düşman tanımları da yüklenir;
-// böylece tüm ayarlar JSON dosyalarından düzenlenebilir.
+// Tüm oyun verisi birkaç büyük alan dosyasına gruplanmıştır:
+//   world.json       — nesneler, biyomlar, arazi, arayüz, karakterler
+//   creatures.json   — animasyonlar, savaş, düşmanlar
+//   economy.json     — başarımlar, ilerleme, dükkan
+//   gameplay.json    — tarifler, balıkçılık, etkinlikler, yardım
+//   environment.json — müzik/ambiyans, hava durumu
+//   settings.json    — sunucu/ölçek teknik ayarları (istemci gerekirse okur)
+//   adminSettings.json — yönetici/engelli listeleri (AdminStore yazar)
 export async function ensureGameData() {
   if (gameData) return gameData;
-  const [objectSource, animations, combat, enemies, held, admin, events, achievements, audio, weather, progression, help, fishing, shop] = await Promise.all([
-    fetchSharedJson('objectDefs.json'),
-    fetchSharedJson('animationsDefs.json').catch(() => ({})),
-    fetchSharedJson('combatDefs.json').catch(() => ({ player: { attack: {}, holdItem: {} }, effects: {} })),
-    fetchSharedJson('enemiesDefs.json').catch(() => ({ global: {}, enemies: {} })),
-    fetchSharedJson('heldItemSettings.json').catch(() => ({})),
-    fetchSharedJson('adminSettings.json').catch(() => ({ admins: [], blocked: [] })),
-    fetchSharedJson('eventsDefs.json').catch(() => ({})),
-    fetchSharedJson('achievements.json').catch(() => ({ achievements: [] })),
-    fetchSharedJson('audioDefs.json').catch(() => ({})),
-    fetchSharedJson('weatherDefs.json').catch(() => ({})),
-    fetchSharedJson('progression.json').catch(() => ({})),
-    fetchSharedJson('helpDefs.json').catch(() => ({})),
-    fetchSharedJson('fishingDefs.json').catch(() => ({})),
-    fetchSharedJson('shopDefs.json').catch(() => ({ items: [] }))
+  const fallback = Promise.resolve({});
+  const [objectSource, creatures, economy, gameplay, environment, admin] = await Promise.all([
+    fetchSharedJson('world.json'),
+    fetchSharedJson('creatures.json').catch(() => fallback),
+    fetchSharedJson('economy.json').catch(() => fallback),
+    fetchSharedJson('gameplay.json').catch(() => fallback),
+    fetchSharedJson('environment.json').catch(() => fallback),
+    fetchSharedJson('adminSettings.json').catch(() => ({ admins: [], blocked: [] }))
   ]);
   gameData = buildGameData(objectSource);
-  animationsData = animations || {};
-  combatData = combat || { player: { attack: {}, holdItem: {} }, effects: {} };
-  enemiesData = enemies || { global: {}, enemies: {} };
-  heldItemSettings = held || {};
+  animationsData = (creatures && creatures.animations) || {};
+  combatData = (creatures && creatures.combat) || { player: { attack: {}, holdItem: {} }, effects: {} };
+  enemiesData = (creatures && creatures.enemies) || { global: {}, enemies: {} };
   adminSettingsData = admin || { admins: [], blocked: [] };
-  eventsData = events || {};
-  achievementsData = achievements || { achievements: [] };
-  audioData = audio || {};
-  weatherData = weather || {};
-  progressionData = progression || {};
-  helpData = help || {};
-  fishingData = fishing || {};
-  shopData = shop || { items: [] };
+  eventsData = (gameplay && gameplay.events) || {};
+  achievementsData = (economy && economy.achievements) || [];
+  audioData = (environment && environment.audio) || {};
+  weatherData = (environment && environment.weather) || {};
+  progressionData = (economy && economy.progression) || {};
+  helpData = (gameplay && gameplay.help) || {};
+  fishingData = (gameplay && gameplay.fishing) || {};
+  shopData = (economy && economy.shop) || { items: [] };
   return gameData;
 }
 
 export function getAnimationsDefs() {
-  if (!animationsData) throw new Error('animationsDefs.json yüklenmedi (ensureGameData)');
+  if (!animationsData) throw new Error('animations (creatures.json) yüklenmedi (ensureGameData)');
   return animationsData;
 }
 
 export function getCombatDefs() {
-  if (!combatData) throw new Error('combatDefs.json yüklenmedi (ensureGameData)');
+  if (!combatData) throw new Error('combat (creatures.json) yüklenmedi (ensureGameData)');
   return combatData;
 }
 
-// Gece/gündüz aydınlatma ayarları (objectDefs.json -> lighting).
+// Gece/gündüz aydınlatma ayarları (world.json -> lighting).
 // Oyuncunun kendi ışık dairesinin yarıçapı ve dışa doğru sönümleme çarpanı.
 export function getLightingSettings() {
   try {
@@ -235,7 +208,7 @@ function configNumber(value, fallback) {
   return Number.isFinite(number) ? number : fallback;
 }
 
-// Oyuncu hareket hızları (combatDefs.json -> player.movement).
+// Oyuncu hareket hızları (creatures.json -> combat.player.movement).
 export function getMovementSettings() {
   const player = (combatData && combatData.player) || {};
   const movement = player.movement || {};
@@ -245,7 +218,7 @@ export function getMovementSettings() {
   };
 }
 
-// Enerji kuralları (combatDefs.json -> player.energy).
+// Enerji kuralları (creatures.json -> combat.player.energy).
 export function getEnergySettings() {
   const player = (combatData && combatData.player) || {};
   const energy = player.energy || {};
@@ -274,7 +247,7 @@ export function getEnergySettings() {
   };
 }
 
-// Hareket tozu parçacıkları (combatDefs.json -> player.particles).
+// Hareket tozu parçacıkları (creatures.json -> combat.player.particles).
 export function getParticleSettings() {
   const player = (combatData && combatData.player) || {};
   const particles = player.particles || {};
@@ -325,7 +298,7 @@ export function getParticleSettings() {
 // Elde tutulan esya gorseli: tum esyalar ayni sabit olcekle cizilir.
 export function getHeldItemSettings() {
   const fallback = (combatData && combatData.player && combatData.player.holdItem) || {};
-  return { ...fallback, ...(heldItemSettings || {}) };
+  return { ...fallback };
 }
 
 // Yonetici (op) ve engelli kullanici adlari: shared/adminSettings.json.
@@ -338,33 +311,32 @@ export function getAdminSettings() {
   };
 }
 
-// Etkinlik / görev / bildirim metinleri (shared/eventsDefs.json).
+// Etkinlik / görev / bildirim metinleri (shared/gameplay.json -> events).
 export function getEventsDefs() {
   return eventsData || {};
 }
 
-// Başarım tanımları (shared/achievements.json) — offline mod ve arayüz için.
+// Başarım tanımları (shared/economy.json -> achievements) — offline mod ve arayüz için.
 export function getAchievementsDefs() {
-  const source = achievementsData || {};
-  return Array.isArray(source.achievements) ? source.achievements : [];
+  return Array.isArray(achievementsData) ? achievementsData : [];
 }
 
-// Müzik/ambiyans ayarları (shared/audioDefs.json).
+// Müzik/ambiyans ayarları (shared/environment.json -> audio).
 export function getAudioDefs() {
   return audioData || {};
 }
 
-// Hava durumu tanımları (shared/weatherDefs.json).
+// Hava durumu tanımları (shared/environment.json -> weather).
 export function getWeatherDefs() {
   return weatherData || {};
 }
 
-// Yardım / nasıl oynanır paneli metinleri (shared/helpDefs.json).
+// Yardım / nasıl oynanır paneli metinleri (shared/gameplay.json -> help).
 export function getHelpDefs() {
   return helpData || {};
 }
 
-// Dükkan ürünleri (shared/shopDefs.json).
+// Dükkan ürünleri (shared/economy.json -> shop).
 export function getShopDefs() {
   const source = shopData || {};
   return Array.isArray(source.items) ? source.items : [];
@@ -382,7 +354,7 @@ export function getShopSellDefs() {
     }));
 }
 
-// Balık tutma tanımları (shared/fishingDefs.json).
+// Balık tutma tanımları (shared/gameplay.json -> fishing).
 export function getFishingDefs() {
   const data = fishingData || {};
   return {
@@ -393,7 +365,7 @@ export function getFishingDefs() {
   };
 }
 
-// Seviye / XP tanımları (shared/progression.json).
+// Seviye / XP tanımları (shared/economy.json -> progression).
 export function getProgressionDefs() {
   const data = progressionData || {};
   const xp = data.xp || {};
@@ -418,7 +390,7 @@ export function getProgressionDefs() {
   };
 }
 
-// Seviyeye göre oyuncu unvanı (progression.json "ranks" listesinden).
+// Seviyeye göre oyuncu unvanı (economy.json progression.ranks listesinden).
 export function rankForLevel(level) {
   const lvl = Math.max(1, Math.floor(Number(level) || 1));
   const ranks = getProgressionDefs().ranks
@@ -429,7 +401,7 @@ export function rankForLevel(level) {
 }
 
 export function getEnemiesDefs() {
-  if (!enemiesData) throw new Error('enemiesDefs.json yüklenmedi (ensureGameData)');
+  if (!enemiesData) throw new Error('enemies (creatures.json) yüklenmedi (ensureGameData)');
   return enemiesData;
 }
 
@@ -446,6 +418,25 @@ export function getGameData() {
   return gameData;
 }
 
+// Ana menü arka planı ayarları (shared/world.json -> menuBackground).
+export function getMenuBackgroundSettings() {
+  const raw = (getGameData() && getGameData().menuBackground) || {};
+  const num = (value, fallback) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  const minX = Math.min(-1, num(raw.startMinX, -1600));
+  const maxX = Math.min(-1, num(raw.startMaxX, -180));
+  return {
+    scrollSpeed: Math.max(0, num(raw.scrollSpeed, 20)),
+    startMinX: Math.min(minX, maxX),
+    startMaxX: Math.max(minX, maxX),
+    creatureMax: Math.max(0, Math.min(8, Math.floor(num(raw.creatureMax, 3)))),
+    creatureIntervalMs: Math.max(500, num(raw.creatureIntervalMs, 4200)),
+    creatureLifetimeMs: Math.max(1500, num(raw.creatureLifetimeMs, 14000))
+  };
+}
+
 export function getObjectDef(id) {
   return getGameData().defs[id] || null;
 }
@@ -457,7 +448,36 @@ export function objectDefs() {
 // Sprite atlasını önceden yüklemek için gereken dosya listesi.
 export function spriteFileList() {
   const data = getGameData();
-  const files = new Set([substitute(data.terrain.ground.atlas, data.terrain.ground.n)]);
+  const files = new Set([
+    substitute(data.terrain.ground.atlas, formatTileNumber(data.terrain.ground.n))
+  ]);
+  const biomeList = (data.biomes && data.biomes.list) || {};
+  for (const biome of Object.values(biomeList)) {
+    if (biome && biome.ground && biome.ground.atlas) {
+      files.add(substitute(biome.ground.atlas, formatTileNumber(biome.ground.n)));
+    }
+  }
+  // Biyom tileseti: 32x32 kaynak karolar (çöl + doğal + geçiş/köşe)
+  // 2x ölçekle çizilir; geçiş karoları da önceden yüklenmelidir.
+  const tileset = data.biomes && data.biomes.tileset;
+  if (tileset && tileset.atlas) {
+    const tileNumbers = new Set([tileset.naturalTile, tileset.desertTile]);
+    const addTile = (entry) => {
+      if (entry === undefined || entry === null) return;
+      if (entry && typeof entry === 'object') tileNumbers.add(entry.tile);
+      else tileNumbers.add(entry);
+    };
+    for (const key of ['transitionTiles', 'cornerTiles']) {
+      const list = tileset[key];
+      if (Array.isArray(list)) for (const entry of list) addTile(entry);
+      else if (list && typeof list === 'object') {
+        for (const entry of Object.values(list)) addTile(entry);
+      }
+    }
+    for (const n of tileNumbers) {
+      if (n !== undefined && n !== null) files.add(substitute(tileset.atlas, formatTileNumber(n)));
+    }
+  }
   const grass = data.terrain.grass;
   for (let i = 1; i <= (grass.variants || 1); i++) files.add(substitute(grass.atlas, i));
   for (const def of Object.values(data.defs)) {
@@ -487,10 +507,4 @@ export function getCharacters() {
 
 export function getInterface() {
   return getGameData().ui;
-}
-
-// Bir nesne için deterministik doku seçimi (rnd: 0..1 üreten fonksiyon).
-export function pickTexture(def, rnd) {
-  if (!def.textures.length) return def.id;
-  return def.textures[Math.min(def.textures.length - 1, Math.floor(rnd() * def.textures.length))];
 }

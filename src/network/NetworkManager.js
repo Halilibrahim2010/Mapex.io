@@ -242,6 +242,9 @@ export class NetworkManager {
         const player = this.scene.player;
         if (player) {
           player.setPosition(x, y);
+          if (info.respawn && player.playRespawn && player.animState !== ANIM_STATE.RESPAWN) {
+            player.playRespawn();
+          }
           if (this.scene.movementSync) this.scene.movementSync.reset();
           if (this.scene.playerNameText) this.scene.playerNameText.setPosition(x, y - 44);
         }
@@ -249,10 +252,11 @@ export class NetworkManager {
       }
       const remote = this.remotePlayers.get(info.id);
       if (!remote) return;
-      if (remote.teleport) remote.teleport(x, y);
+      if (remote.teleport) remote.teleport(x, y, Boolean(info.respawn));
       else {
         remote.targetX = x;
         remote.targetY = y;
+        if (info.respawn) remote.animState = ANIM_STATE.RESPAWN;
       }
     });
 
@@ -309,6 +313,18 @@ export class NetworkManager {
       if (this.scene.drops) this.scene.drops.remove(data.id);
     });
 
+    this.on("pickupResult", (result) => {
+      if (this.scene.drops && this.scene.drops.handlePickupResult) {
+        this.scene.drops.handlePickupResult(result);
+      }
+    });
+
+    this.on("pickResult", (result) => {
+      if (this.scene.drops && this.scene.drops.handlePickResult) {
+        this.scene.drops.handlePickResult(result);
+      }
+    });
+
     this.on("objectPlaced", (data) => {
       if (this.scene.placed) this.scene.placed.add(data);
       if (this.scene.sfx && this.scene.sfx.place) this.scene.sfx.place();
@@ -362,6 +378,9 @@ export class NetworkManager {
 
     this.on("timeState", (state) => {
       if (this.scene.dayNight) this.scene.dayNight.syncTime(state);
+      if (this.scene.weather && typeof this.scene.weather.syncState === 'function') {
+        this.scene.weather.syncState(state && state.weather);
+      }
     });
   }
 
@@ -478,8 +497,10 @@ export class NetworkManager {
     this.emit("drop", { itemId, n, x, y });
   }
 
-  sendPickupDrop(id) {
-    this.emit("pickup", { id });
+  sendPickupDrop(id, ids) {
+    const payload = { id };
+    if (Array.isArray(ids) && ids.length) payload.ids = ids;
+    this.emit("pickup", payload);
   }
 
   sendTimeSkip(ms) {

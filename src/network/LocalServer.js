@@ -4,9 +4,13 @@
 import {
   getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs,
   getAdminSettings, getCombatDefs, getAchievementsDefs, getProgressionDefs,
-  getFishingDefs, getShopDefs, getShopSellDefs
+  getFishingDefs, getShopDefs, getShopSellDefs, getWeatherDefs
 } from '../core/ObjectDefs.js';
 import { getRecipe } from '../core/Crafting.js';
+import {
+  pickRespawnPoint, PICKUP_RANGE, PICKUP_TARGET_RANGE, isPointBlocked,
+  dayInfoAt, WeatherTimeline
+} from '../core/SharedRules.js';
 import {
   parseCommand,
   helpText,
@@ -38,6 +42,10 @@ export class LocalServer {
     this.placedSeq = 0;
     this._campHealTimer = 0;
     this.startedAt = Date.now();
+    const weatherDefs = getWeatherDefs() || {};
+    this.weatherTimeline = new WeatherTimeline(weatherDefs.cycle || {}, { seed: 7919 });
+    this._timeOffsetMs = (10 / 24) * this._dayLength();
+    this._lastTimeStateKey = null;
     // Tek kişilik modda sohbet: mesajlar yalnızca bu istemcide tutulur.
     this.chatLog = [];
     this._skipMs = 0;
@@ -116,7 +124,7 @@ export class LocalServer {
           enemies: this.localEnemies.map((enemy) => ({ ...enemy })),
           projectiles: []
         });
-        this._fire('timeState', this._timeState());
+        this._emitTimeState();
         this._fire('debugState', { ...this.debugState });
         this._fire('adminState', { isAdmin: this._isAdmin(this._playerName()) });
         this._fire('inventoryState', this._snapshot());
@@ -134,8 +142,10 @@ export class LocalServer {
         this._handlePlayerDeath();
         break;
       case 'pick': {
-        const added = this._add(data && data.itemId, 1);
+        const itemId = data && data.itemId;
+        const added = this._add(itemId, 1);
         if (added > 0) this._grantXp('pick');
+        this._fire('pickResult', { ok: added > 0, itemId, added });
         break;
       }
       case 'drop':
@@ -198,7 +208,7 @@ export class LocalServer {
         const ms = Number(data && data.ms);
         if (!Number.isFinite(ms) || ms <= 0) break;
         this._skipMs = (this._skipMs || 0) + Math.min(ms, 30000);
-        this._fire('timeState', this._timeState());
+        this._emitTimeState();
         break;
       }
       default:
@@ -240,12 +250,35 @@ export class LocalServer {
     return Date.now() - this.startedAt + (10 / 24) * dayLength + (this._skipMs || 0);
   }
 
+  _weatherState(nowMs) {
+    const weather = getWeatherDefs() || {};
+    if (weather.enabled === false) return { type: 'clear', since: 0, until: 0 };
+    return this.weatherTimeline.stateAt(Math.max(0, nowMs - this._timeOffsetMs));
+  }
+
   _timeState() {
     this._checkSurvivalDays();
+    const now = this._localNowMs();
+    const dayLength = this._dayLength();
+    const info = dayInfoAt(now, dayLength);
     return {
-      serverNow: Math.floor(this._localNowMs()),
-      dayLength: this._dayLength()
+      serverNow: Math.floor(now),
+      dayLength,
+      dayNumber: info.dayNumber,
+      bloodMoon: info.bloodMoon,
+      weather: this._weatherState(now)
     };
+  }
+
+  _timeStateKey(state) {
+    return `${state.dayNumber}:${state.bloodMoon}:${state.weather.type}:${state.weather.until}`;
+  }
+
+  _emitTimeState() {
+    const state = this._timeState();
+    this._lastTimeStateKey = this._timeStateKey(state);
+    this._fire('timeState', state);
+    return state;
   }
 
   // Envanteri sıralar (sunucudaki InventoryStore.sortInventory ile aynı kural).
@@ -566,6 +599,14 @@ export class LocalServer {
   tick(deltaMs) {
     this._checkSurvivalDays();
     this._updateCampfireHeal(Number(deltaMs) || 0);
+    // Sunucu yetkili saat/hava/kanlı ay değişimini istemciye yayınla.
+    const previousKey = this._lastTimeStateKey;
+    const state = this._timeState();
+    const key = this._timeStateKey(state);
+    if (key !== previousKey) {
+      this._lastTimeStateKey = key;
+      this._fire('timeState', state);
+    }
   }
 
   _updateCampfireHeal(deltaMs) {
@@ -706,7 +747,7 @@ export class LocalServer {
     this._grantXp('achievement');
   }
 
-  // Deneyim puanı (shared/progression.json): seviye atlanırsa levelUp yayınlar.
+  // Deneyim puanı (shared/economy.json (progression)): seviye atlanırsa levelUp yayınlar.
   _grantXp(reasonKey) {
     const session = this.scene && this.scene.session;
     if (!session || typeof session.addXp !== 'function') return;
@@ -727,7 +768,7 @@ export class LocalServer {
     if (!result || !result.ok) return;
     this._fire('sessionState', this._sessionState());
     if (result.leveledUp) {
-      // Her yeni seviye kalıcı can ve enerji tavanı kazandırır (progression.json).
+      // Her yeni seviye kalıcı can ve enerji tavanı kazandırır (economy.json).
       const progression = getProgressionDefs() || {};
       const per = progression.perLevel || {};
       const player = this.scene && this.scene.player;
@@ -799,7 +840,7 @@ export class LocalServer {
   _recordEnemyKill(enemy) {
     if (!enemy || !enemy.name) return;
     const name = enemy.name;
-    // Düşman ganimeti (offline): enemiesDefs.json "loot" listesi yere serilir.
+    // Düşman ganimeti (offline): creatures.json "loot" listesi yere serilir.
     const enemyDefs = getEnemyDefs() || {};
     const loot = (enemyDefs[name] && Array.isArray(enemyDefs[name].loot)) ? enemyDefs[name].loot : [];
     if (loot.length) {
@@ -873,6 +914,19 @@ export class LocalServer {
     if (drops.length) this._fire('dropsSpawned', { drops });
   }
 
+  _pickRespawnPoint() {
+    const scene = this.scene;
+    const terrain = scene && scene.terrain;
+    const layer = scene && scene.layer;
+    const isBlocked = (x, y) => isPointBlocked(x, y, {
+      isWaterAt: terrain && typeof terrain.isWaterAt === 'function'
+        ? (wx, wy) => terrain.isWaterAt(wx, wy)
+        : null,
+      colliders: layer && layer.colliders
+    });
+    return pickRespawnPoint({ isBlocked });
+  }
+
   _handleRespawn() {
     if (!this.dead) return;
     this.dead = false;
@@ -880,6 +934,13 @@ export class LocalServer {
     this.surviveDays = 0;
     this.dayMarker = Math.floor(this._localNowMs() / this._dayLength());
     this.pack = null;
+    const point = this._pickRespawnPoint();
+    this._fire('playerTeleport', {
+      id: 'local',
+      x: point.x,
+      y: point.y,
+      respawn: true
+    });
   }
 
   _say(message) {
@@ -910,7 +971,7 @@ export class LocalServer {
     let delta = target - inDay;
     if (delta < 0) delta += dayLength;
     this._skipMs = (this._skipMs || 0) + delta;
-    this._fire('timeState', this._timeState());
+    this._emitTimeState();
   }
 
   _spawnLocalEnemy(enemyName, count, x, y) {
@@ -1322,12 +1383,45 @@ export class LocalServer {
     if (drops.length) this._fire('dropsSpawned', { drops });
   }
 
+  // Yerdeki aynı türden eşyaları atomik olarak toplar. Envanter hepsini
+  // alamıyorsa hiçbir değişiklik yapılmaz ve hiçbir drop kaldırılmaz.
   _takeDrop(id) {
-    const index = this.drops.findIndex((drop) => drop.id === id);
+    if (typeof id !== 'string') return;
+    const index = this.drops.findIndex((drop) => drop && drop.id === id);
     if (index === -1) return;
-    const drop = this.drops.splice(index, 1)[0];
-    this._add(drop.itemId, 1);
-    this._fire('dropRemoved', { id });
+    const target = this.drops[index];
+    const player = this.scene && this.scene.player;
+    const px = player ? Number(player.x) || 0 : 0;
+    const py = player ? Number(player.y) || 0 : 0;
+    const tx = Number(target.x) || 0;
+    const ty = Number(target.y) || 0;
+    const candidates = this.drops.filter((drop) => drop && drop.itemId === target.itemId && (
+      drop.id === target.id ||
+      Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) <= PICKUP_RANGE ||
+      Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) <= PICKUP_TARGET_RANGE
+    ));
+    const total = candidates.length;
+    if (total <= 0) return;
+    const preview = this.inventory.map((slot) => (slot ? { ...slot } : null));
+    const added = this._addToSlotArray(preview, target.itemId, total);
+    if (added < total) {
+      // Envanter dolu: hiçbir eşya alınmaz/kaldırılmaz; durum değişmeden bildirilir.
+      this._fire('inventoryState', this._snapshot());
+      this._fire('pickupResult', {
+        ok: false, itemId: target.itemId, count: 0, removedIds: []
+      });
+      return;
+    }
+    this.inventory = preview;
+    const removeIds = new Set(candidates.map((drop) => drop.id));
+    const removedIds = candidates.map((drop) => drop.id);
+    this.drops = this.drops.filter((drop) => !removeIds.has(drop.id));
+    this._creditResource(target.itemId, total);
+    this._fire('inventoryState', this._snapshot());
+    for (const removedId of removedIds) this._fire('dropRemoved', { id: removedId });
+    this._fire('pickupResult', {
+      ok: true, itemId: target.itemId, count: total, removedIds
+    });
   }
 
   // Tek oyunculu üretim: tarif doğrulanır, girdiler düşer, çıktı eklenir.

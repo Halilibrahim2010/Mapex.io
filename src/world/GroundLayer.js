@@ -49,6 +49,12 @@ export class GroundLayer {
     }
   }
 
+  _groundBlockSize() {
+    const cfg = this.gen && this.gen.biomeConfig;
+    const tileset = cfg && cfg.tileset;
+    return Math.max(1, Math.floor(Number(tileset && tileset.blockTiles) || 1));
+  }
+
   _render(chunkX, chunkY, key) {
     const scene = this.scene;
     const group = scene.add.group();
@@ -56,13 +62,47 @@ export class GroundLayer {
     const startX = chunkX * this.gen.worldSize;
     const startY = chunkY * this.gen.worldSize;
     const terrainDef = this.config.terrain;
-    const groundTex = terrainDef.ground.atlas.replace('{n}', terrainDef.ground.n);
-
+    const grassScale = Number(terrainDef.grass.scale) || 3;
+    const groundBlock = this._groundBlockSize();
     for (let row = 0; row < this.gen.chunkSize; row++) {
       for (let col = 0; col < this.gen.chunkSize; col++) {
         const posX = startX + col * T;
         const posY = startY + row * T;
-        group.add(scene.add.image(posX, posY, groundTex).setOrigin(0, 0).setDepth(0));
+        // 32px FieldsTile kaynağı 2x ölçekle 64x64 çizilir ve 2x2 mantıksal
+        // karoyu kaplar. Görsel yalnızca blok köşesinde bir kez eklenir;
+        // böylece karolar arasında boşluk kalmaz ve çöl/doğal seçimi blok
+        // hizasında yapılır.
+        let tile = null;
+        const needTile = col % groundBlock === 0 && row % groundBlock === 0;
+        if (needTile) {
+          if (typeof this.terrain.groundTileAtCell === 'function') {
+            tile = this.terrain.groundTileAtCell(chunkX, chunkY, col, row);
+          } else if (typeof this.gen.groundTileAtCell === 'function') {
+            tile = this.gen.groundTileAtCell(chunkX, chunkY, col, row);
+          }
+          const block = Math.max(1, Number(tile && tile.blockTiles) || 1);
+          // Blok hizasını tile'dan da doğrula (ör. farklı blok boyutu).
+          if (col % block === 0 && row % block === 0) {
+            let groundImage;
+            if (tile && tile.frame !== null && tile.frame !== undefined) {
+              groundImage = scene.add.image(posX, posY, tile.texture, tile.frame)
+                .setOrigin(0, 0).setDepth(0)
+                .setScale(Number(tile.scale) > 0 ? Number(tile.scale) : 1);
+              if (tile.flipX) groundImage.setFlipX(true);
+              if (tile.flipY) groundImage.setFlipY(true);
+            } else {
+              const groundTex = tile && tile.texture ? tile.texture : (
+                typeof this.terrain.groundTextureAt === 'function'
+                  ? this.terrain.groundTextureAt(chunkX, chunkY)
+                  : terrainDef.ground.atlas.replace('{n}', terrainDef.ground.n)
+              );
+              groundImage = scene.add.image(posX, posY, groundTex)
+                .setOrigin(0, 0).setDepth(0)
+                .setScale(tile && Number(tile.scale) > 0 ? Number(tile.scale) : 1);
+            }
+            group.add(groundImage);
+          }
+        }
         if (this.terrain.waterDepthAt(chunkX, chunkY, col, row) >= 0) {
           this._drawWater(group, key, chunkX, chunkY, col, row, posX, posY);
         }
@@ -77,6 +117,7 @@ export class GroundLayer {
       const atlas = terrainDef.grass.atlas.replace('{n}', grass.variant);
       group.add(scene.add.image(grass.x, grass.y, atlas)
         .setOrigin(0, 0)
+        .setScale(grassScale)
         .setDepth(terrainDef.grass.depth));
     }
 

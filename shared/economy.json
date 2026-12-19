@@ -1,0 +1,329 @@
+{
+  "achievements": [
+    {
+      "id": "first_tree",
+      "name": "Oduncu Değil, Sanatçı",
+      "desc": "İlk ağacını kestin. Orman seni affetmeyecek.",
+      "gold": 20,
+      "trigger": "chop",
+      "source": "tree",
+      "count": 1
+    },
+    {
+      "id": "first_monster",
+      "name": "Merhaba, Canavar!",
+      "desc": "İlk canavarını alt ettin. Muhtemelen şans eseri.",
+      "gold": 30,
+      "trigger": "kill_enemy",
+      "count": 1
+    },
+    {
+      "id": "monster_collector",
+      "name": "Koleksiyoncu",
+      "desc": "Her canavar türünden en az 3 tane avladın. Onlar da seni özlüyor.",
+      "gold": 50,
+      "trigger": "kill_each_enemy",
+      "countPerType": 3
+    },
+    {
+      "id": "survive_5_days",
+      "name": "Beş Gün, Sıfır Toprak",
+      "desc": "5 gün boyunca ölmeden hayatta kaldın. Annen gurur duyar.",
+      "gold": 100,
+      "trigger": "survive_days",
+      "days": 5
+    },
+    {
+      "id": "brain_pack",
+      "name": "Beyin Cerrahı",
+      "desc": "Bir Kırmızı Beyin sürüsünü ölmeden temizledin. Beyin bedava.",
+      "gold": 35,
+      "trigger": "kill_pack",
+      "enemy": "Kırmızı Beyin",
+      "withoutDeath": true
+    },
+    {
+      "id": "first_craft",
+      "name": "Usta Eller",
+      "desc": "İlk eşyanı ürettin. Büyük ihtimalle bir sopa.",
+      "gold": 15,
+      "trigger": "craft",
+      "count": 1
+    },
+    {
+      "id": "first_pvp",
+      "name": "Arkadaşlık Bitti",
+      "desc": "Çok oyunculuda bir oyuncuyu öldürdün. Ona bir çiçek al.",
+      "gold": 20,
+      "trigger": "kill_player",
+      "count": 1
+    }
+  ],
+  "progression": {
+    "xpPerLevel": 100,
+    "perLevel": {
+      "maxHealth": 5,
+      "maxEnergy": 4
+    },
+    "ranks": [
+      {
+        "minLevel": 1,
+        "name": "Çaylak"
+      },
+      {
+        "minLevel": 2,
+        "name": "Gezgin"
+      },
+      {
+        "minLevel": 4,
+        "name": "Avcı"
+      },
+      {
+        "minLevel": 6,
+        "name": "Hayatta Kalan"
+      },
+      {
+        "minLevel": 9,
+        "name": "Efsane"
+      }
+    ],
+    "xp": {
+      "chopTree": 4,
+      "chopLog": 2,
+      "pick": 1,
+      "craft": 6,
+      "killEnemy": 12,
+      "killPlayer": 20,
+      "achievement": 25,
+      "fish": 3
+    }
+  },
+  "shop": {
+    "items": [
+      {
+        "id": "berry_bundle",
+        "itemId": "berry",
+        "count": 3,
+        "price": 12
+      },
+      {
+        "id": "wood_bundle",
+        "itemId": "wood",
+        "count": 5,
+        "price": 10
+      },
+      {
+        "id": "stone_bundle",
+        "itemId": "stone",
+        "count": 5,
+        "price": 10
+      },
+      {
+        "id": "torch",
+        "itemId": "torch",
+        "count": 1,
+        "price": 15
+      },
+      {
+        "id": "campfire",
+        "itemId": "campfire",
+        "count": 1,
+        "price": 25
+      },
+      {
+        "id": "fishing_rod",
+        "itemId": "fishing_rod",
+        "count": 1,
+        "price": 30
+      },
+      {
+        "id": "chest",
+        "itemId": "chest",
+        "count": 1,
+        "price": 40
+      },
+      {
+        "id": "stone_axe",
+        "itemId": "stone_axe",
+        "count": 1,
+        "price": 45
+      },
+      {
+        "id": "stone_sword",
+        "itemId": "stone_sword",
+        "count": 1,
+        "price": 55
+      },
+      {
+        "id": "hearty_stew",
+        "itemId": "hearty_stew",
+        "count": 1,
+        "price": 28
+      },
+      {
+        "id": "fish_skewer",
+        "itemId": "fish_skewer",
+        "count": 1,
+        "price": 30
+      },
+      {
+        "id": "speed_tonic",
+        "itemId": "speed_tonic",
+        "count": 1,
+        "price": 65
+      },
+      {
+        "id": "stone_skin",
+        "itemId": "stone_skin",
+        "count": 1,
+        "price": 70
+      },
+      {
+        "id": "hero_brew",
+        "itemId": "hero_brew",
+        "count": 1,
+        "price": 120
+      },
+      {
+        "id": "wood_axe",
+        "itemId": "wood_axe",
+        "count": 1,
+        "price": 20
+      },
+      {
+        "id": "wood_sword",
+        "itemId": "wood_sword",
+        "count": 1,
+        "price": 18
+      },
+      {
+        "id": "wood_knife",
+        "itemId": "wood_knife",
+        "count": 1,
+        "price": 10
+      },
+      {
+        "id": "stone_knife",
+        "itemId": "stone_knife",
+        "count": 1,
+        "price": 22
+      },
+      {
+        "id": "barrel",
+        "itemId": "barrel",
+        "count": 1,
+        "price": 30
+      }
+    ],
+    "sell": [
+      {
+        "itemId": "wood",
+        "price": 2
+      },
+      {
+        "itemId": "stone",
+        "price": 2
+      },
+      {
+        "itemId": "stick",
+        "price": 1
+      },
+      {
+        "itemId": "berry",
+        "price": 4
+      },
+      {
+        "itemId": "fish",
+        "price": 6
+      },
+      {
+        "itemId": "rare_fish",
+        "price": 12
+      },
+      {
+        "itemId": "red_essence",
+        "price": 8
+      },
+      {
+        "itemId": "shadow_dust",
+        "price": 8
+      },
+      {
+        "itemId": "ember_shard",
+        "price": 9
+      },
+      {
+        "itemId": "hearty_stew",
+        "price": 14
+      },
+      {
+        "itemId": "fish_skewer",
+        "price": 15
+      },
+      {
+        "itemId": "speed_tonic",
+        "price": 32
+      },
+      {
+        "itemId": "stone_skin",
+        "price": 35
+      },
+      {
+        "itemId": "hero_brew",
+        "price": 60
+      },
+      {
+        "itemId": "campfire",
+        "price": 12
+      },
+      {
+        "itemId": "torch",
+        "price": 7
+      },
+      {
+        "itemId": "fishing_rod",
+        "price": 15
+      },
+      {
+        "itemId": "chest",
+        "price": 20
+      },
+      {
+        "itemId": "stone_axe",
+        "price": 22
+      },
+      {
+        "itemId": "stone_sword",
+        "price": 27
+      },
+      {
+        "itemId": "stone_wall",
+        "price": 10
+      },
+      {
+        "itemId": "wood_fence",
+        "price": 4
+      },
+      {
+        "itemId": "wood_axe",
+        "price": 10
+      },
+      {
+        "itemId": "wood_sword",
+        "price": 9
+      },
+      {
+        "itemId": "wood_knife",
+        "price": 5
+      },
+      {
+        "itemId": "stone_knife",
+        "price": 11
+      },
+      {
+        "itemId": "barrel",
+        "price": 15
+      }
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-// Asset yükleme sahnesi: dosya listesi tamamen shared/objectDefs.json'dan
+// Asset yükleme sahnesi: dosya listesi tamamen shared/world.json'dan
 // türetilir, bu yüzden yeni bir nesne eklemek için buraya dokunmak gerekmez.
 // Veri main.js'de Phaser başlamadan önce yüklenmiş olur (ensureGameData).
 import { spriteFileList, getCharacters, getInterface } from '../core/ObjectDefs.js';

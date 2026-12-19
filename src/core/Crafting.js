@@ -1,9 +1,9 @@
-// Uretim tarifleri - tek kaynak: shared/crafting.json
+// Uretim tarifleri - tek kaynak: shared/gameplay.json -> crafting
 // Tarif dosyasi SADECE ne girer / ne cikar bilgisini tutar:
 //   { "id": "stick",
 //     "inputs": [{ "itemId": "wood", "count": 1 }],
 //     "output": { "itemId": "stick", "count": 1 } }
-// Esya gorunumu (isim, ikon, sprite) objectDefs.json'da tanimlanir.
+// Esya gorunumu (isim, ikon, sprite) world.json'da tanimlanir.
 // Tarifin girdisi/ciktisi objectDefs'te yoksa tarif gecersiz sayilir ve
 // yuklenmez (sessizce atlanir).
 import { getObjectDef } from "./ObjectDefs.js";
@@ -66,16 +66,17 @@ export function loadCraftingData(source) {
     return craftingData;
   }
   throw new Error(
-    "loadCraftingData(): veri kaynağı yok (crafting.json yüklenmeli)",
+    "loadCraftingData(): veri kaynağı yok (gameplay.json yüklenmeli)",
   );
 }
 
 export async function ensureCraftingData() {
   if (craftingData) return craftingData;
-  const response = await fetch("shared/crafting.json");
+  const response = await fetch("shared/gameplay.json");
   if (!response.ok)
-    throw new Error("crafting.json yüklenemedi: " + response.status);
-  craftingData = buildCraftingData(await response.json());
+    throw new Error("gameplay.json yüklenemedi: " + response.status);
+  const root = await response.json();
+  craftingData = buildCraftingData((root && root.crafting) || {});
   return craftingData;
 }
 

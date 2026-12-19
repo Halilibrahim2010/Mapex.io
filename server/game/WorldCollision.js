@@ -1,48 +1,13 @@
 // Sunucu tarafi deterministik dunya carpismasi: istemcideki WorldGenerator,
 // TerrainSystem ve ObjectLayer collider hesabinin ayni JSON verisinden
-// birebir karsiligidir. Dusmanlar suyu ve tum nesne hitbox'larini oyuncuyla
-// ayni sekilde engel olarak gorur.
+// birebir karsiligidir. Uretim/carpisma kurallari shared/worldRules.js'ten
+// gelir; boylece istemci ve sunucu ayni matematiği paylasir.
 const GameData = require('./GameData');
+const Rules = require('../../shared/worldRules.js');
 
-const FEET_OFFSET = 34;
-const WATER_FEET_OFFSET = 30;
-const PLAYER_RADIUS = 12;
-
-function resolveVariant(def, texture) {
-  if (!def || !Array.isArray(def.variants) || !texture) return null;
-  for (const variant of def.variants) {
-    if (variant && variant.texture === texture) return variant;
-  }
-  return null;
-}
-
-function resolveFootprint(def, texture) {
-  const variant = resolveVariant(def, texture);
-  if (variant && (variant.footprint || variant.shape)) return variant.footprint || variant.shape;
-  return (def && (def.footprint || def.shape)) || { w: 1, h: 1 };
-}
-
-function resolveCollider(def, texture) {
-  const variant = resolveVariant(def, texture);
-  if (variant && variant.sprite && variant.sprite.box) return variant.sprite;
-  return def && def.sprite ? def.sprite : null;
-}
-
-function resolveGroundOffset(def, texture) {
-  const variant = resolveVariant(def, texture);
-  if (variant && variant.sprite && variant.sprite.groundOffset !== undefined) {
-    return variant.sprite.groundOffset;
-  }
-  return def && def.sprite && def.sprite.groundOffset !== undefined
-    ? def.sprite.groundOffset
-    : 0;
-}
-
-function pickTexture(def, rnd) {
-  const textures = (def && def.sprite && def.sprite.textures) || [];
-  if (!textures.length) return def && def.id ? def.id : null;
-  return textures[Math.min(textures.length - 1, Math.floor(rnd() * textures.length))];
-}
+const FEET_OFFSET = Rules.FEET_OFFSET;
+const WATER_FEET_OFFSET = Rules.WATER_FEET_OFFSET;
+const PLAYER_RADIUS = Rules.PLAYER_RADIUS;
 
 class WorldCollision {
   constructor() {
@@ -51,85 +16,89 @@ class WorldCollision {
     this.tileSize = Number(data.tileSize) || 32;
     this.worldSize = this.chunkSize * this.tileSize;
     this.lake = (data.terrain && data.terrain.lake) || { chance: 0 };
+    this.biomeConfig = data.biomes || null;
+    this.terrainGround = (data.terrain && data.terrain.ground) || null;
+    this.renderConfig = data.render || null;
     this.objects = data.objects || {};
     this.objectOrder = Object.keys(this.objects);
     this.objectCache = new Map();
     this.lakeCache = new Map();
     this.colliderCache = new Map();
+    this._groundTileCache = new Map();
   }
 
   chunkSeed(chunkX, chunkY, salt = 0) {
-    let h = (chunkX * 374761393 + chunkY * 668265263 + salt * 2246822519) >>> 0;
-    h = (h ^ (h >>> 13)) >>> 0;
-    h = (h * 1274126177) >>> 0;
-    return (h ^ (h >>> 16)) >>> 0;
+    return Rules.chunkSeed(chunkX, chunkY, salt);
   }
 
   seededRandom(seed) {
-    let a = seed >>> 0;
-    return function () {
-      a |= 0;
-      a = (a + 0x6D2B79F5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
+    return Rules.seededRandom(seed);
   }
 
   randomAt(chunkX, chunkY, salt = 0) {
-    return this.seededRandom(this.chunkSeed(chunkX, chunkY, salt));
+    return Rules.randomAt(chunkX, chunkY, salt);
+  }
+
+  // --- Biyomlar (WorldGenerator.biomeAt ile birebir ayni) ------------------
+  biomeAt(chunkX, chunkY) {
+    return Rules.biomeAt(this.biomeConfig, chunkX, chunkY);
+  }
+
+  biomeDef(biomeId) {
+    return Rules.biomeDef(this.biomeConfig, biomeId);
+  }
+
+  biomeSpawnMultiplier(biomeId, objectId) {
+    return Rules.biomeSpawnMultiplier(this.biomeConfig, biomeId, objectId);
+  }
+
+  groundTextureAt(chunkX, chunkY) {
+    const biome = this.biomeDef(this.biomeAt(chunkX, chunkY));
+    const ground = (biome && biome.ground) || this.terrainGround;
+    if (!ground || !ground.atlas) return '';
+    return ground.atlas.replace('{n}', Rules.formatTileNumber(ground.n));
+  }
+
+  groundTileAtCell(chunkX, chunkY, col, row) {
+    const key = `${chunkX},${chunkY}`;
+    let tiles = this._groundTileCache.get(key);
+    if (!tiles) {
+      tiles = new Array(this.chunkSize * this.chunkSize);
+      this._groundTileCache.set(key, tiles);
+    }
+    const index = row * this.chunkSize + col;
+    if (tiles[index] !== undefined) return tiles[index];
+    const tile = Rules.groundTileAtCell(
+      this.biomeConfig,
+      this.terrainGround,
+      this.chunkSize,
+      chunkX,
+      chunkY,
+      col,
+      row
+    );
+    tiles[index] = tile;
+    return tile;
+  }
+
+  groundTextureAtCell(chunkX, chunkY, col, row) {
+    const tile = this.groundTileAtCell(chunkX, chunkY, col, row);
+    if (tile.frame === null || tile.frame === undefined) return tile.texture;
+    return tile.texture + '#' + tile.frame +
+      (tile.flipX ? 'x' : '') + (tile.flipY ? 'y' : '');
   }
 
   // --- Su (TerrainSystem ile ayni göl uretimi) -----------------------------
   lakesAt(chunkX, chunkY) {
     const key = `${chunkX},${chunkY}`;
     if (this.lakeCache.has(key)) return this.lakeCache.get(key);
-    const rnd = this.randomAt(chunkX, chunkY, 3);
-    const cfg = this.lake;
-    const lakes = [];
-    if (rnd() < (cfg.chance || 0)) {
-      const cx = 5 + Math.floor(rnd() * 6);
-      const cy = 5 + Math.floor(rnd() * 6);
-      const clampCircle = (ccx, ccy, r) => ({
-        cx: Math.max(r, Math.min(this.chunkSize - 1 - r, ccx)),
-        cy: Math.max(r, Math.min(this.chunkSize - 1 - r, ccy)),
-        r
-      });
-      const circles = [
-        clampCircle(cx, cy, (cfg.minRadius || 2) + Math.floor(rnd() * (cfg.radiusSpread || 0)))
-      ];
-      const lobes = (cfg.minLobes || 1) + Math.floor(rnd() * (cfg.lobeSpread || 0));
-      for (let i = 0; i < lobes; i++) {
-        const ox = cx + Math.floor(rnd() * 5) - 2;
-        const oy = cy + Math.floor(rnd() * 5) - 2;
-        circles.push(
-          clampCircle(
-            ox,
-            oy,
-            (cfg.lobeMinRadius || 1) + Math.floor(rnd() * (cfg.lobeRadiusSpread || 0))
-          )
-        );
-      }
-      lakes.push({ circles });
-    }
+    const lakes = Rules.lakesAt(this.chunkSize, this.lake, chunkX, chunkY);
     this.lakeCache.set(key, lakes);
     return lakes;
   }
 
   waterDepthAt(chunkX, chunkY, col, row) {
-    let best = -1;
-    for (const lake of this.lakesAt(chunkX, chunkY)) {
-      for (const circle of lake.circles) {
-        const dx = col - circle.cx;
-        const dy = row - circle.cy;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist <= circle.r) {
-          const depth = 1 - dist / circle.r;
-          if (depth > best) best = depth;
-        }
-      }
-    }
-    return best;
+    return Rules.waterDepthAt(this.lakesAt(chunkX, chunkY), col, row);
   }
 
   isWaterAt(worldX, worldY) {
@@ -142,103 +111,29 @@ class WorldCollision {
     );
   }
 
+  // Verilen ayak noktasindaki konum su veya bir nesne collider'i ile engelli mi?
+  // Rastgele dogus noktasi seciminde kullanilir.
+  isBlockedAt(worldX, worldY) {
+    return Rules.isPointBlocked(worldX, worldY, {
+      isWaterAt: (x, y) => this.isWaterAt(x, y),
+      colliders: this.collidersNear(Number(worldX) || 0, Number(worldY) || 0)
+    });
+  }
+
   // --- Nesne uretimi (WorldGenerator ile ayni deterministik akis) ----------
-  _generateSpawn(id, def, chunkX, chunkY, taken) {
-    const spawn = def.spawn;
-    if (!spawn || !spawn.chance) return [];
-    const rnd = this.randomAt(chunkX, chunkY, spawn.salt || 0);
-    const cells = spawn.cells || this.chunkSize;
-    const cellW = this.worldSize / cells;
-    const chunkMinX = chunkX * this.worldSize;
-    const chunkMinY = chunkY * this.worldSize;
-    const chunkMaxX = chunkMinX + this.worldSize;
-    const chunkMaxY = chunkMinY + this.worldSize;
-    const isBig = spawn.size === 'big';
-    const clusterStep = Math.max(2, Math.floor(cells / (isBig ? 2.2 : 3.5)));
-    const localRadius = Math.max(cellW * 0.9, cellW * (isBig ? 1.6 : 2.2));
-    const list = [];
-
-    for (let cy = 0; cy < cells; cy += clusterStep) {
-      for (let cx = 0; cx < cells; cx += clusterStep) {
-        const regionNoise = rnd();
-        const effectiveChance = Math.min(0.95, spawn.chance * (0.7 + regionNoise * 0.9));
-        if (regionNoise > effectiveChance) continue;
-
-        const centerX = chunkMinX + (cx + 0.5 + (rnd() - 0.5) * 0.8) * cellW;
-        const centerY = chunkMinY + (cy + 0.5 + (rnd() - 0.5) * 0.8) * cellW;
-        const clusterCount = isBig ? 1 + Math.floor(rnd() * 2) : 1 + Math.floor(rnd() * 3);
-
-        for (let i = 0; i < clusterCount; i++) {
-          const x = centerX + (rnd() - 0.5) * localRadius * 2;
-          const y = centerY + (rnd() - 0.5) * localRadius * 2;
-          if (x < chunkMinX || y < chunkMinY || x > chunkMaxX || y > chunkMaxY) continue;
-
-          const texture = pickTexture(def, rnd);
-          if (this._overlapsWater(x, y, def, texture)) continue;
-          if (!this._claimFootprint(x, y, def, texture, taken)) continue;
-
-          list.push({
-            itemId: id,
-            size: spawn.size || 'small',
-            isBig,
-            texture,
-            x,
-            y,
-            chunkX,
-            chunkY,
-            index: list.length
-          });
-        }
-      }
-    }
-    return list;
-  }
-
-  _claimFootprint(x, y, def, texture, taken) {
-    const footprint = resolveFootprint(def, texture);
-    const w = footprint ? footprint.w : 1;
-    const h = footprint ? footprint.h : 1;
-    const left = Math.floor((x - (w * this.tileSize) / 2) / this.tileSize);
-    const right = Math.floor((x + (w * this.tileSize) / 2) / this.tileSize);
-    const top = Math.floor((y - (h * this.tileSize) / 2) / this.tileSize);
-    const bottom = Math.floor((y + (h * this.tileSize) / 2) / this.tileSize);
-    for (let ty = top; ty <= bottom; ty++) {
-      for (let tx = left; tx <= right; tx++) {
-        if (taken.has(`${tx},${ty}`)) return false;
-      }
-    }
-    for (let ty = top; ty <= bottom; ty++) {
-      for (let tx = left; tx <= right; tx++) {
-        taken.add(`${tx},${ty}`);
-      }
-    }
-    return true;
-  }
-
-  _overlapsWater(x, y, def, texture) {
-    const footprint = resolveFootprint(def, texture);
-    const halfW = (footprint ? footprint.w : 1) * this.tileSize * 0.5;
-    const halfH = (footprint ? footprint.h : 1) * this.tileSize * 0.5;
-    return (
-      this.isWaterAt(x - halfW, y - halfH) ||
-      this.isWaterAt(x + halfW, y - halfH) ||
-      this.isWaterAt(x - halfW, y + halfH) ||
-      this.isWaterAt(x + halfW, y + halfH) ||
-      this.isWaterAt(x, y)
-    );
-  }
-
   generateObjects(chunkX, chunkY) {
     const key = `${chunkX},${chunkY}`;
     if (this.objectCache.has(key)) return this.objectCache.get(key);
-    const result = {};
-    const taken = new Set();
-    for (const id of this.objectOrder) {
-      const def = this.objects[id];
-      if (def && def.spawn && def.spawn.chance > 0) {
-        result[id] = this._generateSpawn(id, def, chunkX, chunkY, taken);
-      }
-    }
+    const result = Rules.generateObjects({
+      objects: this.objects,
+      biomeConfig: this.biomeConfig,
+      chunkSize: this.chunkSize,
+      tileSize: this.tileSize,
+      worldSize: this.worldSize,
+      chunkX,
+      chunkY,
+      isWaterAt: (x, y) => this.isWaterAt(x, y)
+    });
     this.objectCache.set(key, result);
     return result;
   }
@@ -252,7 +147,7 @@ class WorldCollision {
       const def = this.objects[type];
       if (!def) continue;
       for (const data of list) {
-        const colliderDef = resolveCollider(def, data.texture);
+        const colliderDef = Rules.resolveCollider(def, data.texture);
         const box = colliderDef && colliderDef.box;
         if (!box) continue;
         const w = Number(box.w) || 0;
@@ -262,7 +157,7 @@ class WorldCollision {
         const top = Number.isFinite(box.top) ? box.top : 0;
         const offsetY = Number.isFinite(box.offsetY) ? box.offsetY : 0;
         const angle = Number.isFinite(box.angle) ? (box.angle * Math.PI) / 180 : 0;
-        const groundY = data.y + resolveGroundOffset(def, data.texture);
+        const groundY = data.y + Rules.resolveGroundOffset(def, data.texture);
         const cx = data.x + left;
         const cy = groundY + top - h / 2 + offsetY;
         colliders.push({

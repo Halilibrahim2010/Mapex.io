@@ -1,5 +1,5 @@
-// HUD: envanterdeki kaynakları tek satır olarak gösterir. Hangi kaynağın
-// gösterileceği envanterdeki itemId'lerden gelir; taş/odun kodu yoktur.
+// HUD: sol üstte portre, can/enerji çubukları, koordinatlar ve oturum
+// istatistiklerini gösterir. Eşya listesi yalnızca hotbar ve envanterdedir.
 //
 // HESAP/OTURUM: HUD oturumun TÜRÜNÜ bilmez. "Misafir" veya "kayıtlı" etiketi
 // yalnızca teşhis amaçlıdır; bakiye (gold/gems) soyut oturum arayüzünden gelir.
@@ -27,7 +27,10 @@ export class Hud {
     this.charKey = "char1";
     this.xText = null;
     this.yText = null;
-    this.sessionText = null;
+    this.sessionGold = null;
+    this.sessionGems = null;
+    this.sessionLevel = null;
+    this.sessionXp = null;
     this.buffText = null;
     this._counts = new Map();
     this._visible = true;
@@ -93,10 +96,18 @@ export class Hud {
     const startY = Math.round(PANEL_Y + 30 * PANEL_SCALE + 10);
     this.xText = this._text(16, startY, "X: 0", "#ffffff");
     this.yText = this._text(16, startY + 24, "Y: 0", "#ffffff");
-    // Alt bakiye satırı: yalnızca oturum bu veriyi sağlıyorsa görünür olur.
-    this.sessionText = this._text(16, startY + 48, "", "#ffe9a8");
-    this.sessionText.setVisible(false);
-    this.buffText = this._text(16, startY + 72, "", "#9be7ff");
+    // Oturum bilgileri: solda tek sütun, emojisiz ve okunaklı satırlar.
+    const statsY = startY + 52;
+    const rowH = 23;
+    this.sessionGold = this._text(16, statsY, "", "#ffd166");
+    this.sessionGems = this._text(16, statsY + rowH, "", "#9be7ff");
+    this.sessionLevel = this._text(16, statsY + rowH * 2, "", "#f0dcff");
+    this.sessionXp = this._text(16, statsY + rowH * 3, "", "#c8f7bf");
+    for (const t of [this.sessionGold, this.sessionGems, this.sessionLevel, this.sessionXp]) {
+      t.setFontSize(17);
+      t.setVisible(false);
+    }
+    this.buffText = this._text(16, statsY + rowH * 4 + 6, "", "#9be7ff");
     this.buffText.setFontSize(17);
     this.buffText.setVisible(false);
     this._itemStartY = startY + 96;
@@ -160,23 +171,21 @@ export class Hud {
       this.energyBar.setVisible(this._visible && this.currentEnergy > 0);
     if (this.xText) this.xText.setVisible(this._visible);
     if (this.yText) this.yText.setVisible(this._visible);
-    if (this.sessionText)
-      this.sessionText.setVisible(
-        this._visible && this.sessionText.text !== "",
-      );
+    for (const t of [this.sessionGold, this.sessionGems, this.sessionLevel, this.sessionXp]) {
+      if (t) t.setVisible(this._visible && t.text !== "");
+    }
     if (this.buffText)
       this.buffText.setVisible(this._visible && this.buffText.text !== "");
     for (const row of this.rows.values()) row.setVisible(false);
   }
 
-  // Oturumdan gelen ekonomi özeti. Değerler yoksa satır gizlenir; oyun kodu
-  // "hesap yok" durumunu ayrıca ele almak zorunda kalmaz.
+  // Oturumdan gelen ekonomi özeti: solda alt alta, emojisiz ve okunaklı
+  // satırlar (Altın / Elmas / Seviye / XP). Değer yoksa gizlenir.
   setSession(session) {
-    const startY = Math.round(PANEL_Y + 30 * PANEL_SCALE + 10);
-    if (!this.sessionText) return;
+    if (!this.sessionGold) return;
+    const rows = [this.sessionGold, this.sessionGems, this.sessionLevel, this.sessionXp];
     if (!session) {
-      this.sessionText.setVisible(false);
-      this._itemStartY = startY + 72;
+      for (const t of rows) { t.setText(""); t.setVisible(false); }
       return;
     }
     const economy = session.economy
@@ -186,11 +195,11 @@ export class Hud {
     const perLevel = Math.max(1, Number(getProgressionDefs().xpPerLevel) || 100);
     const xp = Math.max(0, Number(economy.xp) || 0);
     const xpInLevel = xp % perLevel;
-    this.sessionText.setText(
-      `🪙 ${Number(economy.gold || 0)}   💎 ${Number(economy.gems || 0)}   ★ ${level}${rank ? ' ' + rank : ''}   XP ${xpInLevel}/${perLevel}`,
-    );
-    this.sessionText.setVisible(this._visible);
-    this._itemStartY = startY + 96;
+    this.sessionGold.setText(`Altın: ${Number(economy.gold || 0)}`);
+    this.sessionGems.setText(`Elmas: ${Number(economy.gems || 0)}`);
+    this.sessionLevel.setText(`Seviye: ${level}${rank ? ' · ' + rank : ''}`);
+    this.sessionXp.setText(`XP: ${xpInLevel}/${perLevel}`);
+    for (const t of rows) t.setVisible(this._visible && t.text !== "");
   }
 
   // Aktif geçici etkiler (hız, zırh) kalan saniyeleriyle gösterilir.
@@ -218,33 +227,10 @@ export class Hud {
       .setDepth(UI_DEPTH);
   }
 
-  // Envanterden gelen özet: [{ itemId, name, count }]
-  // Yeni bir kaynak envantere girince satırı otomatik açılır.
-  update(items) {
-    if (!this._visible) {
-      for (const row of this.rows.values()) row.setVisible(false);
-      return;
-    }
-    let y = this._itemStartY || 96;
-    for (const item of items) {
-      let row = this.rows.get(item.itemId);
-      if (!row) {
-        row = this._text(16, y, "", "#e8c98a");
-        this.rows.set(item.itemId, row);
-      }
-      row.setPosition(16, y);
-      row.setText(`${item.name}: ${item.count}`);
-      y += 24;
-    }
-    // Envanterde olmayan kaynakları gizle (satırlar tekrar kullanılır).
-    for (const [itemId, row] of this.rows) {
-      if (items.some((item) => item.itemId === itemId)) continue;
-      row.setVisible(false);
-    }
-    for (const item of items) {
-      const row = this.rows.get(item.itemId);
-      if (row) row.setVisible(true);
-    }
+  // Sol tarafta envanterdeki eşya listesi artık gösterilmez; yalnızca hotbar
+  // ve envanter penceresi eşyaları gösterir. Eski satırlar varsa gizlenir.
+  update() {
+    for (const row of this.rows.values()) row.setVisible(false);
   }
 
   setPosition(x, y) {
