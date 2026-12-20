@@ -11,6 +11,10 @@ class InventoryStore {
     this.byTracker = new Map();
     this.stats = new StatsTracker();
     this.dropSeq = 0;
+    // Sürükleme kipi (Minecraft benzeri): imleçte taşınan yığın istemcide
+    // değil sunucuda tutulur. Böylece taşıma/bölme/takas işlemleri sunucu
+    // yetkili olur ve eşya kopyalama imkânı kalmaz.
+    this.cursors = new Map();
   }
 
   of(trackerId) {
@@ -40,11 +44,113 @@ class InventoryStore {
 
   snapshot(trackerId) {
     const inv = this.of(trackerId);
+    const cursor = this.cursors.get(trackerId);
     return {
       slots: inv ? inv.slots : [],
       stats: this.stats.get(trackerId),
-      drops: this.gameWorld.drops
+      drops: this.gameWorld.drops,
+      cursor: cursor ? { ...cursor } : null
     };
+  }
+
+  _stackLimit(itemId) {
+    return GameData.stackLimit(itemId) || (GameData.data && Number(GameData.data.inventoryMaxStack)) || 99;
+  }
+
+  // Envanterden tüm yığını (ya da sağ tıkla yarısını) imlece alır.
+  lift(socketId, slotIndex, half = false) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return null;
+    if (this.cursors.has(trackerId)) return null;
+    const inv = this.of(trackerId);
+    const index = Math.floor(Number(slotIndex));
+    if (!Number.isInteger(index) || index < 0 || index >= inv.slots.length) return null;
+    const slot = inv.slots[index];
+    if (!slot || !slot.itemId || slot.count <= 0) return null;
+    const total = Math.max(1, Math.floor(slot.count));
+    const itemId = slot.itemId;
+    const take = half ? Math.max(1, Math.ceil(total / 2)) : total;
+    const remaining = total - take;
+    const cursor = { itemId, count: take };
+    if (slot.durability !== undefined) cursor.durability = Number(slot.durability) || 0;
+    if (remaining > 0) slot.count = remaining;
+    else inv.slots[index] = null;
+    this.cursors.set(trackerId, cursor);
+    return this.snapshot(trackerId);
+  }
+
+  // İmleçteki yığını hedef slota bırakır. one=true ise tek adet (sağ tık),
+  // aksi halde tüm yığın: aynı türle birleşir, boş slota geçer, farklı
+  // dolu slotla takas edilir.
+  placeCursor(socketId, slotIndex, one = false) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return null;
+    const cursor = this.cursors.get(trackerId);
+    if (!cursor || !cursor.itemId || cursor.count <= 0) return null;
+    const inv = this.of(trackerId);
+    const index = Math.floor(Number(slotIndex));
+    if (!Number.isInteger(index) || index < 0 || index >= inv.slots.length) return null;
+    const target = inv.slots[index];
+    const limit = this._stackLimit(cursor.itemId);
+    if (one) {
+      if (target && target.itemId !== cursor.itemId) return null;
+      if (target && target.count >= limit) return null;
+      if (target) target.count += 1;
+      else inv.slots[index] = { itemId: cursor.itemId, count: 1 };
+      cursor.count -= 1;
+      if (cursor.count <= 0) this.cursors.delete(trackerId);
+      return this.snapshot(trackerId);
+    }
+    if (!target) {
+      const entry = { itemId: cursor.itemId, count: cursor.count };
+      if (cursor.durability !== undefined) entry.durability = cursor.durability;
+      inv.slots[index] = entry;
+      this.cursors.delete(trackerId);
+    } else if (target.itemId === cursor.itemId && cursor.durability === undefined) {
+      const space = Math.max(0, limit - target.count);
+      if (space <= 0) return null;
+      const moved = Math.min(space, cursor.count);
+      target.count += moved;
+      cursor.count -= moved;
+      if (cursor.count <= 0) this.cursors.delete(trackerId);
+    } else {
+      // Farklı türle (veya dayanıklılığı farklı aletle) takas: hedef imlece geçer.
+      const previous = { itemId: target.itemId, count: target.count };
+      if (target.durability !== undefined) previous.durability = target.durability;
+      const entry = { itemId: cursor.itemId, count: cursor.count };
+      if (cursor.durability !== undefined) entry.durability = cursor.durability;
+      inv.slots[index] = entry;
+      this.cursors.set(trackerId, previous);
+    }
+    return this.snapshot(trackerId);
+  }
+
+  // İmleçteki yığını envantere geri koyar (iptal / panel kapanışı).
+  cancelCursor(socketId) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return null;
+    const cursor = this.cursors.get(trackerId);
+    if (!cursor || !cursor.itemId || cursor.count <= 0) return null;
+    const inv = this.of(trackerId);
+    const added = GameData.addStackToInventory(inv, cursor);
+    const remaining = cursor.count - added.added;
+    if (remaining > 0) cursor.count = remaining;
+    else this.cursors.delete(trackerId);
+    return this.snapshot(trackerId);
+  }
+
+  // Panel dışına bırakma: imleçteki tüm yığın yere düşer.
+  dropCursor(socketId, x, y) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return null;
+    const cursor = this.cursors.get(trackerId);
+    if (!cursor || !cursor.itemId || cursor.count <= 0) return null;
+    this.cursors.delete(trackerId);
+    const drops = [];
+    for (let i = 0; i < cursor.count; i++) {
+      drops.push(this._pushDrop(cursor.itemId, x, y));
+    }
+    return { drops, snapshot: this.snapshot(trackerId) };
   }
 
   // Kaynak toplama: sunucu envanteri ve istatistikleri günceller.
@@ -190,7 +296,7 @@ class InventoryStore {
 
   // Balık tutma: olta envanterde olmalı; gameplay.json fishing havuzundan ağırlıklı
   // rastgele bir av seçilip envantere eklenir.
-  fish(socketId, defs) {
+  fish(socketId, defs, context = {}) {
     const trackerId = this.stats.idOf(socketId);
     if (!trackerId) return null;
     const inv = this.of(trackerId);
@@ -199,8 +305,19 @@ class InventoryStore {
     if (requires && !inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0)) {
       return null;
     }
-    const pool = (cfg.pool || []).filter((entry) =>
-      entry && entry.itemId && GameData.isDefinedItem(entry.itemId) && Number(entry.weight) > 0);
+    const rareMultiplier = Number(context && context.rareMultiplier) > 0
+      ? Number(context.rareMultiplier) : 1;
+    const rareIds = Array.isArray(cfg.rareItems) ? cfg.rareItems : [];
+    const pool = (cfg.pool || [])
+      .filter((entry) =>
+        entry && entry.itemId && GameData.isDefinedItem(entry.itemId) && Number(entry.weight) > 0)
+      .map((entry) => {
+        const rare = Boolean(entry.rare) || rareIds.includes(entry.itemId);
+        return {
+          ...entry,
+          weight: Number(entry.weight) * (rare ? rareMultiplier : 1)
+        };
+      });
     const total = pool.reduce((sum, entry) => sum + Number(entry.weight), 0);
     if (!pool.length || total <= 0) return null;
     let roll = Math.random() * total;
@@ -424,6 +541,50 @@ class InventoryStore {
     return snapshot;
   }
 
+  // Elde tutulan aletin kullanılabilir (kırılmamış) olup olmadığı.
+  hasUsableTool(socketId, itemId) {
+    if (!itemId) return false;
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId) return false;
+    const def = GameData.def(itemId);
+    const dur = GameData.durabilityOf(itemId);
+    if (!def || !dur) return false;
+    const inv = this.of(trackerId);
+    return inv.slots.some((slot) => slot && slot.itemId === itemId
+      && (slot.durability === undefined || Number(slot.durability) > 0));
+  }
+
+  // Alet dayanıklılığını (kullanım başına) azaltır; sıfırda eşya envanterde
+  // kalır ama "körelmiş" olur, onarılana dek etkisizdir.
+  wearTool(socketId, itemId, amount = 1) {
+    const trackerId = this.stats.idOf(socketId);
+    if (!trackerId || !itemId) return null;
+    const dur = GameData.durabilityOf(itemId);
+    if (!dur) return null;
+    const inv = this.of(trackerId);
+    // En yüksek dayanıklılığa sahip kullanılabilir aleti aşındır.
+    let target = null;
+    for (const slot of inv.slots) {
+      if (!slot || slot.itemId !== itemId) continue;
+      const value = slot.durability === undefined ? Number(dur.max) : Number(slot.durability);
+      if (value <= 0) continue;
+      if (!target || value > Number(target.durability === undefined ? dur.max : target.durability)) {
+        target = slot;
+      }
+    }
+    if (!target) return { changed: false, broken: false, snapshot: this.snapshot(trackerId) };
+    const before = target.durability === undefined ? Number(dur.max) : Number(target.durability);
+    const step = Math.max(1, Math.floor(Number(amount) || 1));
+    const next = Math.max(0, before - step);
+    target.durability = next;
+    return {
+      changed: next !== before,
+      broken: next <= 0 && before > 0,
+      durability: next,
+      snapshot: this.snapshot(trackerId)
+    };
+  }
+
   // Üretim: istemci tarif kimliği + slot içeriğini gönderir, sunucu doğrular.
   // Tarif eşleşmezse, girdi yetersizse veya çıktı sığmazsa üretim yapılmaz.
   craft(socketId, recipeId, slots) {
@@ -453,6 +614,31 @@ class InventoryStore {
         if (slot && slot.itemId === input.itemId) total += slot.count;
       }
       if (total < input.count) return null;
+    }
+    // Onarım tarifi: alet tüketilmez, dayanıklılığı artırılır; yalnızca
+    // onarım malzemesi envanterden düşer. Alet zaten sağlamsa reddedilir.
+    if (recipe.repair) {
+      const toolId = recipe.output.itemId;
+      const dur = GameData.durabilityOf(toolId);
+      if (!dur) return null;
+      const invSlots = inv.slots;
+      const target = invSlots.find((slot) => slot && slot.itemId === toolId
+        && Number(slot.durability === undefined ? dur.max : slot.durability) < Number(dur.max));
+      if (!target) return null;
+      const materials = recipe.inputs.filter((input) => input.itemId !== toolId);
+      for (const input of materials) {
+        let total = 0;
+        for (const slot of invSlots) if (slot && slot.itemId === input.itemId) total += slot.count;
+        if (total < input.count) return null;
+      }
+      for (const input of materials) {
+        GameData.removeFromInventory(inv, input.itemId, input.count);
+      }
+      const max = Math.max(1, Number(dur.max) || 1);
+      const current = Number(target.durability === undefined ? max : target.durability) || 0;
+      const boost = recipe.repairAmount > 0 ? recipe.repairAmount : Math.ceil(max * 0.35);
+      target.durability = Math.min(max, current + boost);
+      return this.snapshot(trackerId);
     }
     // Önce girdileri düş, sonra çıktıyı ekle (çıktı sığmazsa girdiler iade).
     const removed = [];

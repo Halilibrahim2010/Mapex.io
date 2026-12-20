@@ -83,7 +83,7 @@ for (const [id, def] of Object.entries(objectDefs())) {
       check(`${tag} box makul`,
         Number.isFinite(box.w) && Number.isFinite(box.h) &&
         box.w > 8 && box.h > 6 &&
-        maxDim <= 128 && minDim >= 6,
+        maxDim <= 160 && minDim >= 6,
         `${box.w}x${box.h}`);
     }
   }

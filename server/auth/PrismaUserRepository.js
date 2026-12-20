@@ -214,6 +214,26 @@ class PrismaUserRepository {
     return true;
   }
 
+  // --- İlk giriş eğitimi --------------------------------------------------
+  async readTutorialSeen(userId) {
+    if (!userId) return false;
+    const rows = await this.db.$queryRaw`
+      SELECT tutorial_seen AS "tutorialSeen" FROM user_progress
+      WHERE user_id = ${userId}::uuid LIMIT 1`;
+    return Boolean(rows[0] && rows[0].tutorialSeen);
+  }
+
+  async saveTutorialSeen(userId, seen = true) {
+    if (!userId) return false;
+    await this.db.$executeRaw`
+      INSERT INTO user_progress (user_id, level, xp, tutorial_seen, updated_at)
+      VALUES (${userId}::uuid, 1, 0, ${Boolean(seen)}, now())
+      ON CONFLICT (user_id) DO UPDATE SET
+        tutorial_seen = EXCLUDED.tutorial_seen,
+        updated_at = now()`;
+    return true;
+  }
+
   // --- Başarımlar ---------------------------------------------------------
   async readAchievements(userId) {
     if (!userId) return [];

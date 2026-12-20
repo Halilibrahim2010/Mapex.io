@@ -36,12 +36,12 @@
         "id": "campfire",
         "inputs": [
           {
-            "itemId": "wood",
-            "count": 3
-          },
-          {
             "itemId": "stone",
             "count": 2
+          },
+          {
+            "itemId": "wood",
+            "count": 3
           }
         ],
         "output": {
@@ -87,12 +87,12 @@
         "id": "torch",
         "inputs": [
           {
-            "itemId": "stick",
-            "count": 1
-          },
-          {
             "itemId": "wood",
             "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 1
           }
         ],
         "output": {
@@ -129,16 +129,16 @@
         "id": "speed_tonic",
         "inputs": [
           {
+            "itemId": "berry",
+            "count": 2
+          },
+          {
             "itemId": "red_essence",
             "count": 1
           },
           {
             "itemId": "shadow_dust",
             "count": 1
-          },
-          {
-            "itemId": "berry",
-            "count": 2
           }
         ],
         "output": {
@@ -167,12 +167,12 @@
         "id": "fishing_rod",
         "inputs": [
           {
-            "itemId": "stick",
-            "count": 2
-          },
-          {
             "itemId": "wood",
             "count": 1
+          },
+          {
+            "itemId": "stick",
+            "count": 2
           }
         ],
         "output": {
@@ -252,12 +252,12 @@
         "id": "wood_axe",
         "inputs": [
           {
-            "itemId": "stick",
-            "count": 1
+            "itemId": "wood",
+            "count": 3
           },
           {
-            "itemId": "wood",
-            "count": 2
+            "itemId": "stick",
+            "count": 1
           }
         ],
         "output": {
@@ -303,12 +303,12 @@
         "id": "stone_knife",
         "inputs": [
           {
-            "itemId": "stick",
-            "count": 1
-          },
-          {
             "itemId": "stone",
             "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 1
           }
         ],
         "output": {
@@ -320,8 +320,44 @@
         "id": "barrel",
         "inputs": [
           {
+            "itemId": "stone",
+            "count": 1
+          },
+          {
             "itemId": "wood",
             "count": 5
+          }
+        ],
+        "output": {
+          "itemId": "barrel",
+          "count": 1
+        }
+      },
+      {
+        "id": "repair_wood_axe",
+        "inputs": [
+          {
+            "itemId": "wood_axe",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wood_axe",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 25
+      },
+      {
+        "id": "repair_stone_axe",
+        "inputs": [
+          {
+            "itemId": "stone_axe",
+            "count": 1
           },
           {
             "itemId": "stone",
@@ -329,9 +365,106 @@
           }
         ],
         "output": {
-          "itemId": "barrel",
+          "itemId": "stone_axe",
           "count": 1
-        }
+        },
+        "repair": true,
+        "repairAmount": 35
+      },
+      {
+        "id": "repair_wood_sword",
+        "inputs": [
+          {
+            "itemId": "wood_sword",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wood_sword",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 25
+      },
+      {
+        "id": "repair_stone_sword",
+        "inputs": [
+          {
+            "itemId": "stone_sword",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "stone_sword",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 35
+      },
+      {
+        "id": "repair_wood_knife",
+        "inputs": [
+          {
+            "itemId": "wood_knife",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wood_knife",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 20
+      },
+      {
+        "id": "repair_stone_knife",
+        "inputs": [
+          {
+            "itemId": "stone_knife",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "stone_knife",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 30
+      },
+      {
+        "id": "repair_fishing_rod",
+        "inputs": [
+          {
+            "itemId": "fishing_rod",
+            "count": 1
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "fishing_rod",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 20
       }
     ]
   },
@@ -348,7 +481,8 @@
       {
         "itemId": "rare_fish",
         "weight": 18,
-        "count": 1
+        "count": 1,
+        "rare": true
       },
       {
         "itemId": "berry",
@@ -360,7 +494,15 @@
         "weight": 6,
         "count": 1
       }
-    ]
+    ],
+    "rareItems": [
+      "rare_fish"
+    ],
+    "tierRareMultipliers": {
+      "lake": 0.85,
+      "large": 1.2,
+      "sea": 1.45
+    }
   },
   "events": {
     "firstJoin": {
@@ -472,6 +614,16 @@
           "Erzak sandıklarını kır, canavar ganimetleriyle Kahraman İksiri üret.",
           "Olta ile göl kenarında balık tut (G); balıklar can ve enerji verir.",
           "B: dükkan — altınla alışveriş yap, fazla kaynakları altına sat."
+        ]
+      },
+      {
+        "heading": "Takas ve Harabeler",
+        "lines": [
+          "T: en yakın oyuncuya takas isteği gönder • eşyalar iki onaydan sonra el değiştirir.",
+          "Takas sırasında eşyalar sunucuda rehin kalır; uzaklaşırsan veya koparsan geri alınır.",
+          "Harabeleri bekçiler korur; hasarlı aletlerle girmeyin, sandıklardan nadir ganimet çıkar.",
+          "Kanlı ay gecesi ilerledikçe canavar baskısı artar; şafak rahatlatır.",
+          "Büyük göllerde ve deniz kenarında nadir balık tutma şansı daha yüksektir."
         ]
       }
     ]

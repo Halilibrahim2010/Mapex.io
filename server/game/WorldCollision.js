@@ -18,6 +18,7 @@ class WorldCollision {
     this.lake = (data.terrain && data.terrain.lake) || { chance: 0 };
     this.biomeConfig = data.biomes || null;
     this.terrainGround = (data.terrain && data.terrain.ground) || null;
+    this.ruinConfig = (data.terrain && data.terrain.ruins) || null;
     this.renderConfig = data.render || null;
     this.objects = data.objects || {};
     this.objectOrder = Object.keys(this.objects);
@@ -101,6 +102,10 @@ class WorldCollision {
     return Rules.waterDepthAt(this.lakesAt(chunkX, chunkY), col, row);
   }
 
+  waterInfoAt(chunkX, chunkY, col, row) {
+    return Rules.waterInfoAt(this.lakesAt(chunkX, chunkY), col, row);
+  }
+
   isWaterAt(worldX, worldY) {
     const tx = Math.floor(worldX / this.tileSize);
     const ty = Math.floor(worldY / this.tileSize);
@@ -111,6 +116,15 @@ class WorldCollision {
     );
   }
 
+  // Dünya noktasındaki su türü ('lake' | 'large' | 'sea' | null).
+  waterKindAt(worldX, worldY) {
+    const tx = Math.floor((Number(worldX) || 0) / this.tileSize);
+    const ty = Math.floor((Number(worldY) || 0) / this.tileSize);
+    const chunkX = Math.floor(tx / this.chunkSize);
+    const chunkY = Math.floor(ty / this.chunkSize);
+    return this.waterInfoAt(chunkX, chunkY, tx - chunkX * this.chunkSize, ty - chunkY * this.chunkSize).kind;
+  }
+
   // Verilen ayak noktasindaki konum su veya bir nesne collider'i ile engelli mi?
   // Rastgele dogus noktasi seciminde kullanilir.
   isBlockedAt(worldX, worldY) {
@@ -118,6 +132,30 @@ class WorldCollision {
       isWaterAt: (x, y) => this.isWaterAt(x, y),
       colliders: this.collidersNear(Number(worldX) || 0, Number(worldY) || 0)
     });
+  }
+
+  // Verilen dünya noktası çevresindeki (chunk yarıçapı) harabe noktaları.
+  ruinsNear(worldX, worldY, chunkRadius = 2) {
+    if (!this.ruinConfig) return [];
+    const cx = Math.floor((Number(worldX) || 0) / this.worldSize);
+    const cy = Math.floor((Number(worldY) || 0) / this.worldSize);
+    const radius = Math.max(0, Math.floor(Number(chunkRadius) || 0));
+    const sites = [];
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const chunkX = cx + dx;
+        const chunkY = cy + dy;
+        const site = Rules.ruinAt(this.chunkSize, this.tileSize, this.ruinConfig, chunkX, chunkY);
+        if (!site) continue;
+        if (this.isWaterAt(site.x, site.y)) continue;
+        const objects = this.generateObjects(chunkX, chunkY);
+        const hasRuin = Boolean((objects.ruin_house && objects.ruin_house.length)
+          || (objects.ruin_tent && objects.ruin_tent.length));
+        if (!hasRuin) continue;
+        sites.push({ ...site, objects });
+      }
+    }
+    return sites;
   }
 
   // --- Nesne uretimi (WorldGenerator ile ayni deterministik akis) ----------
@@ -132,7 +170,8 @@ class WorldCollision {
       worldSize: this.worldSize,
       chunkX,
       chunkY,
-      isWaterAt: (x, y) => this.isWaterAt(x, y)
+      isWaterAt: (x, y) => this.isWaterAt(x, y),
+      ruinConfig: this.ruinConfig
     });
     this.objectCache.set(key, result);
     return result;

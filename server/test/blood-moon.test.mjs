@@ -104,12 +104,30 @@ const makeClock = (bloodMoon, timeString) => ({
 });
 const noopIo = { emit() {} };
 enemySystem.update(noopIo, makeClock(true, '12:00'), players, 16, 1000, {});
-const names = GameData.enemyNames();
+const names = GameData.enemyNames().filter((name) => {
+  const def = GameData.enemyDef(name);
+  return !(def && def.spawn && def.spawn.ruinGuardian);
+});
 const spawnedAll = names.every((name) => enemySystem.countAlive(name) > 0);
-check('kanlı ayda tüm yaratık türleri hemen doğar', spawnedAll,
+check('kanlı ayda tüm doğal yaratık türleri hemen doğar', spawnedAll,
   names.map((name) => `${name}:${enemySystem.countAlive(name)}`));
 check('kanlı ayda tüm zaman pencereleri etkin',
   names.every((name) => enemySystem.isWindowActive(name)));
+check('kanlı ay gecesi ilerledikçe baskı artar',
+  (() => {
+    const early = new EnemySystem();
+    const late = new EnemySystem();
+    const p = { id: 'p1', x: 0, y: 0, health: 100, viewport: { width: 960, height: 540 } };
+    const ps = { all: () => ({ p1: p }) };
+    const earlyNow = (4) * DAY + (19.2 / 24) * DAY;
+    const lateNow = (4) * DAY + (3.5 / 24) * DAY;
+    early.update(noopIo, { getTimeString: () => '19:12', state: () => ({ bloodMoon: true, serverNow: earlyNow, dayLength: DAY }) }, ps, 16, earlyNow, {});
+    late.update(noopIo, { getTimeString: () => '03:30', state: () => ({ bloodMoon: true, serverNow: lateNow, dayLength: DAY }) }, ps, 16, lateNow, {});
+    return late.bloodMoonPressure > early.bloodMoonPressure
+      && late.bloodMoonRateMult > early.bloodMoonRateMult
+      && late.bloodMoonMaxAliveMult > early.bloodMoonMaxAliveMult
+      && early.bloodMoonPressure >= 0 && late.bloodMoonPressure <= 1;
+  })());
 const brain = Array.from(enemySystem.enemies.values()).find((e) => e.name === names[0]);
 const baseBrain = GameData.enemyDef(names[0]).stats;
 check('kanlı ayda yaratıklar güçlenir',

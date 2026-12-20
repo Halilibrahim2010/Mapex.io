@@ -9,7 +9,7 @@ import {
 import { getRecipe } from '../core/Crafting.js';
 import {
   pickRespawnPoint, PICKUP_RANGE, PICKUP_TARGET_RANGE, isPointBlocked,
-  dayInfoAt, WeatherTimeline
+  dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt
 } from '../core/SharedRules.js';
 import {
   parseCommand,
@@ -34,6 +34,8 @@ export class LocalServer {
     this.id = 'local';
     this.handlers = new Map();
     this.inventory = new Array(getGameData().inventorySlots).fill(null);
+    // Sunucu yetkili sürükleme kipi: imleçte taşınan yığın.
+    this.cursor = null;
     this.stats = emptyStats();
     this.drops = [];
     this.dropSeq = 0;
@@ -55,11 +57,20 @@ export class LocalServer {
     this.localGroupSeq = 0;
     this._welcomed = false;
     this.dead = false;
+    this._ruinState = new Map();
+    this._ruinGuardianCooldown = new Map();
+    this._ruinSiteCache = null;
+    this._ruinScanAt = 0;
+    this._lastLocalEnemyBroadcastAt = 0;
     // Başarımlar (offline): sunucudaki AchievementSystem'in hafif karşılığı.
     this.achievements = new Set();
     this.killsByName = {};
     this.treesChopped = 0;
     this.craftsMade = 0;
+    this.craftedItems = {};
+    this.bloodMoonSeen = false;
+    this.bloodMoonKills = 0;
+    this.maxDistance = 0;
     this.surviveDays = 0;
     this.dayMarker = Math.floor(this._localNowMs() / this._dayLength());
     this.alive = true;
@@ -178,6 +189,18 @@ export class LocalServer {
       case 'sortInventory':
         this._sortInventory();
         break;
+      case 'inventoryLift':
+        this._inventoryLift(data);
+        break;
+      case 'inventoryPlace':
+        this._inventoryPlace(data);
+        break;
+      case 'inventoryCancel':
+        this._inventoryCancel();
+        break;
+      case 'inventoryDrop':
+        this._inventoryDrop(data);
+        break;
       case 'chestOpen':
         this._chestOpen(data);
         break;
@@ -198,6 +221,16 @@ export class LocalServer {
         break;
       case 'chatSend':
         this._chatSend(data);
+        break;
+      // Offline modda takas karşı tarafı yoktur: kibarca bildir, durum bozulmasın.
+      case 'tradeRequest':
+      case 'tradeRespond':
+      case 'tradeOffer':
+      case 'tradeOfferRemove':
+      case 'tradeClearOffers':
+      case 'tradeAccept':
+      case 'tradeCancel':
+        this._fire('tradeNotice', { error: 'Tek kişilik modda takas yapılamaz.' });
         break;
       case 'chatRequest':
         this._fire('chatHistory', this.chatLog.slice());
@@ -281,8 +314,102 @@ export class LocalServer {
     return state;
   }
 
+  // --- Sunucu yetkili envanter taşıma (InventoryStore ile aynı kurallar) --
+  _inventoryLift(data) {
+    if (this.dead || this.cursor) return;
+    const index = Math.floor(Number(data && data.index));
+    if (!Number.isInteger(index) || index < 0 || index >= this.inventory.length) return;
+    const slot = this.inventory[index];
+    if (!slot || !slot.itemId || slot.count <= 0) return;
+    const total = Math.max(1, Math.floor(slot.count));
+    const itemId = slot.itemId;
+    const take = data && data.half ? Math.max(1, Math.ceil(total / 2)) : total;
+    const remaining = total - take;
+    const cursor = { itemId, count: take };
+    if (slot.durability !== undefined) cursor.durability = Number(slot.durability) || 0;
+    if (remaining > 0) slot.count = remaining;
+    else this.inventory[index] = null;
+    this.cursor = cursor;
+    this._fire('inventoryState', this._snapshot());
+  }
+
+  _inventoryPlace(data) {
+    if (this.dead || !this.cursor) return;
+    const index = Math.floor(Number(data && data.index));
+    if (!Number.isInteger(index) || index < 0 || index >= this.inventory.length) return;
+    const one = Boolean(data && data.one);
+    const cursor = this.cursor;
+    const target = this.inventory[index];
+    const limit = this._stackLimitOf(cursor.itemId);
+    if (one) {
+      if (target && target.itemId !== cursor.itemId) return;
+      if (target && target.count >= limit) return;
+      if (target) target.count += 1;
+      else this.inventory[index] = { itemId: cursor.itemId, count: 1 };
+      cursor.count -= 1;
+      if (cursor.count <= 0) this.cursor = null;
+    } else if (!target) {
+      const entry = { itemId: cursor.itemId, count: cursor.count };
+      if (cursor.durability !== undefined) entry.durability = cursor.durability;
+      this.inventory[index] = entry;
+      this.cursor = null;
+    } else if (target.itemId === cursor.itemId && cursor.durability === undefined) {
+      const space = Math.max(0, limit - target.count);
+      if (space <= 0) return;
+      const moved = Math.min(space, cursor.count);
+      target.count += moved;
+      cursor.count -= moved;
+      if (cursor.count <= 0) this.cursor = null;
+    } else {
+      const previous = { itemId: target.itemId, count: target.count };
+      if (target.durability !== undefined) previous.durability = target.durability;
+      const entry = { itemId: cursor.itemId, count: cursor.count };
+      if (cursor.durability !== undefined) entry.durability = cursor.durability;
+      this.inventory[index] = entry;
+      this.cursor = previous;
+    }
+    this._fire('inventoryState', this._snapshot());
+  }
+
+  _inventoryCancel() {
+    if (!this.cursor || !this.cursor.itemId || this.cursor.count <= 0) return;
+    const cursor = this.cursor;
+    const durDef = getObjectDef(cursor.itemId) && getObjectDef(cursor.itemId).durability;
+    let added = 0;
+    if (durDef && cursor.durability !== undefined) {
+      const empty = this.inventory.findIndex((slot) => slot === null);
+      if (empty >= 0) {
+        this.inventory[empty] = { itemId: cursor.itemId, count: cursor.count, durability: cursor.durability };
+        added = cursor.count;
+      }
+    } else {
+      added = this._addToSlotArray(this.inventory, cursor.itemId, cursor.count);
+    }
+    const remaining = cursor.count - added;
+    if (remaining > 0) cursor.count = remaining;
+    else this.cursor = null;
+    this._fire('inventoryState', this._snapshot());
+  }
+
+  _inventoryDrop(data) {
+    if (this.dead || !this.cursor || !this.cursor.itemId || this.cursor.count <= 0) return;
+    const player = this.scene && this.scene.player;
+    const x = Number.isFinite(Number(data && data.x)) ? Number(data.x) : (player ? Number(player.x) || 0 : 0);
+    const y = Number.isFinite(Number(data && data.y)) ? Number(data.y) : (player ? Number(player.y) || 0 : 0);
+    const cursor = this.cursor;
+    this.cursor = null;
+    const drops = [];
+    for (let i = 0; i < cursor.count; i++) {
+      drops.push({ id: `d${++this.dropSeq}`, itemId: cursor.itemId, x, y, at: Date.now() });
+    }
+    this.drops.push(...drops);
+    this._fire('inventoryState', this._snapshot());
+    if (drops.length) this._fire('dropsSpawned', { drops });
+  }
+
   // Envanteri sıralar (sunucudaki InventoryStore.sortInventory ile aynı kural).
   _sortInventory() {
+    if (this.cursor) this._inventoryCancel();
     const kindOrder = { resource: 0, harvestable: 1, obstacle: 2, decor: 3 };
     const info = (slot) => {
       const def = getObjectDef(slot.itemId) || {};
@@ -322,6 +449,35 @@ export class LocalServer {
     return { placed, capacity };
   }
 
+  // Alet dayanıklılığı (offline): kullanılabilir mi, kullanınca aşınır.
+  _toolUsable(itemId) {
+    const def = getObjectDef(itemId);
+    const dur = def && def.durability;
+    if (!dur || !(Number(dur.max) > 0)) return false;
+    return this.inventory.some((slot) => slot && slot.itemId === itemId
+      && (slot.durability === undefined || Number(slot.durability) > 0));
+  }
+
+  _wearTool(itemId, amount = 1) {
+    const def = getObjectDef(itemId);
+    const dur = def && def.durability;
+    if (!dur || !(Number(dur.max) > 0)) return false;
+    let target = null;
+    for (const slot of this.inventory) {
+      if (!slot || slot.itemId !== itemId) continue;
+      const value = slot.durability === undefined ? Number(dur.max) : Number(slot.durability);
+      if (value <= 0) continue;
+      const targetValue = target
+        ? (target.durability === undefined ? Number(dur.max) : Number(target.durability))
+        : -1;
+      if (!target || value > targetValue) target = slot;
+    }
+    if (!target) return false;
+    const before = target.durability === undefined ? Number(dur.max) : Number(target.durability);
+    target.durability = Math.max(0, before - Math.max(1, Math.floor(Number(amount) || 1)));
+    return true;
+  }
+
   _stackLimitOf(itemId) {
     const def = getObjectDef(itemId);
     const limit = def && Number(def.maxStack);
@@ -330,22 +486,28 @@ export class LocalServer {
   }
 
   _addToSlotArray(slots, itemId, count) {
+    const def = getObjectDef(itemId);
     const limit = this._stackLimitOf(itemId);
+    const durDef = def && def.durability && Number(def.durability.max) > 0 ? def.durability : null;
     let remaining = Math.max(0, Math.floor(Number(count) || 0));
     let added = 0;
-    for (const slot of slots) {
-      if (remaining <= 0) break;
-      if (slot && slot.itemId === itemId && slot.count < limit) {
-        const take = Math.min(remaining, limit - slot.count);
-        slot.count += take;
-        remaining -= take;
-        added += take;
+    if (!durDef) {
+      for (const slot of slots) {
+        if (remaining <= 0) break;
+        if (slot && slot.itemId === itemId && slot.count < limit) {
+          const take = Math.min(remaining, limit - slot.count);
+          slot.count += take;
+          remaining -= take;
+          added += take;
+        }
       }
     }
     for (let i = 0; i < slots.length && remaining > 0; i++) {
       if (slots[i] === null) {
         const take = Math.min(remaining, limit);
-        slots[i] = { itemId, count: take };
+        const stack = { itemId, count: take };
+        if (durDef) stack.durability = Math.max(1, Math.floor(Number(durDef.max) || 1));
+        slots[i] = stack;
         remaining -= take;
         added += take;
       }
@@ -536,8 +698,36 @@ export class LocalServer {
     if (now - (this._lastFishAt || 0) < defs.cooldownMs) return;
     if (defs.requiresItem && !this.inventory.some((slot) =>
       slot && slot.itemId === defs.requiresItem && slot.count > 0)) return;
-    const pool = defs.pool.filter((entry) =>
-      entry && entry.itemId && getObjectDef(entry.itemId) && Number(entry.weight) > 0);
+    const terrain = this.scene && this.scene.terrain;
+    let waterKind = null;
+    const player = this.scene && this.scene.player;
+    if (terrain && typeof terrain.isWaterAt === 'function' && player) {
+      const range = Number(defs.range) > 0 ? Number(defs.range) : 96;
+      for (let r = 1; r <= 2 && !waterKind; r++) {
+        const dist = range * (r === 1 ? 0.55 : 1);
+        for (let i = 0; i < 12 && !waterKind; i++) {
+          const angle = (i / 12) * Math.PI * 2 + (r - 1) * 0.26;
+          const wx = player.x + Math.cos(angle) * dist;
+          const wy = player.y + Math.sin(angle) * dist;
+          if (terrain.isWaterAt(wx, wy)) {
+            waterKind = typeof terrain.waterKindAt === 'function'
+              ? (terrain.waterKindAt(wx, wy) || 'lake')
+              : 'lake';
+          }
+        }
+      }
+    }
+    const weatherType = (this._timeState().weather && this._timeState().weather.type) || 'clear';
+    const rareMultiplier = fishingRareMultiplier(
+      defs, getWeatherDefs(), waterKind || 'lake', weatherType
+    );
+    const rareIds = Array.isArray(defs.rareItems) ? defs.rareItems : [];
+    const pool = defs.pool
+      .filter((entry) => entry && entry.itemId && getObjectDef(entry.itemId) && Number(entry.weight) > 0)
+      .map((entry) => {
+        const rare = Boolean(entry.rare) || rareIds.includes(entry.itemId);
+        return { ...entry, weight: Number(entry.weight) * (rare ? rareMultiplier : 1) };
+      });
     const total = pool.reduce((sum, entry) => sum + Number(entry.weight), 0);
     if (!pool.length || total <= 0) return;
     let roll = Math.random() * total;
@@ -550,6 +740,7 @@ export class LocalServer {
     const added = this._addSilent(chosen.itemId, count);
     if (added <= 0) return;
     this._lastFishAt = now;
+    if (defs.requiresItem) this._wearTool(defs.requiresItem, 1);
     this._fire('inventoryState', this._snapshot());
     const def = getObjectDef(chosen.itemId) || {};
     this._fire('fishCaught', {
@@ -557,6 +748,10 @@ export class LocalServer {
       name: def.name || chosen.itemId,
       count: added
     });
+    this._fire('fishWater', { waterKind: waterKind || 'lake', weather: weatherType });
+    this._unlockByTrigger('fish_catch', (achievement) =>
+      (!achievement.itemId || achievement.itemId === chosen.itemId)
+      && (!achievement.weather || achievement.weather === weatherType));
     this._grantXp('fish');
   }
 
@@ -599,6 +794,8 @@ export class LocalServer {
   tick(deltaMs) {
     this._checkSurvivalDays();
     this._updateCampfireHeal(Number(deltaMs) || 0);
+    this._updateRuinGuardians(Number(deltaMs) || 0);
+    this._updateLocalEnemies(Number(deltaMs) || 0);
     // Sunucu yetkili saat/hava/kanlı ay değişimini istemciye yayınla.
     const previousKey = this._lastTimeStateKey;
     const state = this._timeState();
@@ -606,6 +803,164 @@ export class LocalServer {
     if (key !== previousKey) {
       this._lastTimeStateKey = key;
       this._fire('timeState', state);
+    }
+    // Kanlı ay başarımları (offline): geceyi ölmeden tamamla.
+    if (this.alive) {
+      if (state.bloodMoon) {
+        this.bloodMoonSeen = true;
+      } else if (this.bloodMoonSeen) {
+        this.bloodMoonSeen = false;
+        this._unlockByTrigger('survive_blood_moon');
+      }
+      // Keşif mesafesi: başlangıç noktasından uzaklaşma.
+      const player = this.scene && this.scene.player;
+      if (player) {
+        const distance = Math.hypot(Number(player.x) || 0, Number(player.y) || 0);
+        if (distance > this.maxDistance) {
+          this.maxDistance = distance;
+          this._unlockByTrigger('explore_distance');
+        }
+      }
+    }
+  }
+
+  // Offline harabe bekçileri: oyuncu harabeye yaklaşınca 2 bekçi doğar.
+  _updateRuinGuardians(deltaMs) {
+    if (this.dead || !this.scene || !this.scene.player) return;
+    const data = getGameData() || {};
+    const ruinCfg = data.terrain && data.terrain.ruins;
+    if (!ruinCfg) return;
+    const terrain = this.scene.terrain;
+    const player = this.scene.player;
+    const chunkSize = Number(data.chunkSize) || 16;
+    const tileSize = Number(data.tileSize) || 32;
+    const worldSize = chunkSize * tileSize;
+    const now = Date.now();
+    const cx = Math.floor((Number(player.x) || 0) / worldSize);
+    const cy = Math.floor((Number(player.y) || 0) / worldSize);
+    const key = `${cx},${cy}`;
+    if (!this._ruinSiteCache || this._ruinSiteCache.key !== key || now - this._ruinScanAt > 4000) {
+      const sites = [];
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const site = ruinAt(chunkSize, tileSize, ruinCfg, cx + dx, cy + dy);
+          if (!site) continue;
+          if (terrain && typeof terrain.isWaterAt === 'function' && terrain.isWaterAt(site.x, site.y)) continue;
+          sites.push(site);
+        }
+      }
+      this._ruinSiteCache = { key, sites };
+      this._ruinScanAt = now;
+    }
+    const defs = getEnemyDefs() || {};
+    const guardianName = Object.keys(defs).find((name) => {
+      const def = defs[name];
+      return def && def.spawn && def.spawn.ruinGuardian;
+    });
+    if (!guardianName) return;
+    const cfg = defs[guardianName];
+    const spawnCfg = cfg.spawn || {};
+    const count = Math.max(1, Math.floor(Number(spawnCfg.guardianCount) || 2));
+    const detectRange = Math.max(300, Number(spawnCfg.guardianDetectRange) || 680);
+    const active = new Map();
+    for (const site of this._ruinSiteCache.sites) {
+      const dist = Math.hypot(site.x - player.x, site.y - player.y);
+      active.set(site.id, { site, near: dist <= detectRange });
+    }
+    // Uzaktaki bekçileri kaldır.
+    for (const [siteId, state] of Array.from(this._ruinState.entries())) {
+      if (active.has(siteId)) continue;
+      this.localEnemies = this.localEnemies.filter((e) => e.ruinId !== siteId);
+      this._ruinState.delete(siteId);
+    }
+    for (const [siteId, entry] of active.entries()) {
+      const { site, near } = entry;
+      const alive = this.localEnemies.filter((e) => e.ruinId === siteId);
+      let state = this._ruinState.get(siteId);
+      if (!state) {
+        state = { nextAt: 0, hadAlive: false };
+        this._ruinState.set(siteId, state);
+      }
+      if (!near) {
+        if (alive.length) this.localEnemies = this.localEnemies.filter((e) => e.ruinId !== siteId);
+        state.hadAlive = false;
+        continue;
+      }
+      if (alive.length) { state.hadAlive = true; continue; }
+      if (state.hadAlive && state.nextAt <= now) {
+        state.nextAt = now + 90000;
+        state.hadAlive = false;
+        continue;
+      }
+      const cooldown = this._ruinGuardianCooldown.get(siteId) || 0;
+      if (now < cooldown || now < state.nextAt) continue;
+      for (let i = 0; i < count; i++) {
+        const angle = (i / count) * Math.PI * 2 + 0.55;
+        this._spawnLocalEnemy(
+          guardianName, 1,
+          site.x + Math.cos(angle) * (84 + i * 20),
+          site.y + Math.sin(angle) * (72 + i * 16)
+        );
+        const spawned = this.localEnemies[this.localEnemies.length - 1];
+        if (spawned) {
+          spawned.ruinId = siteId;
+          spawned.manual = true;
+        }
+      }
+      state.hadAlive = count > 0;
+    }
+  }
+
+  // Offline düşmanlar için basit takip/saldırı: bekçiler ve /spawn yaratıkları
+  // oyuncunun çevresinde dolaşır, yaklaşınca saldırır.
+  _updateLocalEnemies(deltaMs) {
+    if (!this.localEnemies.length || this.dead) return;
+    const player = this.scene && this.scene.player;
+    if (!player) return;
+    const dt = Math.max(0, Math.min(250, Number(deltaMs) || 0)) / 1000;
+    if (dt <= 0) return;
+    const defs = getEnemyDefs() || {};
+    let changed = false;
+    for (const enemy of this.localEnemies) {
+      const def = defs[enemy.name] || {};
+      const ai = def.ai || {};
+      const dx = player.x - enemy.x;
+      const dy = player.y - enemy.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const detect = Number(ai.detectionRange) || 500;
+      if (dist > detect) continue;
+      const speed = Number(def.stats && def.stats.speed) || 70;
+      const attackRange = Number(def.attack && def.attack.range) || 60;
+      if (dist > attackRange) {
+        const nextX = enemy.x + (dx / dist) * speed * dt;
+        const nextY = enemy.y + (dy / dist) * speed * dt;
+        const terrain = this.scene.terrain;
+        if (!terrain || typeof terrain.isWaterAt !== 'function' || !terrain.isWaterAt(nextX, nextY)) {
+          enemy.x = nextX;
+          enemy.y = nextY;
+          enemy.facingLeft = dx < 0;
+          enemy.anim = 'walk';
+          changed = true;
+        }
+      } else if (Date.now() - (enemy.lastAttackAt || 0) >= (Number(def.attack && def.attack.cooldownMs) || 1200)) {
+        enemy.lastAttackAt = Date.now();
+        const damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
+        if (damage > 0 && player.setHealth) {
+          const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+          const next = Math.max(0, (Number(player.health) || max) - damage);
+          player.setHealth(next, max);
+          if (this.scene.onLocalHealthChanged) this.scene.onLocalHealthChanged(next);
+        }
+      }
+    }
+    const now = Date.now();
+    if (changed && now - this._lastLocalEnemyBroadcastAt > 150) {
+      this._lastLocalEnemyBroadcastAt = now;
+      this._fire('enemiesUpdate', {
+        t: now,
+        enemies: this.localEnemies.map((entry) => ({ ...entry })),
+        projectiles: []
+      });
     }
   }
 
@@ -625,7 +980,12 @@ export class LocalServer {
       if (!placeable || !(Number(placeable.healPerSecond) > 0)) continue;
       const radius = Math.max(1, Number(placeable.healRadius) || 120);
       if (Math.hypot(player.x - placed.x, player.y - placed.y) > radius) continue;
-      const amount = Math.max(0.5, Number(placeable.healPerSecond) * 0.5);
+      const weatherType = (this._timeState().weather && this._timeState().weather.type) || 'clear';
+      const effects = (getWeatherDefs() && getWeatherDefs().effects) || {};
+      const effect = effects[weatherType] || {};
+      const healMult = Number(effect.campfireHealMultiplier) > 0
+        ? Number(effect.campfireHealMultiplier) : 1;
+      const amount = Math.max(0.5, Number(placeable.healPerSecond) * 0.5 * healMult);
       if (player.setHealth) player.setHealth(Math.min(max, health + amount), max);
       break;
     }
@@ -641,6 +1001,8 @@ export class LocalServer {
     if (!player || !Number.isFinite(x) || !Number.isFinite(y)) return;
     const range = Math.max(40, Number(def.placeable.range) || 90) + 40;
     if (Math.hypot(x - player.x, y - player.y) > range) return;
+    const terrain = this.scene && this.scene.terrain;
+    if (terrain && typeof terrain.isWaterAt === 'function' && terrain.isWaterAt(x, y)) return;
     const removed = this._remove(data.itemId, 1);
     if (removed < 1) return;
     const placed = { id: `pl${++this.placedSeq}`, itemId: data.itemId, x, y, at: Date.now() };
@@ -832,6 +1194,11 @@ export class LocalServer {
       } else if (trigger === 'survive_days') {
         value = this.surviveDays;
         if (value < needed) continue;
+      } else if (trigger === 'kill_blood_moon') {
+        value = this.bloodMoonKills;
+        if (value < needed) continue;
+      } else if (trigger === 'explore_distance') {
+        if (this.maxDistance < (Number(def.distance) || 2400)) continue;
       }
       this._unlockAchievement(def);
     }
@@ -871,7 +1238,12 @@ export class LocalServer {
         economy: this._economy()
       });
     }
+    if (enemy.ruinId) this._ruinGuardianCooldown.set(enemy.ruinId, Date.now() + 90000);
     this.killsByName[name] = (this.killsByName[name] || 0) + 1;
+    if (this._timeState().bloodMoon) {
+      this.bloodMoonKills += 1;
+      this._unlockByTrigger('kill_blood_moon');
+    }
     this._unlockByTrigger('kill_enemy');
     this._unlockByTrigger('kill_each_enemy');
     // Sürü avı: aynı gruptaki tüm düşmanlar ölmeden ölmemek gerekir.
@@ -894,6 +1266,13 @@ export class LocalServer {
     this.surviveDays = 0;
     this.dayMarker = Math.floor(this._localNowMs() / this._dayLength());
     this.pack = null;
+    this.bloodMoonSeen = false;
+    this.bloodMoonKills = 0;
+    if (this.cursor) {
+      const c = this.cursor;
+      this.cursor = null;
+      this._addToSlotArray(this.inventory, c.itemId, c.count);
+    }
     const drops = [];
     const player = this.scene && this.scene.player;
     const px = player ? Number(player.x) || 0 : 0;
@@ -955,12 +1334,12 @@ export class LocalServer {
 
   _localPlayerTarget(targetName) {
     const player = this.scene && this.scene.player;
-    if (!player) return { error: 'Oyuncu bulunamadi.' };
+    if (!player) return { error: 'Oyuncu bulunamadı.' };
     if (!targetName) return { id: 'local', player, self: true };
     const wanted = String(targetName).trim().toLocaleLowerCase('tr-TR');
     const own = this._playerName().toLocaleLowerCase('tr-TR');
     if (wanted && own.startsWith(wanted)) return { id: 'local', player, self: true };
-    return { error: `"${targetName}" adli oyuncu bulunamadi.` };
+    return { error: `"${targetName}" adlı oyuncu bulunamadı.` };
   }
 
   _setLocalTime(hour, minute) {
@@ -1057,9 +1436,9 @@ export class LocalServer {
       }
       const defs = getAchievementsDefs();
       const lines = defs.map((def) =>
-        `${this.achievements.has(def.id) ? '[x]' : '[ ]'} ${def.name} (+${Number(def.gold) || 0} altin)`
+        `${this.achievements.has(def.id) ? '[x]' : '[ ]'} ${def.name} (+${Number(def.gold) || 0} altın)`
       );
-      this._say(`${this._playerName()} basarimlari (${this.achievements.size}/${defs.length}):\n${lines.join('\n')}`);
+      this._say(`${this._playerName()} başarımları (${this.achievements.size}/${defs.length}):\n${lines.join('\n')}`);
       return;
     }
     if (name === 'top') {
@@ -1067,13 +1446,13 @@ export class LocalServer {
       const level = Math.max(1, Number(economy.level) || 1);
       const xp = Math.max(0, Number(economy.xp) || 0);
       const gold = Math.max(0, Number(economy.gold) || 0);
-      this._say(`Liderlik tablosu:\n1. ${this._playerName()} - Sv.${level} (${xp} XP, ${gold} altin, ${this.achievements.size} basarim)`);
+      this._say(`Liderlik tablosu:\n1. ${this._playerName()} - Sv.${level} (${xp} XP, ${gold} altın, ${this.achievements.size} başarım)`);
       return;
     }
     if (name === 'roll') {
       const max = Math.max(1, Math.floor(Number(parsed.max) || 100));
       const value = 1 + Math.floor(Math.random() * max);
-      this._say(`${this._playerName()} zar atti: ${value} (1-${max})`);
+      this._say(`${this._playerName()} zar attı: ${value} (1-${max})`);
       return;
     }
     if (name === 'who') {
@@ -1096,7 +1475,7 @@ export class LocalServer {
         if (target.error) { this._say(target.error); return; }
       }
       const parts = statsList().map((stat) => `${stat.label}: ${Number(this.stats[stat.id]) || 0}`);
-      parts.push(`Basarim: ${this.achievements.size}/${getAchievementsDefs().length}`);
+      parts.push(`Başarım: ${this.achievements.size}/${getAchievementsDefs().length}`);
       this._say(`${this._playerName()} istatistikleri: ${parts.join(', ')}.`);
       return;
     }
@@ -1111,7 +1490,7 @@ export class LocalServer {
         ray: 'Isin cizgileri',
         ai: 'AI durum etiketleri'
       };
-      this._say(`${labels[name]} ${next ? 'acildi' : 'kapatildi'}.`);
+      this._say(`${labels[name]} ${next ? 'açıldı' : 'kapatıldı'}.`);
       return;
     }
     if (name === 'time') {
@@ -1157,7 +1536,7 @@ export class LocalServer {
       const next = parsed.mode === null ? !current : Boolean(parsed.mode);
       p.invincible = next;
       this._fire('playerInvincibleUpdate', { id: 'local', invincible: next });
-      this._say(`${this._playerName()} dokunulmazligi ${next ? 'acildi' : 'kapatildi'}.`);
+      this._say(`${this._playerName()} dokunulmazlığı ${next ? 'açıldı' : 'kapatıldı'}.`);
       return;
     }
     if (name === 'give') {
@@ -1165,7 +1544,7 @@ export class LocalServer {
       if (target.error) { this._say(target.error); return; }
       const itemId = String(parsed.itemId || '').trim();
       if (!getObjectDef(itemId)) {
-        this._say(usageError('give', 'client', `Bilinmeyen esya: ${itemId}.`));
+        this._say(usageError('give', 'client', `Bilinmeyen eşya: ${itemId}.`));
         return;
       }
       const added = this._add(itemId, parsed.count);
@@ -1202,7 +1581,7 @@ export class LocalServer {
       }
       if (this.scene && this.scene.movementSync) this.scene.movementSync.reset();
       const tile = worldToTile(x, y, tileSize);
-      this._say(`${this._playerName()} isinlandi: (${tile.x}, ${tile.y}).`);
+      this._say(`${this._playerName()} ışınlandı: (${tile.x}, ${tile.y}).`);
       return;
     }
     if (name === 'spawn') {
@@ -1221,7 +1600,7 @@ export class LocalServer {
       }
       const created = this._spawnLocalEnemy(parsed.enemyName, parsed.count, spawnX, spawnY);
       const tile = worldToTile(spawnX, spawnY, tileSize);
-      this._say(`${parsed.enemyName} x${created.length} doguruldu (${tile.x}, ${tile.y}).`);
+      this._say(`${parsed.enemyName} x${created.length} doğuruldu (${tile.x}, ${tile.y}).`);
       return;
     }
     this._say(usageError('help', 'client'));
@@ -1236,7 +1615,12 @@ export class LocalServer {
   }
 
   _snapshot() {
-    return { slots: this.inventory, stats: { ...this.stats }, drops: this.drops };
+    return {
+      slots: this.inventory,
+      stats: { ...this.stats },
+      drops: this.drops,
+      cursor: this.cursor ? { ...this.cursor } : null
+    };
   }
 
   // Toplanan kaynağa bağlı sayaçları artırır (JSON'daki "stats" tanımından).
@@ -1260,19 +1644,24 @@ export class LocalServer {
     const def = getObjectDef(itemId);
     if (!def) return 0;
     const limit = def.maxStack || getGameData().inventoryMaxStack;
+    const defDur = def.durability && Number(def.durability.max) > 0 ? def.durability : null;
     let remaining = count;
-    for (const slot of this.inventory) {
-      if (remaining <= 0) break;
-      if (slot && slot.itemId === itemId && slot.count < limit) {
-        const take = Math.min(remaining, limit - slot.count);
-        slot.count += take;
-        remaining -= take;
+    if (!defDur) {
+      for (const slot of this.inventory) {
+        if (remaining <= 0) break;
+        if (slot && slot.itemId === itemId && slot.count < limit) {
+          const take = Math.min(remaining, limit - slot.count);
+          slot.count += take;
+          remaining -= take;
+        }
       }
     }
     for (let i = 0; i < this.inventory.length && remaining > 0; i++) {
       if (this.inventory[i] !== null) continue;
       const take = Math.min(remaining, limit);
-      this.inventory[i] = { itemId, count: take };
+      const stack = { itemId, count: take };
+      if (defDur) stack.durability = Math.max(1, Math.floor(Number(defDur.max) || 1));
+      this.inventory[i] = stack;
       remaining -= take;
     }
     const added = count - remaining;
@@ -1309,7 +1698,8 @@ export class LocalServer {
     const range = Number(attack.range) || 95;
     const cooldown = Number(attack.cooldownMs) || 420;
     const heldDef = player.heldItemId ? getObjectDef(player.heldItemId) : null;
-    const weaponBonus = heldDef && heldDef.weapon
+    const usable = heldDef ? this._toolUsable(player.heldItemId) : false;
+    const weaponBonus = heldDef && heldDef.weapon && usable
       ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
       : 0;
     const damage = (Number(attack.damage) || 25) + weaponBonus;
@@ -1319,6 +1709,10 @@ export class LocalServer {
     if (distance > range) return;
     this._lastAttackAt = now;
     enemy.health = Math.max(0, (Number(enemy.health) || 0) - damage);
+    if (heldDef && heldDef.weapon && usable) {
+      this._wearTool(player.heldItemId, 1);
+      this._fire('inventoryState', this._snapshot());
+    }
     if (enemy.health <= 0) {
       this.localEnemies.splice(index, 1);
       this._recordEnemyKill(enemy);
@@ -1361,6 +1755,11 @@ export class LocalServer {
     if (drops.length) this.drops.push(...drops);
     // Sayaç: ağaç ve kütük ayrı sayılır (JSON'daki "source" alanı).
     this._creditSource(data.kind, 1);
+    const heldId = this.scene && this.scene.player && this.scene.player.heldItemId;
+    if (heldId) {
+      const heldDef = getObjectDef(heldId);
+      if (heldDef && heldDef.tool && heldDef.tool.action === 'chop') this._wearTool(heldId, 1);
+    }
     this._fire('inventoryState', this._snapshot());
     if (drops.length) this._fire('dropsSpawned', { drops });
     if (data.kind === 'tree') {
@@ -1448,6 +1847,33 @@ export class LocalServer {
       }
       if (total < input.count) return;
     }
+    if (recipe.repair) {
+      const toolId = recipe.output.itemId;
+      const def = getObjectDef(toolId);
+      const dur = def && def.durability;
+      if (!dur || !(Number(dur.max) > 0)) return;
+      const max = Number(dur.max);
+      const target = this.inventory.find((slot) => slot && slot.itemId === toolId
+        && Number(slot.durability === undefined ? max : slot.durability) < max);
+      if (!target) return;
+      const materials = recipe.inputs.filter((input) => input.itemId !== toolId);
+      for (const input of materials) {
+        let total = 0;
+        for (const slot of this.inventory) if (slot && slot.itemId === input.itemId) total += slot.count;
+        if (total < input.count) return;
+      }
+      for (const input of materials) this._remove(input.itemId, input.count);
+      const current = Number(target.durability === undefined ? max : target.durability) || 0;
+      const boost = recipe.repairAmount > 0 ? recipe.repairAmount : Math.ceil(max * 0.35);
+      target.durability = Math.min(max, current + boost);
+      this.craftsMade += 1;
+      this._unlockByTrigger('craft');
+      this._unlockByTrigger('craft_item', (achievement) =>
+        !achievement.itemId || achievement.itemId === toolId);
+      this._grantXp('craft');
+      this._fire('inventoryState', this._snapshot());
+      return;
+    }
     const removed = [];
     for (const input of recipe.inputs) {
       const got = this._remove(input.itemId, input.count);
@@ -1473,7 +1899,11 @@ export class LocalServer {
     }
     // _add zaten inventoryState yayinlar.
     this.craftsMade += 1;
+    const outputId = recipe.output && recipe.output.itemId;
+    if (outputId) this.craftedItems[outputId] = (this.craftedItems[outputId] || 0) + 1;
     this._unlockByTrigger('craft');
+    this._unlockByTrigger('craft_item', (achievement) =>
+      !achievement.itemId || achievement.itemId === outputId);
     this._grantXp('craft');
   }
 

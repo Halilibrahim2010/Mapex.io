@@ -33,6 +33,7 @@ export class CraftingView {
     this.searchTextObj = null;
     this.searchBounds = null;
     this.panelBounds = null;
+    this.titleText = null;
     this.resultIcon = null;
     this.resultText = null;
     this.craftButton = null;
@@ -122,20 +123,19 @@ export class CraftingView {
         .setDepth(d)
         .setScrollFactor(0),
     );
-    group.add(
-      this.scene.add
-        .text(left + 14, upperY - upperH / 2 + 21, "Tarifler", {
-          fontFamily: "Monocraft",
-          fontSize: "19px",
-          fontStyle: "bold",
-          color: "#ffe9b0",
-          stroke: "#000000",
-          strokeThickness: 3,
-        })
-        .setOrigin(0, 0.5)
-        .setDepth(d)
-        .setScrollFactor(0),
-    );
+    this.titleText = this.scene.add
+      .text(left + 14, upperY - upperH / 2 + 21, "Tarifler", {
+        fontFamily: "Monocraft",
+        fontSize: "19px",
+        fontStyle: "bold",
+        color: "#ffe9b0",
+        stroke: "#000000",
+        strokeThickness: 3,
+      })
+      .setOrigin(0, 0.5)
+      .setDepth(d)
+      .setScrollFactor(0);
+    group.add(this.titleText);
     group.add(
       this.scene.add
         .rectangle(cx, lowerY, panelW, lowerH, 0x2b2118, 0.97)
@@ -151,7 +151,7 @@ export class CraftingView {
     );
     group.add(
       this.scene.add
-        .text(left + 14, lowerY - lowerH / 2 + 19, "Uretim", {
+        .text(left + 14, lowerY - lowerH / 2 + 19, "Üretim", {
           fontFamily: "Monocraft",
           fontSize: "18px",
           fontStyle: "bold",
@@ -185,26 +185,40 @@ export class CraftingView {
     this.recipeNav = group;
 
     const rowH = 42;
-    // Başlık (21px) + arama kutusu (22px) + liste payı.
-    const listTopGap = 68;
+    // Başlık ve arama kutusu aynı satırda; liste hemen altındaki satırlardan
+    // başlar. Böylece 4 tarif tek sayfaya rahat sığar.
+    const listTopGap = 48;
+    this._listTopGap = listTopGap;
     const maxRows = Math.max(1, Math.floor((upperH - listTopGap - 8) / rowH));
     const pageCount = Math.max(1, Math.ceil(this.recipeList.length / maxRows));
     this.recipePage = Math.max(0, Math.min(pageCount - 1, this.recipePage || 0));
     this.recipePageMaxRows = maxRows;
 
-    // Tarif arama kutusu: tıklanınca odaklanır, klavye girişi MainScene'den gelir.
+    // Tarif arama kutusu: başlığın ("Tarifler") HEMEN SAĞINDA, sayfa
+    // oklarıyla çakışmadan uzanır. Tıklanınca odaklanır, klavye girişi
+    // MainScene'den gelir.
     const panelTop = upperY - upperH / 2;
     const left = cx - panelW / 2;
-    const searchW = Math.max(40, panelW - 28);
-    const searchY = panelTop + 45;
+    const panelRight = cx + panelW / 2;
+    const titleLeft = left + 14;
+    // Başlığın gerçek genişliği ölçülür: sabit tahmin, dar panellerde arama
+    // kutusunun "Tarifler" yazısının üstüne binmesine yol açıyordu.
+    const measuredTitle = this.titleText && Number(this.titleText.width);
+    const titleWidth = Math.max(70, Number.isFinite(measuredTitle) ? measuredTitle : 0) + 10;
+    const navLeft = panelRight - 74;
+    const searchLeft = titleLeft + titleWidth + 8;
+    const searchRight = Math.max(searchLeft + 40, navLeft - 8);
+    const searchW = Math.max(36, Math.min(panelW - titleWidth - 30, searchRight - searchLeft));
+    const searchX = searchLeft + searchW / 2;
+    const searchY = panelTop + 21;
     const searchBg = this.scene.add
-      .rectangle(cx, searchY, searchW, 22, 0x1a120b)
+      .rectangle(searchX, searchY, searchW, 24, 0x1a120b)
       .setDepth(d)
       .setScrollFactor(0)
       .setInteractive();
     group.add(searchBg);
     const searchTextObj = this.scene.add
-      .text(left + 20, searchY, '', {
+      .text(searchLeft + 8, searchY, '', {
         fontFamily: 'Monocraft',
         fontSize: '12px',
         color: '#8a846b',
@@ -220,7 +234,11 @@ export class CraftingView {
     this.searchBg = searchBg;
     this.searchBox = searchBg;
     this.searchTextObj = searchTextObj;
-    this.searchBounds = { x: cx, y: searchY, w: searchW, h: 22 };
+    this.searchBounds = {
+      x: searchX, y: searchY, w: searchW, h: 24,
+      left: searchLeft, right: searchLeft + searchW,
+      top: searchY - 12, bottom: searchY + 12
+    };
     this._updateSearchDisplay();
 
     // Sayfa gezinme düğmeleri (tarif listesi uzunsa): ‹ sayfa/toplam ›
@@ -356,6 +374,22 @@ export class CraftingView {
     this._renderRecipeRows();
   }
 
+  // Üretilebilir tarif koyu yeşil-zeytin, üretilemeyen koyu kırmızı zeminle
+  // gösterilir; böylece hangi eşyanın şu an üretilebilir olduğu uzaktan belli olur.
+  _rowColor(recipe, craftable, hover = false) {
+    if (recipe && recipe.id === this.selectedRecipeId) {
+      return craftable ? 0x435d2d : 0x5e2424;
+    }
+    if (craftable) return hover ? 0x344828 : 0x2a3b20;
+    return hover ? 0x5c2424 : 0x4a1c1c;
+  }
+
+  _rowColorFor(recipeId, hover = false) {
+    const recipe = this.recipeList.find((entry) => entry && entry.id === recipeId) || null;
+    const craftable = recipe ? this._hasIngredients(recipe) : false;
+    return this._rowColor(recipe, craftable, hover);
+  }
+
   _renderRecipeRows() {
     const layout = this._recipeLayout;
     if (!layout) return;
@@ -367,7 +401,7 @@ export class CraftingView {
     this._recipeRowObjects = [];
     this.recipeRows = [];
 
-    const listTop = upperY - upperH / 2 + 68;
+    const listTop = upperY - upperH / 2 + (this._listTopGap || 48);
     const rowH = 42;
     const left = cx - panelW / 2;
     const maxRows = this._recipeNav ? this._recipeNav.maxRows : 4;
@@ -401,7 +435,7 @@ export class CraftingView {
       const y = listTop + i * rowH + rowH / 2;
       const craftable = this._hasIngredients(recipe);
       const bg = this.scene.add
-        .rectangle(cx, y, panelW - 16, rowH - 5, 0x241a10)
+        .rectangle(cx, y, panelW - 16, rowH - 5, this._rowColor(recipe, craftable))
         .setDepth(d)
         .setScrollFactor(0)
         .setInteractive();
@@ -452,13 +486,17 @@ export class CraftingView {
       this._fitTextWidth(sub, maxTextW);
       group.add(sub);
       bg.on("pointerover", () => {
-        if (recipe.id !== this.selectedRecipeId) bg.setFillStyle(0x3a2c1c);
+        if (recipe.id !== this.selectedRecipeId) {
+          bg.setFillStyle(this._rowColor(recipe, this._hasIngredients(recipe), true));
+        }
       });
       bg.on("pointerout", () => {
-        if (recipe.id !== this.selectedRecipeId) bg.setFillStyle(0x241a10);
+        if (recipe.id !== this.selectedRecipeId) {
+          bg.setFillStyle(this._rowColor(recipe, this._hasIngredients(recipe)));
+        }
       });
       bg.on("pointerdown", () => this.selectRecipe(recipe.id));
-      this.recipeRows.push({ bg, recipeId: recipe.id });
+      this.recipeRows.push({ bg, recipeId: recipe.id, craftable });
       this._recipeRowObjects.push(bg, icon, label, sub);
     });
   }
@@ -553,7 +591,7 @@ export class CraftingView {
       .setInteractive();
     group.add(this.craftButton);
     this.craftButtonText = this.scene.add
-      .text(cx, btnY, "URET", {
+      .text(cx, btnY, "Üret", {
         fontFamily: "Monocraft",
         fontSize: "17px",
         fontStyle: "bold",
@@ -606,8 +644,10 @@ export class CraftingView {
       }
     });
     for (const row of this.recipeRows) {
-      if (row.bg)
-        row.bg.setFillStyle(row.recipeId === recipeId ? 0x435d2d : 0x241a10);
+      if (row.bg) {
+        const recipeRow = this.recipeList.find((entry) => entry && entry.id === row.recipeId) || null;
+        row.bg.setFillStyle(this._rowColor(recipeRow, this._hasIngredients(recipeRow)));
+      }
     }
     if (this.infoText)
       this.infoText.setText(missing ? "Envanterde yeterli malzeme yok" : "");
@@ -695,17 +735,17 @@ export class CraftingView {
       const anyInput = this.slots.some(Boolean);
       this.resultText.setScale(1);
       this.resultText.setText(
-        anyInput ? "Tarif bulunamadi" : "Malzeme koy veya tarif sec",
+        anyInput ? "Tarif bulunamadı" : "Malzeme koy veya tarif seç",
       );
       this._fitTextWidth(this.resultText, this._resultMaxWidth || 160);
       this.craftButton.setFillStyle(0x434638);
       this.craftButtonText.setColor("#ddd8b7");
     }
     for (const row of this.recipeRows) {
-      if (row.bg)
-        row.bg.setFillStyle(
-          row.recipeId === this.selectedRecipeId ? 0x435d2d : 0x241a10,
-        );
+      if (row.bg) {
+        const recipeRow = this.recipeList.find((entry) => entry && entry.id === row.recipeId) || null;
+        row.bg.setFillStyle(this._rowColor(recipeRow, this._hasIngredients(recipeRow)));
+      }
     }
   }
 
@@ -719,7 +759,7 @@ export class CraftingView {
     }
     if (!matched) {
       if (this.infoText)
-        this.infoText.setText("Once gecerli bir tarif olustur");
+        this.infoText.setText("Önce geçerli bir tarif oluştur");
       return;
     }
     if (this.infoText) this.infoText.setText("");

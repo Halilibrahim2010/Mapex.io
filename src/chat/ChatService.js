@@ -122,7 +122,7 @@ export class ChatService {
 
     const privateMessage = this.resolvePrivateMessage(value);
     if (privateMessage) {
-      if (!privateMessage.target) return { error: `"${privateMessage.name}" adli oyuncu bulunamadi.` };
+      if (!privateMessage.target) return { error: `"${privateMessage.name}" adlı oyuncu bulunamadı.` };
       if (!privateMessage.body) return { error: 'Ozel mesaj metni bos olamaz.' };
       this.network.emit('chatSend', {
         kind: CHAT_KIND.PRIVATE, to: privateMessage.target, text: privateMessage.body

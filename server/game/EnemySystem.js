@@ -8,6 +8,7 @@
 //  - Viewport dışında kalınca / ömür dolunca doğal despawn
 const GameData = require('./GameData');
 const { WorldCollision } = require('./WorldCollision');
+const { bloodMoonPressure, DEFAULT_DAY_LENGTH_MS } = require('../../shared/timeRules.js');
 
 const TWO_PI = Math.PI * 2;
 const BLOOD_MOON_RATE_MULT = 1.5;
@@ -146,7 +147,13 @@ class EnemySystem {
     this.groupSeq = 0;
     this.lastServerTime = 0;
     this.bloodMoon = false;
+    this.bloodMoonPressure = 0;
+    this.bloodMoonRateMult = BLOOD_MOON_RATE_MULT;
+    this.bloodMoonMaxAliveMult = BLOOD_MOON_MAX_ALIVE_MULT;
     this.dirCache = { rays: 0, dirs: [] };
+    // Harabe bekçileri: harabe noktası başına durum + yakındaki nokta önbelleği.
+    this.ruinState = new Map();
+    this.ruinSiteCache = new Map();
     // Dusmanlar suyu ve tum nesne hitbox'larini oyuncuyla ayni sekilde engel gorur.
     this.worldCollision = new WorldCollision();
     // Hasar sonrasi konum/can kaliciligi icin dis kanca (SocketHandlers baglar).
@@ -290,6 +297,103 @@ class EnemySystem {
     };
   }
 
+  // Harabeleri koruyan ekstra yaratıklar: oyuncu bir harabeye yaklaşınca
+  // (diğer doğal doğumlardan bağımsız, gündüz/gece) harabenin çevresinde
+  // bekçiler belirir. Oyuncu uzaklaşınca sessizce dağılırlar; öldürülürlerse
+  // aynı harabede kısa bir yeniden doğuş bekleme süresi uygulanır.
+  updateRuinGuardians(playersArr, now) {
+    const collision = this.worldCollision;
+    if (!collision || typeof collision.ruinsNear !== 'function') return;
+    const guardianName = GameData.enemyNames().find((name) => {
+      const def = GameData.enemyDef(name);
+      return def && def.spawn && def.spawn.ruinGuardian;
+    });
+    if (!guardianName) return;
+    const config = GameData.enemyDef(guardianName);
+    const spawnCfg = config.spawn || {};
+    const guardianCount = Math.max(1, Math.floor(Number(spawnCfg.guardianCount) || 2));
+    const detectRange = Math.max(300, Number(spawnCfg.guardianDetectRange) || 680);
+    const worldSize = collision.worldSize || 512;
+    const activeSites = new Map();
+    for (const player of playersArr) {
+      if (player.health !== undefined && player.health <= 0) continue;
+      const px = Number(player.x) || 0;
+      const py = Number(player.y) || 0;
+      const key = `${Math.floor(px / worldSize)},${Math.floor(py / worldSize)}`;
+      let cached = this.ruinSiteCache.get(key);
+      if (!cached || now - cached.at > 4000) {
+        cached = { at: now, sites: collision.ruinsNear(px, py, 2) };
+        this.ruinSiteCache.set(key, cached);
+        if (this.ruinSiteCache.size > 48) {
+          const oldest = this.ruinSiteCache.keys().next().value;
+          this.ruinSiteCache.delete(oldest);
+        }
+      }
+      for (const site of cached.sites) {
+        if (activeSites.has(site.id)) continue;
+        const dist = Math.hypot(site.x - px, site.y - py);
+        activeSites.set(site.id, { site, near: dist <= detectRange });
+      }
+    }
+
+    // Uzaktaki harabelerin bekçilerini sessizce kaldır.
+    for (const [siteId, state] of Array.from(this.ruinState.entries())) {
+      if (activeSites.has(siteId)) continue;
+      const alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
+      if (alive.length) {
+        for (const enemy of alive) this.enemies.delete(enemy.id);
+      }
+      this.ruinState.delete(siteId);
+    }
+
+    for (const [siteId, entry] of activeSites.entries()) {
+      const { site, near } = entry;
+      let alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
+      let state = this.ruinState.get(siteId);
+      if (!state) {
+        state = { nextAt: 0, hadAlive: false };
+        this.ruinState.set(siteId, state);
+      }
+      if (!near) {
+        if (alive.length) {
+          for (const enemy of alive) this.enemies.delete(enemy.id);
+        }
+        state.hadAlive = false;
+        continue;
+      }
+      if (alive.length) {
+        state.hadAlive = true;
+        continue;
+      }
+      // Önceki bekçiler öldürüldüyse yeniden doğuş bekleme süresi uygula.
+      if (state.hadAlive && state.nextAt <= now) {
+        state.nextAt = now + 90000;
+        state.hadAlive = false;
+        continue;
+      }
+      if (now < state.nextAt) continue;
+      for (let i = 0; i < guardianCount; i++) {
+        const angle = (i / guardianCount) * TWO_PI + 0.55;
+        let gx = site.x + Math.cos(angle) * (84 + i * 20);
+        let gy = site.y + Math.sin(angle) * (72 + i * 16);
+        if (collision.isWaterAt(gx, gy)) {
+          gx = site.x;
+          gy = site.y + 70;
+        }
+        const enemy = this.createEnemy(guardianName, config, gx, gy, now, {
+          manual: true,
+          ruinId: siteId
+        });
+        enemy.ruinId = siteId;
+        enemy.homeX = site.x;
+        enemy.homeY = site.y;
+        this.enemies.set(enemy.id, enemy);
+        alive.push(enemy);
+      }
+      state.hadAlive = alive.length > 0;
+    }
+  }
+
   updateSpawning(playersArr, dtSec, now) {
     const alivePlayers = playersArr.filter(
       (p) => p.health === undefined || p.health > 0
@@ -299,6 +403,10 @@ class EnemySystem {
     for (const name of GameData.enemyNames()) {
       const config = GameData.enemyDef(name);
       if (!config || !config.spawn) continue;
+      if (config.spawn.ruinGuardian) {
+        this.spawnAcc.set(name, 0);
+        continue;
+      }
       if (!this.isWindowActive(name)) {
         this.spawnAcc.set(name, 0);
         continue;
@@ -306,12 +414,12 @@ class EnemySystem {
       const spawn = config.spawn;
       const bloodMoon = Boolean(this.bloodMoon);
       const rate = Math.max(0, Number(spawn.ratePerSecond) || 0)
-        * (bloodMoon ? BLOOD_MOON_RATE_MULT : 1);
+        * (bloodMoon ? (this.bloodMoonRateMult || BLOOD_MOON_RATE_MULT) : 1);
       if (rate <= 0) continue;
 
       const baseMaxAlive = Math.max(1, Number(spawn.maxAlive) || 1);
       const maxAlive = bloodMoon
-        ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT))
+        ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * (this.bloodMoonMaxAliveMult || BLOOD_MOON_MAX_ALIVE_MULT)))
         : baseMaxAlive;
       let acc = (this.spawnAcc.get(name) || 0) + rate * dtSec;
       if (this.countAlive(name) >= maxAlive) {
@@ -338,8 +446,9 @@ class EnemySystem {
     for (const name of GameData.enemyNames()) {
       const config = GameData.enemyDef(name);
       if (!config || !config.spawn) continue;
+      if (config.spawn.ruinGuardian) continue;
       const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
-      const target = Math.max(1, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT));
+      const target = Math.max(1, Math.ceil(baseMaxAlive * (this.bloodMoonMaxAliveMult || BLOOD_MOON_MAX_ALIVE_MULT)));
       let guard = 0;
       while (this.countAlive(name) < target && guard++ < target + 6) {
         const spawned = this.spawnForConfig(name, config, playersArr, now);
@@ -401,7 +510,7 @@ class EnemySystem {
     const alive = this.countAlive(name);
     const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
     const maxAlive = this.bloodMoon
-      ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * BLOOD_MOON_MAX_ALIVE_MULT))
+      ? Math.max(baseMaxAlive, Math.ceil(baseMaxAlive * (this.bloodMoonMaxAliveMult || BLOOD_MOON_MAX_ALIVE_MULT)))
       : baseMaxAlive;
     const capacity = Math.max(0, maxAlive - alive);
     // Sürü küçük parçalara bölünmesin: kalan yer en küçük sürü boyundan azsa
@@ -623,9 +732,28 @@ class EnemySystem {
     const bloodMoon = Boolean(clockState && clockState.bloodMoon);
     const wasBloodMoon = this.bloodMoon;
     this.bloodMoon = bloodMoon;
+    const weatherType = (clockState && clockState.weather && clockState.weather.type) || 'clear';
+    const weatherEffects = (GameData.weatherDefs() && GameData.weatherDefs().effects) || {};
+    const weatherEffect = weatherEffects[weatherType] || {};
+    this.weatherDetectionMult = Number(weatherEffect.enemyDetectionMultiplier) > 0
+      ? Number(weatherEffect.enemyDetectionMultiplier) : 1;
+    // Kanlı ay gecesi ilerledikçe baskı artar: doğum hızı ve canlı sınırı
+    // kademeli yükselir (uçurum değil, gece boyunca tırmanan bir gerilim).
+    const pressure = bloodMoon
+      ? bloodMoonPressure(
+        Number.isFinite(Number(clockState && clockState.serverNow))
+          ? Number(clockState.serverNow) : now,
+        Number(clockState && clockState.dayLength) > 0
+          ? Number(clockState.dayLength) : DEFAULT_DAY_LENGTH_MS
+      )
+      : 0;
+    this.bloodMoonPressure = pressure;
+    this.bloodMoonRateMult = BLOOD_MOON_RATE_MULT + pressure * 0.9;
+    this.bloodMoonMaxAliveMult = BLOOD_MOON_MAX_ALIVE_MULT + pressure * 0.6;
     this.updateWindowState(minutes, bloodMoon);
     if (dt > 0) {
       if (bloodMoon && !wasBloodMoon) this.triggerBloodMoonBurst(playersArr, now);
+      this.updateRuinGuardians(playersArr, now);
       this.updateSpawning(playersArr, dt, now);
       this.updatePackTargets(now);
       this.updateEnemies(io, playersArr, dt, now);
@@ -702,7 +830,7 @@ class EnemySystem {
       const steering = ai.steering || {};
       const attackCfg = config.attack || {};
       const style = ai.style || 'stalker';
-      const detection = Number(ai.detectionRange) || 500;
+      const detection = (Number(ai.detectionRange) || 500) * (this.weatherDetectionMult || 1);
 
       enemy.leaving = !enemy.manual && !this.isWindowActive(enemy.name);
 
@@ -1457,7 +1585,7 @@ class EnemySystem {
     const cooldown = Number(attack.cooldownMs) || 420;
     // Elde tutulan silah (hotbar) ek hasar verir (world.json -> weapon).
     const heldDef = player.heldItem ? GameData.def(player.heldItem) : null;
-    const weaponBonus = heldDef && heldDef.weapon
+    const weaponBonus = heldDef && heldDef.weapon && !player.heldBroken
       ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
       : 0;
     const damage = (Number(attack.damage) || 25) + weaponBonus;

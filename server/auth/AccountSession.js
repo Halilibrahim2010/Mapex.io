@@ -34,6 +34,7 @@ class AccountSession extends UserSession {
     this._loaded = false;
     this.playerState = props.playerState || null;
     this.achievements = Array.isArray(props.achievements) ? props.achievements.slice() : [];
+    this.tutorialSeen = Boolean(props.tutorialSeen);
   }
 
   get isGuest() { return false; }
@@ -67,6 +68,9 @@ class AccountSession extends UserSession {
     }
     if (this.provider.player && this.provider.player.readAchievements) {
       this.achievements = (await this.provider.player.readAchievements(this.userId)) || [];
+    }
+    if (this.provider.player && this.provider.player.readTutorialSeen) {
+      this.tutorialSeen = Boolean(await this.provider.player.readTutorialSeen(this.userId));
     }
     this._loaded = true;
     return this.snapshot();
@@ -192,6 +196,15 @@ class AccountSession extends UserSession {
     };
     if (this.provider && this.provider.player && this.provider.player.savePlayerState) {
       return this.provider.player.savePlayerState(this.userId, this.playerState);
+    }
+    return true;
+  }
+
+  // İlk giriş eğitimi bir kez gösterildikten sonra hesapta kalıcı işaretlenir.
+  async markTutorialSeen() {
+    this.tutorialSeen = true;
+    if (this.provider && this.provider.player && this.provider.player.saveTutorialSeen) {
+      return this.provider.player.saveTutorialSeen(this.userId, true);
     }
     return true;
   }

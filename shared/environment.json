@@ -67,6 +67,20 @@
     "sound": {
       "gain": 0.14,
       "lowpassHz": 1500
+    },
+    "effects": {
+      "rain": {
+        "rareFishWeightMultiplier": 1.45,
+        "enemyDetectionMultiplier": 0.82,
+        "campfireHealMultiplier": 0.6,
+        "label": "Yağmur: nadir balık şansı artar, yaratıklar daha zor fark eder, kamp ateşi zayıflar."
+      },
+      "clear": {
+        "rareFishWeightMultiplier": 1,
+        "enemyDetectionMultiplier": 1,
+        "campfireHealMultiplier": 1,
+        "label": "Açık hava"
+      }
     }
   }
 }

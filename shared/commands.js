@@ -161,7 +161,7 @@ const SPECS = {
       client: '/stats [isim]',
       server: '/stats <isim>'
     },
-    desc: 'Oyuncunun toplama istatistiklerini ve basarim sayisini gosterir.'
+    desc: 'Oyuncunun toplama istatistiklerini ve başarım sayısını gösterir.'
   },
   achievements: {
     contexts: ['client', 'server'],
@@ -169,7 +169,7 @@ const SPECS = {
       client: '/achievements',
       server: '/achievements <isim>'
     },
-    desc: 'Basarimlari ve acilip acilmadigini listeler.'
+    desc: 'Başarımları ve açılıp açılmadığını listeler.'
   },
   roll: {
     contexts: ['client', 'server'],

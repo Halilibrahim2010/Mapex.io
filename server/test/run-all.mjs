@@ -33,7 +33,12 @@ const UNIT_TESTS = [
   'chat.test.mjs',
   'pickup-feedback.test.mjs',
   'ui-layout.test.mjs',
-  'inventory-controls.test.mjs'
+  'inventory-controls.test.mjs',
+  'tutorial.test.mjs',
+'accounts-file.test.mjs',
+    'trade.test.mjs',
+  'trade-panel.test.mjs',
+  'world-content.test.mjs'
 ];
 
 const E2E_TESTS = [
@@ -45,6 +50,7 @@ const E2E_TESTS = [
   'e2e-auth.mjs',
   'e2e-commands.mjs',
   'e2e-gameplay.mjs',
+  'e2e-trade.mjs',
   'http-assets.mjs',
   'auth-http.mjs'
 ];
@@ -96,13 +102,16 @@ function waitForServer(url, timeoutMs = 8000) {
   });
 }
 
-async function startServer(port, adminFile) {
+async function startServer(port, adminFile, worldStateFile, accountFile) {
   const child = spawn(process.execPath, [path.join(serverDir, 'server.js')], {
     cwd: serverDir,
     env: {
       ...process.env,
       PORT: String(port),
       MAPEX_ADMIN_FILE: adminFile,
+      MAPEX_WORLD_FILE: worldStateFile,
+      MAPEX_ACCOUNT_FILE: accountFile,
+      MAPEX_ACCOUNT_FILE: accountFile,
       MAPEX_ALLOW_TEST_HOOKS: '1'
     },
     stdio: ['pipe', 'pipe', 'pipe']
@@ -142,18 +151,23 @@ async function main() {
     console.log('\n== Uçtan uca testler (izole sunucu) ==');
     const port = await getFreePort();
     const adminFile = path.join(os.tmpdir(), `mapex-runner-admin-${process.pid}.json`);
+    const worldStateFile = path.join(os.tmpdir(), `mapex-runner-world-${process.pid}.json`);
+    const accountFile = path.join(os.tmpdir(), `mapex-runner-accounts-${process.pid}.json`);
+    try { fs.unlinkSync(worldStateFile); } catch (error) { /* yoksay */ }
+    try { fs.unlinkSync(accountFile); } catch (error) { /* yoksay */ }
     const sourceAdmin = path.join(root, 'shared', 'adminSettings.json');
     let initialAdmin = { admins: [], blocked: [] };
     try {
       initialAdmin = JSON.parse(fs.readFileSync(sourceAdmin, 'utf8'));
     } catch (error) { /* varsayılan */ }
     fs.writeFileSync(adminFile, JSON.stringify(initialAdmin, null, 2) + '\n');
-    const server = await startServer(port, adminFile);
+    const server = await startServer(port, adminFile, worldStateFile, accountFile);
     const env = {
       ...envBase,
       SERVER_URL: server.url,
       BASE_URL: server.url,
       MAPEX_ADMIN_FILE: adminFile,
+      MAPEX_WORLD_FILE: worldStateFile,
       MAPEX_ALLOW_TEST_HOOKS: '1'
     };
     try {
@@ -169,6 +183,8 @@ async function main() {
     } finally {
       try { server.child.kill(); } catch (error) { /* yoksay */ }
       try { fs.unlinkSync(adminFile); } catch (error) { /* yoksay */ }
+      try { fs.unlinkSync(worldStateFile); } catch (error) { /* yoksay */ }
+      try { fs.unlinkSync(accountFile); } catch (error) { /* yoksay */ }
     }
   }
 

@@ -14,7 +14,11 @@ export class Inventory {
     if (Array.isArray(slots)) {
       for (let i = 0; i < Math.min(slots.length, this.maxSlots); i++) {
         const slot = slots[i];
-        if (slot && slot.itemId && slot.count > 0) next[i] = { itemId: slot.itemId, count: slot.count };
+        if (slot && slot.itemId && slot.count > 0) {
+          const entry = { itemId: slot.itemId, count: slot.count };
+          if (slot.durability !== undefined) entry.durability = Number(slot.durability) || 0;
+          next[i] = entry;
+        }
       }
     }
     this.slots = next;

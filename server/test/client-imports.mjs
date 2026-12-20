@@ -46,6 +46,7 @@ const modules = [
   'src/ui/HelpPanel.js',
   'src/ui/ChestPanel.js',
   'src/ui/ShopPanel.js',
+  'src/ui/TradePanel.js',
   'src/ui/Minimap.js',
   'src/network/LocalServer.js',
   'src/systems/MenuBackdrop.js',

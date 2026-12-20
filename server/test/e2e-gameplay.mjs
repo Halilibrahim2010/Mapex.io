@@ -12,6 +12,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = 12191;
 const URL = `http://localhost:${PORT}`;
 const ADMIN_FILE = path.join(os.tmpdir(), `mapex-e2e-admin-${process.pid}.json`);
+const WORLD_FILE = path.join(os.tmpdir(), `mapex-e2e-world-${process.pid}.json`);
+const ACCOUNT_FILE = path.join(os.tmpdir(), `mapex-e2e-accounts-${process.pid}.json`);
+try { fs.unlinkSync(ACCOUNT_FILE); } catch (error) { /* yoksay */ }
+try { fs.unlinkSync(WORLD_FILE); } catch (error) { /* yoksay */ }
 fs.writeFileSync(ADMIN_FILE, JSON.stringify({ admins: ['Ahmet'], blocked: [] }));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -44,7 +48,7 @@ function total(state, itemId) {
 
 async function main() {
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, PORT: String(PORT), MAPEX_ADMIN_FILE: ADMIN_FILE },
+    env: { ...process.env, PORT: String(PORT), MAPEX_ADMIN_FILE: ADMIN_FILE, MAPEX_WORLD_FILE: WORLD_FILE, MAPEX_ACCOUNT_FILE: ACCOUNT_FILE },
     stdio: ['pipe', 'pipe', 'pipe']
   });
   let output = '';
@@ -76,32 +80,56 @@ async function main() {
     lastEconomy && Number(lastEconomy.gold) === Number(beforeGold) + 20,
     `${beforeGold} -> ${lastEconomy && lastEconomy.gold}`);
 
-  // --- 2a2. Dükkan: altınla eşya satın alma --------------------------------
+  // --- 2a2. Dükkan: altınla eşya satın alma (kazık fiyatlar) ---------------
   const goldBeforeShop = ahmet.events.sessionState[ahmet.events.sessionState.length - 1]?.economy?.gold || 0;
   ahmet.events.shopResult.length = 0;
-  ahmet.socket.emit('shopBuy', { id: 'stone_bundle' });
+  ahmet.socket.emit('shopBuy', { id: 'berry_bundle' });
   await sleep(350);
   const shopOk = ahmet.events.shopResult[0];
-  check('dükkandan taş paketi satın alındı',
-    Boolean(shopOk && shopOk.ok && shopOk.itemId === 'stone' && shopOk.count === 5),
+  check('dükkandan çilek paketi satın alındı',
+    Boolean(shopOk && shopOk.ok && shopOk.itemId === 'berry' && shopOk.count === 3),
     JSON.stringify(shopOk));
   const goldAfterShop = ahmet.events.sessionState[ahmet.events.sessionState.length - 1]?.economy?.gold;
-  check('dükkan altını fiyat kadar düştü (10)',
-    Number(goldAfterShop) === Number(goldBeforeShop) - 10,
+  check('dükkan altını fiyat kadar düştü (18)',
+    Number(goldAfterShop) === Number(goldBeforeShop) - 18,
     `${goldBeforeShop} -> ${goldAfterShop}`);
-  // Satış: envanterdeki 1 taşı 2 altına sat.
+  // Satış: envanterdeki 1 çileği 1 altına sat (kazık satış fiyatı).
   ahmet.events.shopResult.length = 0;
   const goldBeforeSell = ahmet.events.sessionState[ahmet.events.sessionState.length - 1]?.economy?.gold || 0;
-  ahmet.socket.emit('shopSell', { itemId: 'stone', count: 1 });
+  ahmet.socket.emit('shopSell', { itemId: 'berry', count: 1 });
   await sleep(350);
   const sold = ahmet.events.shopResult[0];
-  check('dükkana 1 taş satıldı (2 altın)',
-    Boolean(sold && sold.ok && sold.action === 'sell' && sold.itemId === 'stone'
-      && sold.goldEarned === 2), JSON.stringify(sold));
+  check('dükkana 1 çilek satıldı (1 altın)',
+    Boolean(sold && sold.ok && sold.action === 'sell' && sold.itemId === 'berry'
+      && sold.goldEarned === 1), JSON.stringify(sold));
   const goldAfterSell = ahmet.events.sessionState[ahmet.events.sessionState.length - 1]?.economy?.gold;
-  check('satış altını 2 arttırdı',
-    Number(goldAfterSell) === Number(goldBeforeSell) + 2,
+  check('satış altını 1 arttırdı',
+    Number(goldAfterSell) === Number(goldBeforeSell) + 1,
     `${goldBeforeSell} -> ${goldAfterSell}`);
+
+  // --- 2a3. Sunucu yetkili envanter taşıma (lift/place/cursor) -------------
+  await sleep(200);
+  ahmet.socket.emit('chatSend', { kind: 'chat', text: '/give Ahmet wood 3' });
+  await sleep(350);
+  const moveInv = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  const moveIndex = (moveInv?.slots || []).findIndex((s) => s && s.itemId === 'wood');
+  check('taşıma testi için odun slottan bulundu', moveIndex >= 0, moveIndex);
+  ahmet.events.inventoryState.length = 0;
+  if (moveIndex >= 0) ahmet.socket.emit('inventoryLift', { index: moveIndex, half: false });
+  await sleep(300);
+  const lifted = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  check('envanter lift: yığın sunucu imlecine geçti',
+    Boolean(lifted && lifted.cursor && lifted.cursor.itemId === 'wood' && lifted.cursor.count === 3
+      && total(lifted, 'wood') === 0), JSON.stringify(lifted && { cursor: lifted.cursor, wood: total(lifted, 'wood') }));
+  const targetIndex = (lifted?.slots || []).findIndex((s) => !s);
+  ahmet.events.inventoryState.length = 0;
+  ahmet.socket.emit('inventoryPlace', { index: targetIndex, one: false });
+  await sleep(300);
+  const placedMove = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  check('envanter place: yığın hedef slota bırakıldı, imleç boşaldı',
+    Boolean(placedMove && placedMove.cursor === null && total(placedMove, 'wood') === 3
+      && placedMove.slots[targetIndex] && placedMove.slots[targetIndex].itemId === 'wood'),
+    JSON.stringify(placedMove && { cursor: placedMove.cursor, wood: total(placedMove, 'wood') }));
   ahmet.events.shopResult.length = 0;
   ahmet.socket.emit('shopSell', { itemId: 'olmayan_esya', count: 1 });
   await sleep(250);
@@ -170,6 +198,8 @@ async function main() {
   await sleep(250);
   ahmet.socket.emit('chatSend', { kind: 'chat', text: '/give Ahmet berry 2' });
   await sleep(350);
+  const invBeforeEat = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  const berryBeforeEat = total(invBeforeEat, 'berry');
   ahmet.socket.emit('chatSend', { kind: 'chat', text: '/hp Ahmet 40' });
   await sleep(350);
   ahmet.events.playerHealthUpdate.length = 0;
@@ -180,8 +210,9 @@ async function main() {
   const invAfterEat = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
   const healUpdate = ahmet.events.playerHealthUpdate[ahmet.events.playerHealthUpdate.length - 1];
   const consumed = ahmet.events.itemConsumed[0];
-  check('çilek yendi ve envanterden düştü (2 -> 1)',
-    total(invAfterEat, 'berry') === 1, total(invAfterEat, 'berry'));
+  check('çilek yendi ve envanterden düştü',
+    total(invAfterEat, 'berry') === berryBeforeEat - 1,
+    `${berryBeforeEat} -> ${total(invAfterEat, 'berry')}`);
   check('çilek canı 15 yeniledi (40 -> 55)',
     Boolean(consumed) && healUpdate && healUpdate.health === 55, JSON.stringify(healUpdate));
   check('itemConsumed enerji kazancı bildirdi',
@@ -206,6 +237,7 @@ async function main() {
     Boolean(chestOpened) && chestOpened.capacity === 15 && Array.isArray(chestOpened.slots),
     JSON.stringify(chestOpened && chestOpened.capacity));
   const invWood = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  const woodBeforeChest = total(invWood, 'wood');
   const woodSlotIndex = (invWood?.slots || []).findIndex((s) => s && s.itemId === 'wood');
   check('sandığa taşınacak odun envanterde bulundu', woodSlotIndex >= 0, woodSlotIndex);
   if (placedChest && woodSlotIndex >= 0) {
@@ -225,7 +257,7 @@ async function main() {
   const invAfterTake = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
   const chestAfterTake = ahmet.events.chestState[ahmet.events.chestState.length - 1];
   check('odun sandıktan geri alındı',
-    total(invAfterTake, 'wood') === 2
+    total(invAfterTake, 'wood') === woodBeforeChest
       && (chestAfterTake?.slots || []).every((s) => !s || s.itemId !== 'wood'),
     total(invAfterTake, 'wood'));
 
@@ -312,6 +344,8 @@ async function main() {
   mehmet.socket.close();
   child.kill('SIGTERM');
   try { fs.unlinkSync(ADMIN_FILE); } catch (error) { /* yoksay */ }
+  try { fs.unlinkSync(WORLD_FILE); } catch (error) { /* yoksay */ }
+  try { fs.unlinkSync(ACCOUNT_FILE); } catch (error) { /* yoksay */ }
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} oyun mekaniği e2e kontrolü geçti`);
   if (failed.length) {

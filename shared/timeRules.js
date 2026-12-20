@@ -36,6 +36,18 @@
     return dayInfoAt(absoluteMs, dayLengthMs).bloodMoon;
   }
 
+  // Kanlı ay gecesi ilerledikçe artan baskı (0..1). Gece 19:00'da başlar,
+  // 05:00'te biter; gece dışında veya kanlı ay olmayan günlerde 0 döner.
+  function bloodMoonPressure(absoluteMs, dayLengthMs) {
+    const info = dayInfoAt(absoluteMs, dayLengthMs);
+    if (!info.bloodMoon) return 0;
+    const elapsedHours = info.hour >= BLOOD_MOON_NIGHT_START_HOUR
+      ? info.hour - BLOOD_MOON_NIGHT_START_HOUR
+      : (24 - BLOOD_MOON_NIGHT_START_HOUR) + info.hour;
+    const span = (24 - BLOOD_MOON_NIGHT_START_HOUR) + BLOOD_MOON_NIGHT_END_HOUR;
+    return Math.max(0, Math.min(1, elapsedHours / Math.max(0.001, span)));
+  }
+
   function hash01(index, salt, seed) {
     let h = (Math.imul(index | 0, 374761393) + Math.imul(salt | 0, 668265263)
       + Math.imul(seed | 0, 2246822519)) >>> 0;
@@ -105,6 +117,7 @@
     BLOOD_MOON_EVERY_DAYS,
     dayInfoAt,
     isBloodMoonAt,
+    bloodMoonPressure,
     WeatherTimeline
   };
 });

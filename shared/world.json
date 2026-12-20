@@ -194,7 +194,7 @@
           "h": 12,
           "w": 26
         },
-        "depth": 30,
+        "depth": 3005,
         "groundOffset": 8,
         "scale": 3,
         "textures": [
@@ -241,8 +241,9 @@
           },
           "sprite": {
             "box": {
-              "h": 16,
-              "w": 60
+              "h": 22,
+              "w": 132,
+              "top": 2
             }
           },
           "texture": "assets/Objects/Decor/Log3.png"
@@ -436,6 +437,12 @@
       "stackLabel": "Tahta Kılıç",
       "weapon": {
         "damageBonus": 8
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 90,
+        "repairItem": "wood",
+        "repairAmount": 25
       }
     },
     "wood_knife": {
@@ -463,6 +470,12 @@
       "stackLabel": "Tahta Bıçak",
       "weapon": {
         "damageBonus": 5
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 70,
+        "repairItem": "wood",
+        "repairAmount": 20
       }
     },
     "stone_knife": {
@@ -490,6 +503,12 @@
       "stackLabel": "Taş Bıçak",
       "weapon": {
         "damageBonus": 10
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 110,
+        "repairItem": "stone",
+        "repairAmount": 30
       }
     },
     "wood_axe": {
@@ -521,6 +540,12 @@
       "tool": {
         "action": "chop",
         "speedMultiplier": 1.25
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 80,
+        "repairItem": "wood",
+        "repairAmount": 25
       }
     },
     "stone_axe": {
@@ -552,6 +577,12 @@
       "tool": {
         "action": "chop",
         "speedMultiplier": 1.5
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 130,
+        "repairItem": "stone",
+        "repairAmount": 35
       }
     },
     "stone_sword": {
@@ -580,6 +611,12 @@
       "weapon": {
         "damageBonus": 20,
         "energyBonus": 0
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 140,
+        "repairItem": "stone",
+        "repairAmount": 35
       }
     },
     "stone": {
@@ -1173,6 +1210,12 @@
       "stackLabel": "Olta",
       "tool": {
         "action": "fish"
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 60,
+        "repairItem": "stick",
+        "repairAmount": 20
       }
     },
     "fish": {
@@ -1398,6 +1441,130 @@
         }
       },
       "stackLabel": "Fıçı"
+    },
+    "ruin_house": {
+      "kind": "obstacle",
+      "interaction": "none",
+      "name": "Yıkık Ev",
+      "footprint": {
+        "w": 4,
+        "h": 3
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "originY": 0.86,
+        "scale": 2.2,
+        "depth": 3000,
+        "groundOffset": 0,
+        "textures": [
+          "assets/RuinedBuildings/spr_old_building_1.png",
+          "assets/RuinedBuildings/spr_old_building_4.png",
+          "assets/RuinedBuildings/spr_old_building_5.png",
+          "assets/RuinedBuildings/spr_old_building_6.png"
+        ],
+        "box": {
+          "w": 220,
+          "h": 125,
+          "left": 5,
+          "top": 15
+        }
+      },
+      "shadow": {
+        "atlas": "assets/Objects/Shadow/{n}.png",
+        "n": 5,
+        "width": 110,
+        "height": 30,
+        "offsetY": 0,
+        "alpha": 0.34
+      }
+    },
+    "ruin_tent": {
+      "kind": "obstacle",
+      "interaction": "none",
+      "name": "Harabe Çadırı",
+      "footprint": {
+        "w": 2,
+        "h": 2
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "originY": 0.84,
+        "scale": 1.9,
+        "depth": 3000,
+        "groundOffset": 14,
+        "textures": [
+          "assets/Objects/Tent/1.png",
+          "assets/Objects/Tent/2.png",
+          "assets/Objects/Tent/3.png",
+          "assets/Objects/Tent/4.png"
+        ],
+        "box": {
+          "w": 58,
+          "h": 24,
+          "top": 0
+        }
+      },
+      "shadow": {
+        "atlas": "assets/Objects/Shadow/{n}.png",
+        "n": 4,
+        "width": 62,
+        "height": 18,
+        "offsetY": 0,
+        "alpha": 0.3
+      }
+    },
+    "ruin_cache": {
+      "kind": "harvestable",
+      "interaction": "hold",
+      "name": "Harabe Sandığı",
+      "choppable": true,
+      "footprint": {
+        "w": 1,
+        "h": 1
+      },
+      "hold": {
+        "durationMs": 1400,
+        "label": "Sandığı Kır"
+      },
+      "drop": {
+        "itemId": "wood",
+        "count": 2,
+        "countMax": 4
+      },
+      "loot": [
+        {
+          "itemId": "red_essence",
+          "count": 1,
+          "countMax": 1
+        },
+        {
+          "itemId": "shadow_dust",
+          "count": 1,
+          "countMax": 1
+        }
+      ],
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "originY": 0.85,
+        "scale": 3,
+        "depth": 3000,
+        "groundOffset": -4,
+        "textures": [
+          "assets/Objects/Box/4.png",
+          "assets/Objects/Box/5.png"
+        ],
+        "box": {
+          "w": 22,
+          "h": 14,
+          "top": -2
+        }
+      }
     }
   },
   "render": {
@@ -1449,13 +1616,53 @@
       "lobeSpread": 3,
       "minLobes": 1,
       "minRadius": 2,
-      "radiusSpread": 3
+      "radiusSpread": 3,
+      "large": {
+        "regionChunks": 6,
+        "chance": 0.32,
+        "minRadius": 5,
+        "radiusSpread": 8,
+        "minLobes": 2,
+        "lobeSpread": 2,
+        "lobeMinRadius": 3,
+        "lobeRadiusSpread": 4
+      },
+      "sea": {
+        "regionChunks": 32,
+        "chance": 0.18,
+        "minRadius": 90,
+        "radiusSpread": 90,
+        "minLobes": 1,
+        "lobeSpread": 2,
+        "lobeMinRadius": 25,
+        "lobeRadiusSpread": 35
+      }
     },
     "water": {
       "deep": "#2e6da4",
       "foam": "#d9f0f7",
       "mid": "#418fc0",
-      "shallow": "#63b3d9"
+      "shallow": "#63b3d9",
+      "sand": "#c8ae74",
+      "sandDark": "#a58a54",
+      "reed": "#4f7a35",
+      "lily": "#5b9a45"
+    },
+    "ruins": {
+      "chance": 0.05,
+      "guardianCount": 2,
+      "types": [
+        {
+          "id": "camp",
+          "weight": 0.55,
+          "radiusTiles": 7
+        },
+        {
+          "id": "house",
+          "weight": 0.45,
+          "radiusTiles": 8
+        }
+      ]
     }
   },
   "tileSize": 32,

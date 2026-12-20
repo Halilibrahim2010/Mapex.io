@@ -189,26 +189,62 @@ function emptyInventory() {
   };
 }
 
+function durabilityOf(itemId) {
+  const d = def(itemId);
+  return d && d.durability && Number(d.durability.max) > 0 ? d.durability : null;
+}
+
+// Yeni bir yığın üretir; dayanıklılığı olan aletler dolu dayanıklılıkla gelir.
+function makeSlotStack(itemId, count) {
+  const stack = { itemId, count: Math.max(1, Math.floor(Number(count) || 1)) };
+  const dur = durabilityOf(itemId);
+  if (dur) stack.durability = Math.max(1, Math.floor(Number(dur.max) || 1));
+  return stack;
+}
+
+// Var olan bir yığını (ör. imleçteki eşyayı) meta verisiyle birlikte geri koyar.
+// Dayanıklılık taşıyan eşyalar birleştirilmez; ilk boş slota aynen yerleşir.
+function addStackToInventory(inv, stack) {
+  if (!stack || !stack.itemId || !isDefinedItem(stack.itemId)) return { added: 0, remaining: 0 };
+  const count = Math.max(0, Math.floor(Number(stack.count) || 0));
+  if (count <= 0) return { added: 0, remaining: 0 };
+  const dur = durabilityOf(stack.itemId);
+  if (dur && stack.durability !== undefined) {
+    for (let i = 0; i < inv.slots.length; i++) {
+      if (inv.slots[i] === null) {
+        const entry = { itemId: stack.itemId, count, durability: Math.max(0, Number(stack.durability) || 0) };
+        inv.slots[i] = entry;
+        return { added: count, remaining: 0 };
+      }
+    }
+    return { added: 0, remaining: count };
+  }
+  return addToInventory(inv, stack.itemId, count);
+}
+
 function addToInventory(inv, itemId, count) {
   const limit = stackLimit(itemId) || (data.inventoryMaxStack || 99);
   let remaining = Math.max(0, Math.floor(count));
   let added = 0;
 
   if (!isDefinedItem(itemId)) return { added: 0, remaining };
+  const dur = durabilityOf(itemId);
 
-  for (const slot of inv.slots) {
-    if (remaining <= 0) break;
-    if (slot && slot.itemId === itemId && slot.count < limit) {
-      const take = Math.min(remaining, limit - slot.count);
-      slot.count += take;
-      remaining -= take;
-      added += take;
+  if (!dur) {
+    for (const slot of inv.slots) {
+      if (remaining <= 0) break;
+      if (slot && slot.itemId === itemId && slot.count < limit) {
+        const take = Math.min(remaining, limit - slot.count);
+        slot.count += take;
+        remaining -= take;
+        added += take;
+      }
     }
   }
   for (let i = 0; i < inv.slots.length && remaining > 0; i++) {
     if (inv.slots[i] === null) {
       const take = Math.min(remaining, limit);
-      inv.slots[i] = { itemId, count: take };
+      inv.slots[i] = makeSlotStack(itemId, take);
       remaining -= take;
       added += take;
     }
@@ -250,6 +286,9 @@ module.exports = {
   isKnownItem,
   isDefinedItem,
   stackLimit,
+  durabilityOf,
+  makeSlotStack,
+  addStackToInventory,
   emptyStats,
   statsForResource,
   statsForSource,

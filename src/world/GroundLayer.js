@@ -20,11 +20,16 @@ export class GroundLayer {
     this.config = getGameData();
   }
 
-  // Her frame çağrılır: su parıltı noktalarının parlaklığını dalgalandırır.
+  // Her frame çağrılır: su parıltıları hem parlar hem hafifçe süzülür.
   updateWater(timeMs) {
     const t = timeMs / 1000;
     for (const dot of this.waterDots) {
-      dot.sprite.setAlpha(dot.base * (0.55 + 0.45 * Math.sin(t * dot.speed + dot.phase)));
+      const wave = Math.sin(t * dot.speed + dot.phase);
+      dot.sprite.setAlpha(dot.base * (0.55 + 0.45 * wave));
+      if (dot.baseX !== undefined && typeof dot.sprite.setPosition === 'function') {
+        dot.sprite.x = dot.baseX + wave * (dot.driftX || 0);
+        dot.sprite.y = dot.baseY + Math.cos(t * dot.speed * 0.7 + dot.phase) * (dot.driftY || 0);
+      }
     }
   }
 
@@ -103,8 +108,18 @@ export class GroundLayer {
             group.add(groundImage);
           }
         }
-        if (this.terrain.waterDepthAt(chunkX, chunkY, col, row) >= 0) {
+        const cellDepth = this._waterDepthAtTile(
+          chunkX * this.gen.chunkSize + col,
+          chunkY * this.gen.chunkSize + row
+        );
+        if (cellDepth >= 0) {
           this._drawWater(group, key, chunkX, chunkY, col, row, posX, posY);
+        } else if (this._isShoreLandAtTile(
+          chunkX * this.gen.chunkSize + col,
+          chunkY * this.gen.chunkSize + row
+        )) {
+          // Suya komşu kara karosu: ıslak kum/çakıl kıyı şeridi + sazlık.
+          this._drawShoreLand(group, key, chunkX, chunkY, col, row, posX, posY);
         }
       }
     }
@@ -122,6 +137,70 @@ export class GroundLayer {
     }
 
     this.active.set(key, group);
+  }
+
+  // Verilen dünya karosunun su derinliği (komşu chunk'lara da taşar).
+  _waterDepthAtTile(tx, ty) {
+    const cs = this.gen.chunkSize;
+    const cx = Math.floor(tx / cs);
+    const cy = Math.floor(ty / cs);
+    return this.terrain.waterDepthAt(cx, cy, tx - cx * cs, ty - cy * cs);
+  }
+
+  // Kara karosu suya 4 yönden komşu mu? (kıyı şeridi çizimi için)
+  _isShoreLandAtTile(tx, ty) {
+    if (this._waterDepthAtTile(tx, ty) >= 0) return false;
+    return this._waterDepthAtTile(tx - 1, ty) >= 0
+      || this._waterDepthAtTile(tx + 1, ty) >= 0
+      || this._waterDepthAtTile(tx, ty - 1) >= 0
+      || this._waterDepthAtTile(tx, ty + 1) >= 0;
+  }
+
+  // Kıyı karası: kum tonu, suya bakan kenarda ıslak şerit, çakıl taşları ve
+  // deterministik sazlıklar. Göl kenarını yumuşak ve yaşayan gösterir.
+  _drawShoreLand(group, key, chunkX, chunkY, col, row, posX, posY) {
+    const scene = this.scene;
+    const T = this.gen.tileSize;
+    const colors = this.config.terrain.water || {};
+    const sand = colors.sand || '#c8ae74';
+    const sandDark = colors.sandDark || '#a58a54';
+    const reed = colors.reed || '#4f7a35';
+    group.add(scene.add.rectangle(posX, posY, T, T, sand)
+      .setOrigin(0, 0).setDepth(0.6).setAlpha(0.5));
+
+    const tx = chunkX * this.gen.chunkSize + col;
+    const ty = chunkY * this.gen.chunkSize + row;
+    const wet = 6;
+    const water = {
+      N: this._waterDepthAtTile(tx, ty - 1) >= 0,
+      E: this._waterDepthAtTile(tx + 1, ty) >= 0,
+      S: this._waterDepthAtTile(tx, ty + 1) >= 0,
+      W: this._waterDepthAtTile(tx - 1, ty) >= 0
+    };
+    if (water.N) group.add(scene.add.rectangle(posX, posY, T, wet, sandDark).setOrigin(0, 0).setDepth(0.7).setAlpha(0.75));
+    if (water.S) group.add(scene.add.rectangle(posX, posY + T - wet, T, wet, sandDark).setOrigin(0, 0).setDepth(0.7).setAlpha(0.75));
+    if (water.W) group.add(scene.add.rectangle(posX, posY, wet, T, sandDark).setOrigin(0, 0).setDepth(0.7).setAlpha(0.75));
+    if (water.E) group.add(scene.add.rectangle(posX + T - wet, posY, wet, T, sandDark).setOrigin(0, 0).setDepth(0.7).setAlpha(0.75));
+
+    const seed = (tx * 2654435761 + ty * 40503) >>> 0;
+    const pebbles = 2 + Math.floor(this._hash(seed) * 3);
+    for (let i = 0; i < pebbles; i++) {
+      const px = posX + 3 + Math.floor(this._hash(seed + i * 7) * (T - 9));
+      const py = posY + 3 + Math.floor(this._hash(seed + i * 7 + 1) * (T - 9));
+      const size = 2 + Math.floor(this._hash(seed + i * 7 + 2) * 2);
+      group.add(scene.add.rectangle(px, py, size, size, sandDark)
+        .setOrigin(0, 0).setDepth(0.75).setAlpha(0.8));
+    }
+    // Sazlık: kıyı karolarının yaklaşık dörtte birinde birkaç ince yaprak.
+    if (this._hash(seed + 991) < 0.24) {
+      const rx = posX + 5 + Math.floor(this._hash(seed + 17) * (T - 12));
+      const ry = posY + 8 + Math.floor(this._hash(seed + 23) * (T - 16));
+      for (let i = 0; i < 3; i++) {
+        const h = 5 + Math.floor(this._hash(seed + 31 + i * 3) * 5);
+        group.add(scene.add.rectangle(rx + i * 2, ry - i, 2, h, reed)
+          .setOrigin(0, 0).setDepth(0.85).setAlpha(0.9));
+      }
+    }
   }
 
   // Göl karosu: pikselli su dokusu. Derinliğe göre bantlı tonlar, dithering ile
@@ -156,7 +235,24 @@ export class GroundLayer {
       const y = posY + waveRow;
       const dot = scene.add.rectangle(x, y, px * 2, px, accent)
         .setOrigin(0, 0).setDepth(1).setAlpha(accentAlpha);
-      this.waterDots.push({ key, sprite: dot, base: accentAlpha, phase: (h1 + h2) * Math.PI * 2, speed: 1 + h2 * 1.5 });
+      this.waterDots.push({
+        key, sprite: dot, base: accentAlpha,
+        phase: (h1 + h2) * Math.PI * 2, speed: 1 + h2 * 1.5,
+        baseX: x, baseY: y,
+        driftX: isShore ? 1.5 : 2.5, driftY: 0.7
+      });
+    }
+
+    // Nilüfer yaprakları: sığ sularda seyrek, deterministik yeşil adacıklar.
+    const padHash = this._hash(seed + 733);
+    if (isShore && padHash < 0.16) {
+      const padX = posX + 6 + Math.floor(this._hash(seed + 751) * (T - 18));
+      const padY = posY + 6 + Math.floor(this._hash(seed + 757) * (T - 18));
+      const padColor = colors.lily || '#5b9a45';
+      group.add(scene.add.rectangle(padX, padY, 8, 6, padColor)
+        .setOrigin(0, 0).setDepth(1.2).setAlpha(0.92));
+      group.add(scene.add.rectangle(padX + 2, padY - 1, 4, 2, colors.foam || '#d9f0f7')
+        .setOrigin(0, 0).setDepth(1.25).setAlpha(0.55));
     }
 
     // Kıyı bandı: suya girişte açık, çakıl-ıslak kum tonu (shallow'un altında).
@@ -173,13 +269,19 @@ export class GroundLayer {
       { nc: col, nr: row - 1, x: posX, y: posY, w: T, h: foam },
       { nc: col, nr: row + 1, x: posX, y: posY + T - foam, w: T, h: foam }
     ];
-    for (const n of neighbors) {
-      if (n.nc < 0 || n.nc >= this.gen.chunkSize || n.nr < 0 || n.nr >= this.gen.chunkSize) continue;
-      const nx = chunkX * this.gen.worldSize + n.nc * T + T / 2;
-      const ny = chunkY * this.gen.worldSize + n.nr * T + T / 2;
-      if (this.terrain.isWaterAt(nx, ny)) continue;
+    const tx = chunkX * this.gen.chunkSize + col;
+    const ty = chunkY * this.gen.chunkSize + row;
+    const neighborLand = [
+      { nc: col - 1, nr: row, water: this._waterDepthAtTile(tx - 1, ty), x: posX, y: posY, w: foam, h: T },
+      { nc: col + 1, nr: row, water: this._waterDepthAtTile(tx + 1, ty), x: posX + T - foam, y: posY, w: foam, h: T },
+      { nc: col, nr: row - 1, water: this._waterDepthAtTile(tx, ty - 1), x: posX, y: posY, w: T, h: foam },
+      { nc: col, nr: row + 1, water: this._waterDepthAtTile(tx, ty + 1), x: posX, y: posY + T - foam, w: T, h: foam }
+    ];
+    for (const n of neighborLand) {
+      // Komşu chunk'lardaki kara da köpük alır; böylece chunk sınırında kopukluk olmaz.
+      if (n.water >= 0) continue;
       group.add(scene.add.rectangle(n.x, n.y, n.w, n.h, colors.foam)
-        .setOrigin(0, 0).setDepth(1).setAlpha(0.85));
+        .setOrigin(0, 0).setDepth(1.05).setAlpha(0.85));
     }
   }
 

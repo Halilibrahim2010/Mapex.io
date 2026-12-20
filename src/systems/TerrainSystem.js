@@ -2,7 +2,7 @@
 // (JSON'daki terrain.lake ayarlarıyla üretilir) ve suya girilemez. Üretim
 // kuralları sunucuyla ortak shared/worldRules.js'ten gelir.
 import { getGameData } from '../core/ObjectDefs.js';
-import { lakesAt as sharedLakesAt, waterDepthAt } from '../core/SharedRules.js';
+import { lakesAt as sharedLakesAt, waterDepthAt, waterInfoAt } from '../core/SharedRules.js';
 
 export class TerrainSystem {
   constructor(generator) {
@@ -56,5 +56,19 @@ export class TerrainSystem {
   // Karonun göl derinliği: 0 (kıyı) .. 1 (en derin). Suda değilse -1.
   waterDepthAt(chunkX, chunkY, col, row) {
     return waterDepthAt(this.lakesAt(chunkX, chunkY), col, row);
+  }
+
+  // Karonun su bilgisi: { depth, kind } (kind: lake / large / sea).
+  waterInfoAt(chunkX, chunkY, col, row) {
+    return waterInfoAt(this.lakesAt(chunkX, chunkY), col, row);
+  }
+
+  // Dünya koordinatındaki su türü ('lake' | 'large' | 'sea' | null).
+  waterKindAt(worldX, worldY) {
+    const tx = Math.floor((Number(worldX) || 0) / this.tileSize);
+    const ty = Math.floor((Number(worldY) || 0) / this.tileSize);
+    const chunkX = Math.floor(tx / this.chunkSize);
+    const chunkY = Math.floor(ty / this.chunkSize);
+    return this.waterInfoAt(chunkX, chunkY, tx - chunkX * this.chunkSize, ty - chunkY * this.chunkSize).kind;
   }
 }

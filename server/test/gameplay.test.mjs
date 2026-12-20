@@ -119,9 +119,48 @@ check('worldToTile: (0,0) negatif sifir uretmez',
     !unlocked.some((u) => u.socketId === 'p5' && u.id === 'survive_5_days'));
 
   const defs = GameData.achievementsDefs().achievements || [];
-  check('başarım ödülleri JSON ile uyumlu (20/30/50/100/35/15/20)',
-    defs.map((d) => d.gold).join(',') === '20,30,50,100,35,15,20',
-    defs.map((d) => d.gold).join(','));
+  const baseIds = ['first_tree', 'first_monster', 'monster_collector', 'survive_5_days',
+    'brain_pack', 'first_craft', 'first_pvp'];
+  const baseGolds = baseIds.map((id) => (defs.find((d) => d.id === id) || {}).gold).join(',');
+  check('temel başarım ödülleri JSON ile uyumlu (20/30/50/100/35/15/20)',
+    baseGolds === '20,30,50,100,35,15,20', baseGolds);
+  const hardIds = ['blood_moon_survivor', 'blood_moon_hunter', 'storm_angler',
+    'alchemist', 'deep_wanderer', 'veteran'];
+  check('zorlu/şansa bağlı yeni başarımlar tanımlı',
+    hardIds.every((id) => defs.some((d) => d.id === id && Number(d.gold) > 0)),
+    hardIds.filter((id) => !defs.some((d) => d.id === id)));
+
+  // Yeni başarım tetikleyicileri: kanlı ay, fırtına balığı, nadir üretim, keşif.
+  system.register('p6', clock);
+  const bloodNow = 4 * DAY + (19.5 / 24) * DAY;
+  const bloodClock = { now: () => bloodNow };
+  for (let i = 0; i < 8; i++) {
+    system.recordKillEnemy('p6', { name: enemyNames[0] }, bloodClock);
+  }
+  check('kanlı ayda 8 yaratık avı başarımı açıldı',
+    unlocked.some((u) => u.socketId === 'p6' && u.id === 'blood_moon_hunter'));
+  system.tick({ now: () => bloodNow });
+  system.tick({ now: () => 4 * DAY + (6 / 24) * DAY });
+  check('kanlı ay gecesini ölmeden atlatma başarımı açıldı',
+    unlocked.some((u) => u.socketId === 'p6' && u.id === 'blood_moon_survivor'));
+  system.recordFish('p6', 'rare_fish', 'clear');
+  check('kuru havada nadir balık fırtına başarımını açmaz',
+    !unlocked.some((u) => u.socketId === 'p6' && u.id === 'storm_angler'));
+  system.recordFish('p6', 'rare_fish', 'rain');
+  check('yağmurda nadir balık fırtına balıkçısı başarımını açtı',
+    unlocked.some((u) => u.socketId === 'p6' && u.id === 'storm_angler'));
+  system.recordCraft('p6', 'wood_sword');
+  check('sıradan üretim simyacı başarımını açmaz',
+    !unlocked.some((u) => u.socketId === 'p6' && u.id === 'alchemist'));
+  system.recordCraft('p6', 'hero_brew');
+  check('kahraman iksiri üretimi simyacı başarımını açtı',
+    unlocked.some((u) => u.socketId === 'p6' && u.id === 'alchemist'));
+  system.recordPosition('p6', 2300, 0);
+  check('kısa mesafe keşif başarımını açmaz',
+    !unlocked.some((u) => u.socketId === 'p6' && u.id === 'deep_wanderer'));
+  system.recordPosition('p6', 2400, 0);
+  check('2400px uzağa gitmek keşif başarımını açtı',
+    unlocked.some((u) => u.socketId === 'p6' && u.id === 'deep_wanderer'));
 }
 
 // --- 3. Ölümde envanterin yarısı düşer ------------------------------------
@@ -158,6 +197,58 @@ check('worldToTile: (0,0) negatif sifir uretmez',
   }
 }
 
+// --- 3b. Sunucu yetkili envanter taşıma (cursor) --------------------------
+{
+  const world = new GameWorld();
+  const store = new InventoryStore(world);
+  store.stats.assign('move1', 'tracker-move');
+  const inv = store.of('tracker-move');
+  inv.slots[0] = { itemId: 'wood', count: 7 };
+  const lifted = store.lift('move1', 0, false);
+  check('lift tüm yığını sunucu imlecine aldı',
+    lifted && inv.slots[0] === null && lifted.cursor
+      && lifted.cursor.itemId === 'wood' && lifted.cursor.count === 7,
+    lifted && { slot: inv.slots[0], cursor: lifted.cursor });
+  const placed = store.placeCursor('move1', 2, false);
+  check('place tüm yığını hedef slota taşıdı',
+    placed && placed.cursor === null && inv.slots[2]
+      && inv.slots[2].itemId === 'wood' && inv.slots[2].count === 7,
+    inv.slots[2]);
+
+  inv.slots[0] = { itemId: 'stone', count: 5 };
+  const half = store.lift('move1', 0, true);
+  check('sağ tık yarımı (5 -> 3) imlece alır',
+    half && inv.slots[0].count === 2 && half.cursor.count === 3,
+    { left: inv.slots[0], cursor: half && half.cursor });
+  store.placeCursor('move1', 1, true);
+  store.placeCursor('move1', 1, true);
+  const afterOnes = store.snapshot('tracker-move');
+  check('taşıma kipinde sağ tık hedefe tek tek koyar',
+    inv.slots[1] && inv.slots[1].itemId === 'stone' && inv.slots[1].count === 2
+      && afterOnes.cursor && afterOnes.cursor.count === 1,
+    { slot1: inv.slots[1], cursor: afterOnes.cursor });
+  const cancelled = store.cancelCursor('move1');
+  check('iptal imleçtekini envantere iade eder',
+    cancelled && cancelled.cursor === null && inv.slots[0].count === 3,
+    inv.slots[0]);
+
+  // Farklı türle takas: hedefteki yığın imlece geçer.
+  inv.slots[3] = { itemId: 'berry', count: 4 };
+  store.lift('move1', 2, false);
+  const swapped = store.placeCursor('move1', 3, false);
+  check('farklı dolu slota bırakma takas eder',
+    inv.slots[3].itemId === 'wood' && inv.slots[3].count === 7
+      && swapped.cursor && swapped.cursor.itemId === 'berry' && swapped.cursor.count === 4,
+    { slot3: inv.slots[3], cursor: swapped.cursor });
+  const dropped = store.dropCursor('move1', 12, 34);
+  check('panel dışına bırakma imleçtekini yere düşürür',
+    dropped && dropped.snapshot.cursor === null && dropped.drops.length === 4
+      && dropped.drops.every((d) => d.itemId === 'berry' && d.x === 12 && d.y === 34),
+    dropped && { drops: dropped.drops.length, cursor: dropped.snapshot.cursor });
+  check('geçersiz slot/boş imleç işlemleri reddedilir',
+    store.lift('move1', 99) === null && store.placeCursor('move1', 0, false) === null);
+}
+
 // --- 4. Kalıcı dünya durumu ------------------------------------------------
 {
   const repo = new MemoryUserRepository();
@@ -188,6 +279,31 @@ check('worldToTile: (0,0) negatif sifir uretmez',
   const empty = await repo.loadWorldState();
   check('repository.resetWorldState dünyayı sıfırlar',
     empty.removed.length === 0 && empty.drops.length === 0 && empty.dropSeq === 0);
+  // Dosya yedekli bellek deposu: sunucu yeniden başlasa da dünya korunur.
+  const diskFile = path.join(os.tmpdir(), `mapex-world-persist-${process.pid}.json`);
+  try { fs.unlinkSync(diskFile); } catch (error) { /* yoksay */ }
+  const diskRepo1 = new MemoryUserRepository({ worldFile: diskFile });
+  await diskRepo1.saveWorldState({
+    removed: [{ kind: 'tree', id: 'tree:1,2:3' }],
+    drops: [{ id: 'd9', itemId: 'stone', x: 5, y: 6, at: 7 }],
+    placed: [{ id: 'pl9', itemId: 'chest', x: 8, y: 9, at: 10, items: [{ itemId: 'wood', count: 2 }] }],
+    dropSeq: 9,
+    placedSeq: 9
+  });
+  const diskRepo2 = new MemoryUserRepository({ worldFile: diskFile });
+  const diskLoaded = await diskRepo2.loadWorldState();
+  check('dosya yedekli dünya yeniden başlatmada korunur',
+    diskLoaded.removed.length === 1 && diskLoaded.removed[0].id === 'tree:1,2:3'
+      && diskLoaded.drops[0].id === 'd9' && diskLoaded.placed[0].items[0].itemId === 'wood'
+      && diskLoaded.dropSeq === 9 && diskLoaded.placedSeq === 9,
+    diskLoaded);
+  await diskRepo2.resetWorldState();
+  const diskReset = new MemoryUserRepository({ worldFile: diskFile });
+  const resetState = await diskReset.loadWorldState();
+  check('dosya yedekli dünya sıfırlanınca disk de temizlenir',
+    resetState.removed.length === 0 && resetState.drops.length === 0 && resetState.placed.length === 0);
+  try { fs.unlinkSync(diskFile); } catch (error) { /* yoksay */ }
+
   await repo.saveAchievements('missing-user', ['first_tree']);
   check('olmayan kullanıcıya başarım yazılmaz', (await repo.readAchievements('missing-user')).length === 0);
   const user = await repo.createUser({ email: 'a@b.c', username: 'abc', passwordHash: 'x' });
@@ -524,9 +640,16 @@ check('worldToTile: (0,0) negatif sifir uretmez',
   const { GuestSession } = require('../auth/GuestSession.js');
   const guest = new GuestSession({ displayName: 'Alici' });
   guest.addGold(50);
-  const paid = await guest.spendGold(12, 'shop:berry_bundle');
-  check('misafir oturumu altın harcayabilir', paid.ok && guest.snapshot().gold === 38,
+  const bundle = shop.find((entry) => entry.id === 'berry_bundle');
+  const paid = await guest.spendGold(bundle ? bundle.price : 18, 'shop:berry_bundle');
+  check('misafir oturumu altın harcayabilir',
+    paid.ok && guest.snapshot().gold === 50 - (bundle ? bundle.price : 18),
     JSON.stringify(paid));
+  const sellWood = sellDefs.find((entry) => entry.itemId === 'wood');
+  const buyWood = shop.find((entry) => entry.id === 'wood_bundle');
+  check('dükkan kazık: alış fiyatı satış fiyatının kat kat üzerinde',
+    Boolean(sellWood && buyWood && buyWood.price / buyWood.count >= sellWood.price * 4),
+    { buy: buyWood && buyWood.price, count: buyWood && buyWood.count, sell: sellWood && sellWood.price });
   // Envanterden eşya çıkarma (satış): yığınlar eksilir, yetersizse değişmez.
   {
     const sellWorld = new GameWorld();
@@ -544,8 +667,9 @@ check('worldToTile: (0,0) negatif sifir uretmez',
       sellStore.removeItem('s7', 'stone', 5) === null
         && sellInv.slots[1] && sellInv.slots[1].count === 1);
   }
-  const poor = await guest.spendGold(999, 'shop:hero_brew');
-  check('yetersiz altında harcama reddedilir', !poor.ok && guest.snapshot().gold === 38);
+  const poor = await guest.spendGold(9999, 'shop:hero_brew');
+  check('yetersiz altında harcama reddedilir',
+    !poor.ok && guest.snapshot().gold === 50 - (bundle ? bundle.price : 18));
 }
 
 // --- 5. /reset-server iki adımlı onay -------------------------------------

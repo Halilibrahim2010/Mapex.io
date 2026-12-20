@@ -388,6 +388,81 @@
           }
         ],
         "gold": 4
+      },
+      "Harabe Bekçisi": {
+        "charKey": "char18",
+        "spawn": {
+          "startTime": "00:00",
+          "endTime": "00:00",
+          "ratePerSecond": 0,
+          "maxAlive": 0,
+          "group": {
+            "enabled": false
+          },
+          "ruinGuardian": true,
+          "guardianCount": 2,
+          "guardianDetectRange": 680
+        },
+        "despawn": {
+          "outsideViewportMs": 999999,
+          "maxLifetimeMs": 999999
+        },
+        "stats": {
+          "speed": 78,
+          "health": 170,
+          "damage": 15
+        },
+        "attack": {
+          "type": "melee",
+          "range": 64,
+          "hitRange": 84,
+          "cooldownMs": 1400,
+          "animation": "punch",
+          "animationDurationMs": 520,
+          "hitDelayMs": 180,
+          "moveSpeedFactorDuringAttack": 0
+        },
+        "ai": {
+          "style": "stalker",
+          "detectionRange": 620,
+          "leash": {
+            "engageRange": 480,
+            "breakRange": 560,
+            "cooldownMs": 2200
+          },
+          "wanderRadius": 110,
+          "wanderIntervalMs": 3800,
+          "wanderSpeedFactor": 0.35,
+          "combatSpeedFactor": 0.95,
+          "surroundRadius": 54,
+          "orbitSpeed": 0.3,
+          "steering": {
+            "separationRadius": 60,
+            "targetWeight": 1,
+            "wanderWeight": 0.45,
+            "orbitWeight": 0.35
+          },
+          "personality": {
+            "aggression": 0.8,
+            "noise": 0.14,
+            "orbitBias": 0.3,
+            "noiseSpeed": 1.1,
+            "speedJitter": 0.08
+          }
+        },
+        "loot": [
+          {
+            "itemId": "stone",
+            "count": 1,
+            "countMax": 2
+          },
+          {
+            "itemId": "red_essence",
+            "count": 1,
+            "countMax": 1
+          }
+        ],
+        "gold": 3
       }
     }
   }

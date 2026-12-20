@@ -346,6 +346,23 @@ export class NetworkManager {
       if (this.scene.onShopResult) this.scene.onShopResult(data);
     });
 
+    // Oyuncu takası olayları: durum Change doğrulanmış hâliyle gelir.
+    this.on("tradeIncoming", (data) => {
+      if (this.scene.onTradeIncoming) this.scene.onTradeIncoming(data);
+    });
+    this.on("tradeState", (data) => {
+      if (this.scene.onTradeState) this.scene.onTradeState(data);
+    });
+    this.on("tradeNotice", (data) => {
+      if (this.scene.onTradeNotice) this.scene.onTradeNotice(data);
+    });
+    this.on("tradeDone", (data) => {
+      if (this.scene.onTradeDone) this.scene.onTradeDone(data);
+    });
+    this.on("tradeClosed", (data) => {
+      if (this.scene.onTradeClosed) this.scene.onTradeClosed(data);
+    });
+
     // Balık tutuldu: ses + kısa bildirim.
     this.on("fishCaught", (data) => {
       if (!data) return;
@@ -460,6 +477,23 @@ export class NetworkManager {
     this.emit("sortInventory", {});
   }
 
+  // Sunucu yetkili envanter taşıma: kalıcı sürükleme kipi.
+  sendInventoryLift(index, half = false) {
+    this.emit("inventoryLift", { index, half: Boolean(half) });
+  }
+
+  sendInventoryPlace(index, one = false) {
+    this.emit("inventoryPlace", { index, one: Boolean(one) });
+  }
+
+  sendInventoryCancel() {
+    this.emit("inventoryCancel", {});
+  }
+
+  sendInventoryDrop(x, y) {
+    this.emit("inventoryDrop", { x, y });
+  }
+
   // Sandık açma ve eşya aktarma.
   sendChestOpen(id) {
     this.emit("chestOpen", { id });
@@ -519,6 +553,36 @@ export class NetworkManager {
 
   requestChatHistory() {
     this.emit("chatRequest");
+  }
+
+  // Oyuncu takası: tüm işlemler sunucuda doğrulanır; panel yalnızca
+  // sunucudan gelen tradeState/tradeClosed durumlarını çizer.
+  sendTradeRequest(to) {
+    this.emit("tradeRequest", { to });
+  }
+
+  sendTradeRespond(from, accept) {
+    this.emit("tradeRespond", { from, accept: Boolean(accept) });
+  }
+
+  sendTradeOffer(itemId, count) {
+    this.emit("tradeOffer", { itemId, count });
+  }
+
+  sendTradeOfferRemove(index, count) {
+    this.emit("tradeOfferRemove", { index, count });
+  }
+
+  sendTradeClearOffers() {
+    this.emit("tradeClearOffers", {});
+  }
+
+  sendTradeAccept(accept) {
+    this.emit("tradeAccept", { accept: Boolean(accept) });
+  }
+
+  sendTradeCancel() {
+    this.emit("tradeCancel", {});
   }
 
   update() {

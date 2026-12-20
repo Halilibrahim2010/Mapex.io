@@ -139,16 +139,26 @@ const evRight = { button: 2 };
   check('üretim panelinde arama kutusu var',
     Boolean(craft.searchBox && craft.searchTextObj && craft.searchBounds)
       && craft.searchBox._handlers.pointerdown && craft.searchBox._handlers.pointerdown.length > 0);
+  check('arama kutusu "Tarifler" başlığının sağında aynı satırda',
+    craft.searchBounds.left >= craft.panelBounds.x + 90
+      && craft.searchBounds.bottom <= craft.panelBounds.y + 45
+      && craft.searchBounds.y <= craft.panelBounds.y + 30,
+    { search: craft.searchBounds, panel: craft.panelBounds });
   const before = craft.recipeRows.map((r) => r.recipeId);
   craft.setSearchText('stone_axe');
+  // "stone_axe" hem üretim tarifini hem de tamir tarifini eşler.
   check('tarif araması listeyi filtreler',
-    craft.recipeRows.length === 1 && craft.recipeRows[0].recipeId === 'stone_axe',
+    craft.recipeRows.length === 2
+      && craft.recipeRows.some((r) => r.recipeId === 'stone_axe')
+      && craft.recipeRows.some((r) => r.recipeId === 'repair_stone_axe'),
     { before, after: craft.recipeRows.map((r) => r.recipeId) });
   craft.setSearchText('axe');
   check('tarif araması birden çok sonucu eşler',
-    craft.recipeRows.length === 2
+    craft.recipeRows.length === 4
       && craft.recipeRows.some((r) => r.recipeId === 'stone_axe')
-      && craft.recipeRows.some((r) => r.recipeId === 'wood_axe'),
+      && craft.recipeRows.some((r) => r.recipeId === 'wood_axe')
+      && craft.recipeRows.some((r) => r.recipeId === 'repair_stone_axe')
+      && craft.recipeRows.some((r) => r.recipeId === 'repair_wood_axe'),
     craft.recipeRows.map((r) => r.recipeId));
   craft.setSearchText('olmayan-tarif-xyz');
   check('eşleşmeyen aramada boş sonuç', craft.recipeRows.length === 0);
@@ -176,6 +186,26 @@ const evRight = { button: 2 };
   craft.close();
   check('panel kapanınca arama odak/metni sıfırlanır',
     craft.isSearchFocused === false && craft.searchText === '');
+}
+
+// --- 1b. Üretim açıkken karartma ekranın tamamını kaplar -------------------
+{
+  const scene = makeScene(1280, 720);
+  const view = new InventoryView(scene);
+  view.open(viewItems(scene));
+  view.setCraftingMode(true);
+  const geom = view._computeGeometry(true);
+  const stub = { iconOf: () => null, labelOf: (id) => id, _fitIcon() {} };
+  const craft = new CraftingView(scene, stub);
+  craft.openPanel({ ...view.panelBounds });
+  const full = scene.rectangles.filter((r) => r.w === 1280 && r.h === 720);
+  check('envanter/üretim karartması ekranın tamamını (sağ kenar dahil) kaplar',
+    full.length >= 1 && full.some((r) => r.x === 640 && r.y === 360),
+    full.map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h })));
+  check('sola kaymış envanter paneli hâlâ ortalanmış karartmanın içinde',
+    geom.bounds.x + geom.bounds.w / 2 < 640);
+  view.close();
+  craft.close();
 }
 
 // --- 2. Envanter: kalıcı sürükleme, sağ tık yarım, tek tek bırakma ---------

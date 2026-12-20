@@ -78,7 +78,7 @@ export class ChatModel {
   takeNotifications() {
     const notes = [];
     for (const name of this.mentions) notes.push({ kind: 'mention', text: `${name} sohbette senden bahsetti.` });
-    for (const name of this.privateUnread) notes.push({ kind: 'private', text: `${name} sana ozel mesaj gonderdi.` });
+    for (const name of this.privateUnread) notes.push({ kind: 'private', text: `${name} sana özel mesaj gönderdi.` });
     this.mentions.length = 0;
     this.privateUnread.length = 0;
     return notes;

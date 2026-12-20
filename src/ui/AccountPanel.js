@@ -143,7 +143,7 @@ export function initAccountPanel({ onChange } = {}) {
       return setMessage(message, result.error || "Kayıt başarısız.", "error");
     const session = await adoptLogin(result, nameCheck.value);
     if (nameInput) nameInput.value = session.displayName;
-    setMessage(message, "Hesap olusturuldu. Iyi oyunlar!", "ok");
+    setMessage(message, "Hesap oluşturuldu. İyi oyunlar!", "ok");
     renderSessionBar(session);
     if (onChange) onChange(session);
   });

@@ -109,7 +109,8 @@ export class WorldGenerator {
       worldSize: this.worldSize,
       chunkX,
       chunkY,
-      isWaterAt: this.isWaterAt
+      isWaterAt: this.isWaterAt,
+      ruinConfig: this.terrainConfig && this.terrainConfig.ruins
     }));
   }
 

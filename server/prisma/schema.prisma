@@ -69,6 +69,7 @@ model UserProgress {
   maxHealth Int?     @default(100) @map("max_health")
   charId    Int?     @default(1) @map("char_id")
   achievements Json  @default("[]")
+  tutorialSeen Boolean @default(false) @map("tutorial_seen")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@map("user_progress")

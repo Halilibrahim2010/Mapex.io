@@ -37,9 +37,11 @@ import { AchievementsPanel } from '../ui/AchievementsPanel.js';
 import { HelpPanel } from '../ui/HelpPanel.js';
 import { ChestPanel } from '../ui/ChestPanel.js';
 import { ShopPanel } from '../ui/ShopPanel.js';
+import { TradePanel } from '../ui/TradePanel.js';
 import { Minimap } from '../ui/Minimap.js';
 import { DebugOverlay } from '../debug/DebugOverlay.js';
 import { applySessionState } from '../account/index.js';
+import { hasSeenTutorial, markTutorialSeen } from '../core/TutorialStorage.js';
 
 const CURSOR_TIP_OFFSET_X = -6;
 const CURSOR_TIP_OFFSET_Y = -10;
@@ -59,6 +61,7 @@ export class MainScene extends Phaser.Scene {
     super({ key: 'MainScene' });
     this.removedByKind = {};
     this.clickEffects = [];
+    this.waterRipples = [];
     this.chopCursor = null;
     this.isStarted = false;
     this.lastAttackAt = -Infinity;
@@ -131,6 +134,8 @@ export class MainScene extends Phaser.Scene {
     this.helpPanel = new HelpPanel(this);
     this.chestPanel = new ChestPanel(this);
     this.shopPanel = new ShopPanel(this);
+    this.tradePanel = new TradePanel(this);
+    this.tradeOpen = false;
     this.deathScreen = new DeathScreen(this, {
       onMainMenu: () => this.returnToMainMenu(),
       onRespawn: () => this.respawnPlayer()
@@ -255,7 +260,8 @@ export class MainScene extends Phaser.Scene {
   _isWorldInputBlocked() {
     if (!this.isStarted || this.dead) return true;
     if (this.menuOpen || this.settingsOpen || this.chatOpen || this.inventoryOpen
-      || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen) return true;
+      || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen
+      || this.tradeOpen) return true;
     if (this.settingsPanel && this.settingsPanel.open) return true;
     return false;
   }
@@ -293,6 +299,10 @@ export class MainScene extends Phaser.Scene {
       if (this.minimap) this.minimap.toggle();
       return;
     }
+    if ((event.key === 't' || event.key === 'T') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      this._requestTradeWithNearest();
+      return;
+    }
     if (event.key >= '1' && event.key <= '5') {
       const index = parseInt(event.key, 10) - 1;
       if (this.inventoryView && this.inventoryView.hotbar) {
@@ -302,6 +312,98 @@ export class MainScene extends Phaser.Scene {
       return;
     }
     this._handleChatToggle(event);
+  }
+
+  // T tuşu: yakındaki en yakın oyuncuya takas isteği gönderir. Mesafe ve
+  // geçerlilik doğrulaması sunucuda; istek kabul edilirse panel tradeState
+  // olayıyla kendiliğinden açılır.
+  _requestTradeWithNearest() {
+    if (!this.isStarted || this.dead || !this.network) return;
+    const remotes = this.network.remotePlayers;
+    if (!remotes || !remotes.size) {
+      this._tradeNotice({ error: 'Yakında takas yapabileceğin bir oyuncu yok.' });
+      return;
+    }
+    const px = Number(this.player && this.player.x) || 0;
+    const py = Number(this.player && this.player.y) || 0;
+    let best = null;
+    let bestDist = Infinity;
+    for (const remote of remotes.values()) {
+      if (!remote || !remote.sprite) continue;
+      if (Number(remote.health) <= 0) continue;
+      const dist = Math.hypot(remote.sprite.x - px, remote.sprite.y - py);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = remote;
+      }
+    }
+    if (!best) {
+      this._tradeNotice({ error: 'Yakında takas yapabileceğin bir oyuncu yok.' });
+      return;
+    }
+    // Net mesafe kuralı sunucuda; burada yalnızca gereksiz isteği önceden söyle.
+    if (bestDist > 260) {
+      this._tradeNotice({ error: 'Takas için önce yaklaşman gerekiyor.' });
+      return;
+    }
+    this.network.sendTradeRequest(best.id);
+  }
+
+  _tradeNotice(data) {
+    if (this.tradePanel && this.tradePanel.isOpen) {
+      this.tradePanel.setNotice(data);
+      return;
+    }
+    const text = (data && (data.error || data.info)) || '';
+    if (!text || !this.eventBanner) return;
+    this.eventBanner.push({
+      id: 'trade',
+      kind: data && data.error ? 'warning' : 'notice',
+      title: 'Takas',
+      text,
+      durationMs: 3500
+    });
+  }
+
+  onTradeIncoming(data) {
+    if (this.tradePanel) this.tradePanel.showIncoming(data);
+  }
+
+  onTradeState(data) {
+    if (this.tradePanel) this.tradePanel.showState(data);
+  }
+
+  onTradeNotice(data) {
+    this._tradeNotice(data);
+  }
+
+  onTradeDone(data) {
+    if (this.tradePanel) this.tradePanel.close();
+    const withName = (data && data.with) || 'oyuncu';
+    if (this.eventBanner) {
+      this.eventBanner.push({
+        id: 'tradeDone', kind: 'success', title: 'Takas Tamamlandı',
+        text: `${withName} ile takas tamamlandı.`, durationMs: 4000
+      });
+    }
+  }
+
+  onTradeClosed(data) {
+    if (this.tradePanel) this.tradePanel.close();
+    const reasons = {
+      cancelled: 'Takas iptal edildi.',
+      too_far: 'Çok uzaklaştınız; takas iptal edildi.',
+      death: 'Takas sırasında hareketlenildi; takas iptal edildi.',
+      left: 'Karşı taraf ayrıldı; takas iptal edildi.'
+    };
+    const reason = (data && data.reason) || 'cancelled';
+    const text = reasons[reason] || reasons.cancelled;
+    if (this.eventBanner) {
+      this.eventBanner.push({
+        id: 'tradeClosed', kind: reason === 'cancelled' ? 'notice' : 'warning',
+        title: 'Takas', text, durationMs: 3500
+      });
+    }
   }
 
   _handleChatToggle(event) {
@@ -479,6 +581,7 @@ export class MainScene extends Phaser.Scene {
     if (this.chestPanel && this.chestPanel.isOpen) this.chestPanel.close();
     if (this.helpPanel && this.helpPanel.isOpen) this.helpPanel.close();
     if (this.shopPanel && this.shopPanel.isOpen) this.shopPanel.close();
+    if (this.tradePanel && this.tradePanel.isOpen) this.tradePanel.close();
     if (this.settingsPanel && this.settingsPanel.open) {
       // Ayarlar pause menüsünden açıldıysa geri dönüş pause menüyü tekrar
       // açmasın: önce geri çağrıyı kaldır, sonra kapat.
@@ -585,7 +688,9 @@ export class MainScene extends Phaser.Scene {
     }
     this.player.activateInput();
     if (this.minimap) this.minimap.restore();
-    this._scheduleHintEvent();
+    // İlk ağaç ipucu yalnızca ilk giriş bildirimiyle (onWelcome) planlanır;
+    // ölüm/doğuş ve sayfa yenilemede tekrar gösterilmez.
+    this._hintScheduled = false;
     this.playerNameText = this.add.text(this.player.x, this.player.y, this.playerName, {
       fontFamily: "Monocraft",
       fontSize: '20px',
@@ -610,9 +715,11 @@ export class MainScene extends Phaser.Scene {
   // 15 saniye içinde ağaç kesilmediyse üstte kalıcı görev şeridi göster.
   // Ağaç kesilince (inventoryState.stats.chopped > 0) şerit tamamlanır.
   _scheduleHintEvent() {
+    if (this._hintScheduled) return;
     const defs = getEventsDefs() || {};
     const hint = defs.firstChopHint;
     if (!hint) return;
+    this._hintScheduled = true;
     this._hasChoppedTree = false;
     this.stats = this.stats || {};
     const delay = Math.max(0, Number(hint.delayMs) || 15000);
@@ -696,28 +803,33 @@ export class MainScene extends Phaser.Scene {
     this.helpPanel.show();
   }
 
-  // Sunucudan ilk giriş bildirimi geldiğinde kontrolleri anlatan şeridi göster.
+  // Sunucudan ilk giriş bildirimi geldiğinde kontrolleri anlatan şeridi
+  // yalnızca oyuncu ilk kez başlıyorsa göster (yerel depolama + sunucu bayrağı).
   onWelcome(data) {
     if (!data || data.firstJoin === false) return;
+    if (hasSeenTutorial(this.session, this.playerName)) return;
+    markTutorialSeen(this.session, this.playerName);
     const defs = getEventsDefs() || {};
     const join = defs.firstJoin;
-    if (!join || !this.eventBanner) return;
-    const push = () => {
-      if (!this.eventBanner) return;
-      this.eventBanner.push({
-        id: join.id || 'controls',
-        kind: join.kind || 'notice',
-        title: join.title || '',
-        text: join.text || '',
-        durationMs: join.durationMs || 8000
-      });
-    };
-    const delay = Math.max(0, Number(join.delayMs) || 0);
-    if (delay > 0 && this.time && typeof this.time.delayedCall === 'function') {
-      this.time.delayedCall(delay, push);
-    } else {
-      push();
+    if (join && this.eventBanner) {
+      const push = () => {
+        if (!this.eventBanner) return;
+        this.eventBanner.push({
+          id: join.id || 'controls',
+          kind: join.kind || 'notice',
+          title: join.title || '',
+          text: join.text || '',
+          durationMs: join.durationMs || 8000
+        });
+      };
+      const delay = Math.max(0, Number(join.delayMs) || 0);
+      if (delay > 0 && this.time && typeof this.time.delayedCall === 'function') {
+        this.time.delayedCall(delay, push);
+      } else {
+        push();
+      }
     }
+    this._scheduleHintEvent();
   }
 
   // Başarım açıldı: üstte şerit + arpej sesi + HUD ekonomisi.
@@ -1088,6 +1200,7 @@ export class MainScene extends Phaser.Scene {
     const x = Math.round(this.player.x + side);
     const y = Math.round(this.player.y + 10);
     if (this.terrain && this.terrain.isWaterAt(x, y)) {
+      this._spawnWaterRipple(x, y);
       if (this.eventBanner) {
         const msg = (getEventsDefs() || {}).placeWater || {
           id: 'placeWater', kind: 'notice', text: 'Suyun üstüne bir şey koyamazsın.', durationMs: 3500
@@ -1138,13 +1251,19 @@ export class MainScene extends Phaser.Scene {
     const range = Number(defs.range) > 0 ? Number(defs.range) : 96;
     const terrain = this.terrain;
     let nearWater = false;
+    let waterPoint = null;
     if (terrain && typeof terrain.isWaterAt === 'function') {
-      for (let i = 0; i < 8 && !nearWater; i++) {
-        const angle = (i / 8) * Math.PI * 2;
-        nearWater = terrain.isWaterAt(
-          this.player.x + Math.cos(angle) * range,
-          this.player.y + Math.sin(angle) * range
-        );
+      for (let r = 1; r <= 2 && !nearWater; r++) {
+        const dist = range * (r === 1 ? 0.55 : 1);
+        for (let i = 0; i < 12 && !nearWater; i++) {
+          const angle = (i / 12) * Math.PI * 2 + (r - 1) * 0.26;
+          const wx = this.player.x + Math.cos(angle) * dist;
+          const wy = this.player.y + Math.sin(angle) * dist;
+          if (terrain.isWaterAt(wx, wy)) {
+            nearWater = true;
+            waterPoint = { x: wx, y: wy };
+          }
+        }
       }
     }
     if (!nearWater) {
@@ -1157,9 +1276,35 @@ export class MainScene extends Phaser.Scene {
       return false;
     }
     this._lastFishCastAt = now;
+    if (waterPoint) this._spawnWaterRipple(waterPoint.x, waterPoint.y);
     if (this.sfx && this.sfx.fishCast) this.sfx.fishCast();
     this.network.sendFish();
     return true;
+  }
+
+  // Su kenarında olta atınca suda genişleyen halka dalgası.
+  _spawnWaterRipple(x, y) {
+    if (!this.add || typeof this.add.circle !== 'function') return;
+    const ring = this.add.circle(x, y, 7, 0x000000, 0)
+      .setStrokeStyle(2, 0xd9f0f7, 0.9)
+      .setDepth(2);
+    this.waterRipples.push({ ring, t: 0, dur: 750 });
+  }
+
+  _updateWaterRipples(delta) {
+    if (!this.waterRipples || !this.waterRipples.length) return;
+    const dt = Math.max(0, Number(delta) || 16);
+    for (let i = this.waterRipples.length - 1; i >= 0; i--) {
+      const ripple = this.waterRipples[i];
+      ripple.t += dt;
+      const k = Math.min(1, ripple.t / ripple.dur);
+      ripple.ring.setScale(1 + k * 2.2);
+      ripple.ring.setAlpha(Math.max(0, 0.9 * (1 - k)));
+      if (k >= 1) {
+        ripple.ring.destroy();
+        this.waterRipples.splice(i, 1);
+      }
+    }
   }
 
   // Düşman ödülü altını: kısa bildirim şeridi + toplama sesi.
@@ -1213,6 +1358,29 @@ export class MainScene extends Phaser.Scene {
     } catch (error) {
       return null;
     }
+  }
+
+  // --- Sunucu yetkili envanter taşıma köprüsü ---------------------------
+  inventoryLift(index, half = false) {
+    if (!this.network || !this.network.sendInventoryLift) return;
+    this.network.sendInventoryLift(index, Boolean(half));
+  }
+
+  inventoryPlace(index, one = false) {
+    if (!this.network || !this.network.sendInventoryPlace) return;
+    this.network.sendInventoryPlace(index, Boolean(one));
+  }
+
+  inventoryCancelDrag() {
+    if (!this.network || !this.network.sendInventoryCancel) return;
+    this.network.sendInventoryCancel();
+  }
+
+  inventoryDropDrag() {
+    if (!this.network || !this.network.sendInventoryDrop) return;
+    const x = this.player ? this.player.x : 0;
+    const y = this.player ? this.player.y : 0;
+    this.network.sendInventoryDrop(x, y);
   }
 
   toggleInventory() {
@@ -1269,13 +1437,26 @@ export class MainScene extends Phaser.Scene {
 
   applyInventoryState(state) {
     if (!state) return;
-    // Sunucu mutlak envanteri uygulanmadan önce istemcideki yarım kalmış
-    // taşıma kipini bırak: aksi halde aynı yığın hem sunucudan hem hayaletten
-    // görünüp kopyalanabilir.
-    if (this.inventoryView && this.inventoryView.isDragging) {
-      this.inventoryView._cancelDrag(false);
+    const hasCursor = Object.prototype.hasOwnProperty.call(state, 'cursor');
+    // Envanter taşıma kipi tamamen sunucu yetkili: sunucu cursor alanı
+    // gönderiyorsa hayalet ikon sunucudaki imleçle eşitlenir. Eski sunucu
+    // yanıtlarında (cursor alanı yoksa) yarım kalmış sürüklemeyi bırak.
+    if (hasCursor) {
+      if (state.cursor) {
+        this.inventory.applyState(state.slots);
+        if (this.inventoryView) this.inventoryView.syncCursor(state.cursor);
+      } else {
+        if (this.inventoryView && this.inventoryView.isDragging) {
+          this.inventoryView._cancelDrag(false);
+        }
+        this.inventory.applyState(state.slots);
+      }
+    } else {
+      if (this.inventoryView && this.inventoryView.isDragging) {
+        this.inventoryView._cancelDrag(false);
+      }
+      this.inventory.applyState(state.slots);
     }
-    this.inventory.applyState(state.slots);
     this.stats = state.stats || {};
     if ((Number(this.stats.chopped) || 0) > 0) {
       this._hasChoppedTree = true;
@@ -1360,6 +1541,7 @@ export class MainScene extends Phaser.Scene {
     if (this.enemySystem) this.enemySystem.update(delta);
     this.interactions.updateHover(this.drops);
     this.updateClickEffects();
+    this._updateWaterRipples(delta);
     this.ground.updateWater(time);
     this.dayNight.update(delta);
     if (!this.isStarted) this._updateMenuBackground(delta);

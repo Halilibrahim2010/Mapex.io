@@ -35,7 +35,9 @@ function load() {
     const entry = {
       id: recipe.id,
       inputs: recipe.inputs.map((input) => ({ itemId: input.itemId, count: input.count })),
-      output: { itemId: recipe.output.itemId, count: recipe.output.count }
+      output: { itemId: recipe.output.itemId, count: recipe.output.count },
+      repair: Boolean(recipe.repair),
+      repairAmount: Math.max(0, Math.floor(Number(recipe.repairAmount) || 0))
     };
     recipes.push(entry);
     byId.set(entry.id, entry);
@@ -59,18 +61,26 @@ function matchRecipe(slots) {
     slot && slot.itemId ? { itemId: slot.itemId, count: Math.floor(slot.count) || 0 } : null
   );
   while (norm.length < 4) norm.push(null);
+  let best = null;
+  let bestExcess = Infinity;
   for (const recipe of recipes()) {
     let ok = true;
+    let excess = 0;
     for (let i = 0; i < 4; i++) {
       const want = recipe.inputs[i] || null;
       const got = norm[i];
       if (!want && !got) continue;
       if (!want || !got) { ok = false; break; }
       if (want.itemId !== got.itemId || got.count < want.count) { ok = false; break; }
+      excess += got.count - want.count;
     }
-    if (ok) return recipe;
+    if (!ok) continue;
+    if (excess < bestExcess) {
+      best = recipe;
+      bestExcess = excess;
+    }
   }
-  return null;
+  return best;
 }
 
 module.exports = { recipes, getRecipe, matchRecipe };

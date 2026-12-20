@@ -61,7 +61,7 @@ check('bahsetme metni doğru', mentions[0] && mentions[0].text === 'Ali sohbette
 model.applyIncoming({ kind: 'private', from: 'Ali', to: 'Oyuncu', text: 'gizli' });
 const privates = model.takeNotifications();
 check('özel mesaj bildirimi üretildi', privates.length === 1, JSON.stringify(privates));
-check('özel mesaj metni doğru', privates[0].text === 'Ali sana ozel mesaj gonderdi.', privates[0] && privates[0].text);
+check('özel mesaj metni doğru', privates[0].text === 'Ali sana özel mesaj gönderdi.', privates[0] && privates[0].text);
 
 model.applyIncoming({ kind: 'chat', from: 'Ali', text: '@Ayse naber' });
 check('başkasına bahsetme bildirim üretmez', model.takeNotifications().length === 0);

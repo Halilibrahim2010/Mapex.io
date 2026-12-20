@@ -12,6 +12,7 @@ const { attachSocketHandlers } = require("./game/SocketHandlers");
 const { AdminStore } = require("./game/AdminStore");
 const { createAuthLayer, tryCreatePrismaClient } = require("./auth");
 const { PrismaUserRepository } = require("./auth/PrismaUserRepository");
+const { MemoryUserRepository } = require("./auth/MemoryUserRepository");
 const { createAuthRouter, limiterResetRoute } = require("./auth/routes");
 
 const app = express();
@@ -71,8 +72,15 @@ app.use("/shared", express.static(path.join(CLIENT_ROOT, "shared")));
 // Oyun çekirdeği bu katmanın varlığından habersizdir; yalnızca oturum nesnesini
 // tüketir. Veritabanı olmadan da sunucu eksiksiz çalışır (misafir modu).
 const prisma = tryCreatePrismaClient();
+// Veritabanı yoksa dünya durumu (kesilen nesneler, düşenler, yerleştirilenler)
+// diskteki JSON dosyasında kalıcı tutulur; MAPEX_WORLD_FILE ile değiştirilebilir.
+const worldStateFile = process.env.MAPEX_WORLD_FILE
+  || path.join(__dirname, "data", "world-state.json");
+const accountFile = process.env.MAPEX_ACCOUNT_FILE
+  || path.join(__dirname, "data", "accounts.json");
+const fallbackRepository = new MemoryUserRepository({ worldFile: worldStateFile, accountFile });
 const authLayer = createAuthLayer({
-  repository: prisma ? new PrismaUserRepository(prisma) : undefined,
+  repository: prisma ? new PrismaUserRepository(prisma) : fallbackRepository,
   mode: prisma ? "Harici Veritabanı" : "Dahili Bellek",
 });
 app.use("/auth", createAuthRouter(authLayer));

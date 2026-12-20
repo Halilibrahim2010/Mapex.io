@@ -11,12 +11,14 @@
 //   (AccountSession / GuestSession) yaşar. Yeni bir oturum türü eklendiğinde
 //   bu dosya değişmez.
 const GameData = require('./GameData');
+const CraftingData = require('./CraftingData');
 const { ChatStore } = require('./ChatStore');
 const DebugCommands = require('./DebugCommands');
 const { SessionFactory } = require('../auth/SessionFactory');
 const { AdminStore } = require('./AdminStore');
 const { AchievementSystem } = require('./AchievementSystem');
 const { pickRespawnPoint } = require('./Respawn');
+const { TradeStore } = require('./TradeStore');
 const Rules = require('../../shared/worldRules.js');
 
 function attachSocketHandlers(io, world, store, clock, players, authLayer, adminStoreInput) {
@@ -38,6 +40,24 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   // Başarım takibi (sunucu yetkili) ve ölüm tekrarını önleyen küme.
   const achievements = new AchievementSystem();
   const deadPlayers = new Set();
+  // Oyuncu-arası takas: teklifler sunucuda rehin tutulur; ölüm/kopma/mesafe
+  // durumlarında rehin eşyalar geri iade edilir.
+  const trades = new TradeStore();
+  function cancelTradeForExternal(socketId, reason) {
+    const trade = trades.tradeOf(socketId);
+    if (!trade) return;
+    const result = trades.cancel(socketId, store, reason);
+    if (!result) return;
+    for (const side of [result.trade.a, result.trade.b]) {
+      const sock = io && io.sockets && io.sockets.sockets && io.sockets.sockets.get
+        ? io.sockets.sockets.get(side.id)
+        : null;
+      if (!sock) continue;
+      sock.emit('tradeClosed', { id: result.trade.id, reason });
+      sock.emit('inventoryState', store.snapshot(store.stats.idOf(side.id)));
+      void persistInventory(side.id, null);
+    }
+  }
   // Tüketilebilir eşya (çilek vb.) için oyuncu başına son kullanım zamanı.
   const lastConsumeAt = new Map();
   const lastFishAt = new Map();
@@ -163,6 +183,23 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     return io.sockets.sockets.get(socketId) || null;
   }
 
+  // Elde tutulan aletin kırılıp kırılmadığını oyuncu kaydına yansıtır.
+  function refreshHeldToolState(socketId, player) {
+    if (!player || !player.heldItem) {
+      if (player) player.heldBroken = false;
+      return false;
+    }
+    const def = GameData.def(player.heldItem);
+    const dur = def && def.durability;
+    if (!dur || !(Number(dur.max) > 0)) {
+      player.heldBroken = false;
+      return false;
+    }
+    const usable = store.hasUsableTool(socketId, player.heldItem);
+    player.heldBroken = !usable;
+    return usable;
+  }
+
   // Altın ödülü (ör. düşman öldürme): oturuma ekle, HUD'u güncelle, bildir.
   async function grantGold(socketId, amount, reason) {
     const session = sessionOf.get(socketId);
@@ -218,9 +255,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   function handlePlayerDeath(socketId, player, killerId) {
     if (!socketId || deadPlayers.has(socketId)) return;
     deadPlayers.add(socketId);
+    cancelTradeForExternal(socketId, 'death');
     achievements.recordDeath(socketId, clock);
     const px = player ? Number(player.x) || 0 : 0;
     const py = player ? Number(player.y) || 0 : 0;
+    // Taşıma kipindeki eşya da ölümden nasibini alsın: önce envantere geri
+    // konur, ardından diğer yığınlarla birlikte yarısı düşürülür.
+    if (store.cancelCursor) store.cancelCursor(socketId);
     const result = store.dropOnDeath ? store.dropOnDeath(socketId, px, py) : null;
     if (result) {
       if (result.drops.length && io && typeof io.emit === 'function') {
@@ -309,16 +350,23 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   // kalir ve artimli yazmalarda olusan cift sayim olmaz. Misafirler harictir.
   function inventoryItemsFromSnapshot(snapshot) {
     const items = [];
-    for (const slot of (snapshot && snapshot.slots) || []) {
-      if (!slot || !slot.itemId) continue;
-      const count = Math.max(0, Math.floor(Number(slot.count) || 0));
-      if (count <= 0) continue;
+    const pushItem = (itemId, rawCount) => {
+      if (!itemId) return;
+      const count = Math.max(0, Math.floor(Number(rawCount) || 0));
+      if (count <= 0) return;
       items.push({
-        itemId: slot.itemId,
-        itemType: GameData.typeOfItem(slot.itemId),
+        itemId,
+        itemType: GameData.typeOfItem(itemId),
         count
       });
+    };
+    for (const slot of (snapshot && snapshot.slots) || []) {
+      if (!slot) continue;
+      pushItem(slot.itemId, slot.count);
     }
+    // Taşıma kipindeki imleç de oyuncunun malıdır; araya giren bir kayıt
+    // işlemi eşyayı veritabanından düşürmesin.
+    if (snapshot && snapshot.cursor) pushItem(snapshot.cursor.itemId, snapshot.cursor.count);
     return items;
   }
 
@@ -377,7 +425,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         name: enemy.name,
         groupId: enemy.groupId,
         groupSize: enemy.groupSize
-      });
+      }, clock);
       void grantXp(byId, 'killEnemy');
       // Düşman ganimeti: tanımdaki "loot" listesi yere serilir ve herkese yayınlanır.
       const enemyDef = GameData.enemyDef(enemy.name);
@@ -413,7 +461,8 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     const range = Number(attack.range) || 95;
     const cooldown = Number(attack.cooldownMs) || 420;
     const heldDef = attacker.heldItem ? GameData.def(attacker.heldItem) : null;
-    const weaponBonus = heldDef && heldDef.weapon
+    refreshHeldToolState(socketId, attacker);
+    const weaponBonus = heldDef && heldDef.weapon && !attacker.heldBroken
       ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
       : 0;
     let damage = (Number(attack.damage) || 25) + weaponBonus;
@@ -452,6 +501,15 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       });
     }
     persistPlayerStateNow(targetId, target);
+    if (heldDef && heldDef.weapon && heldDef.durability && store.hasUsableTool(socketId, attacker.heldItem)) {
+      const worn = store.wearTool(socketId, attacker.heldItem, 1);
+      if (worn && worn.snapshot) {
+        const sock = socketById(socketId);
+        if (sock) sock.emit('inventoryState', worn.snapshot);
+        void persistInventory(socketId, worn.snapshot);
+        refreshHeldToolState(socketId, attacker);
+      }
+    }
     if (target.health <= 0) {
       handlePlayerDeath(targetId, target, socketId);
     }
@@ -571,13 +629,21 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         socket.emit('inventoryState', store.snapshot(storageKey));
         // İstemci HUD'u bu olaydan gold/gems/level okur (oyun kodu tip ayrımı yapmaz).
         emitSessionState(socket, session);
-        // Misafirlerin envanter anahtarı her bağlantıda değişir; ilk giriş
-        // bilgisini misafirlerde isimden, kayıtlı hesaplarda anahtardan izle.
-        const guestKey = session.isGuest
-          ? 'guest-name:' + String(player.name || '').toLocaleLowerCase('tr-TR')
-          : storageKey;
-        const firstJoin = !knownKeys.has(guestKey);
-        knownKeys.add(guestKey);
+        // İlk giriş eğitim bildirimleri: kayıtlı hesaplarda kalıcı bayrak,
+        // misafirlerde sunucu ömrü boyunca isimle takip edilir. Böylece
+        // ölüm/doğuş veya sayfa yenileme sonrası tekrar gösterilmez.
+        let firstJoin;
+        if (!session.isGuest && typeof session.tutorialSeen === 'boolean') {
+          firstJoin = !session.tutorialSeen;
+          if (firstJoin && typeof session.markTutorialSeen === 'function') {
+            Promise.resolve(session.markTutorialSeen()).catch((error) =>
+              console.warn('[auth] eğitim durumu yazılamadı:', error.message));
+          }
+        } else {
+          const guestKey = 'guest-name:' + String(player.name || '').toLocaleLowerCase('tr-TR');
+          firstJoin = !knownKeys.has(guestKey);
+          knownKeys.add(guestKey);
+        }
         socket.emit('welcome', { firstJoin });
       });
     });
@@ -605,7 +671,9 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       }
       const player = players.move(socket.id, payload);
       if (player) {
+        refreshHeldToolState(socket.id, player);
         socket.broadcast.emit('playerMoved', player);
+        achievements.recordPosition(socket.id, player.x, player.y);
         maybePersistPlayerState(socket.id);
       }
     });
@@ -617,7 +685,19 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
 
     // Oyuncunun düşmana vurma isteği: mesafe/bekleme sunucuda doğrulanır.
     socket.on('playerAttack', (data) => {
-      world.playerAttack(io, players, socket.id, data);
+      const player = players.get(socket.id);
+      if (player) refreshHeldToolState(socket.id, player);
+      const hit = world.playerAttack(io, players, socket.id, data);
+      if (!hit || !player || !player.heldItem) return;
+      const def = GameData.def(player.heldItem);
+      if (def && def.weapon && def.durability && store.hasUsableTool(socket.id, player.heldItem)) {
+        const worn = store.wearTool(socket.id, player.heldItem, 1);
+        if (worn && worn.snapshot) {
+          socket.emit('inventoryState', worn.snapshot);
+          void persistInventory(socket.id, worn.snapshot);
+          refreshHeldToolState(socket.id, player);
+        }
+      }
     });
 
     // Oyuncuya yumruk (PvP): hedef ölürse envanteri yarısı yere düşer.
@@ -672,6 +752,14 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (!data || typeof data.id !== 'string') return;
       const result = store.chop(socket.id, data.kind, data.id, data.x, data.y);
       if (!result) return;
+      const harvester = players.get(socket.id);
+      if (harvester && harvester.heldItem) {
+        const heldDef = GameData.def(harvester.heldItem);
+        if (heldDef && heldDef.tool && heldDef.tool.action === 'chop') {
+          store.wearTool(socket.id, harvester.heldItem, 1);
+          refreshHeldToolState(socket.id, harvester);
+        }
+      }
       socket.broadcast.emit('objectRemoved', { kind: data.kind, id: data.id });
       if (result.drops.length) io.emit('dropsSpawned', { drops: result.drops });
       if (result.removed) {
@@ -681,7 +769,9 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       void persistWorldNow();
       const storageKey = storageKeyOf(socket);
       if (storageKey) {
-        socket.emit('inventoryState', store.snapshot(storageKey));
+        const snapshot = store.snapshot(storageKey);
+        socket.emit('inventoryState', snapshot);
+        void persistInventory(socket.id, snapshot);
       }
     });
 
@@ -787,10 +877,217 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
 
     // Envanteri sırala: sunucu yetkili slot düzeni, sonuç tüm istemciye yayınlanır.
     socket.on('sortInventory', () => {
+      if (store.cancelCursor) store.cancelCursor(socket.id);
       const state = store.sortInventory(socket.id);
       if (!state) return;
       socket.emit('inventoryState', state);
       void persistInventory(socket.id, state);
+    });
+
+    // --- Sunucu yetkili envanter taşıma (kalıcı sürükleme kipi) -----------
+    // İstemci yalnızca "al / bırak / iptal / yere at" niyetini bildirir;
+    // slotların ve imlecin (cursor) tek sahibi sunucudur.
+    function inventoryUsable() {
+      const player = players.get(socket.id);
+      return Boolean(player && !deadPlayers.has(socket.id));
+    }
+    function emitInventoryCursor(state) {
+      if (!state) {
+        socket.emit('inventoryState', store.snapshot(storageKeyOf(socket)));
+        return;
+      }
+      socket.emit('inventoryState', state);
+      // Slot değişimi hesaba yazılmalı; imleçteki eşya kalıcı envanter
+      // görüntüsüne dahil edilmez (iptal/yere bırakma anında düzelir).
+      if (!state.cursor) void persistInventory(socket.id, state);
+    }
+    socket.on('inventoryLift', (data) => {
+      if (!inventoryUsable()) return;
+      const state = store.lift(socket.id, data && data.index, Boolean(data && data.half));
+      emitInventoryCursor(state);
+    });
+    socket.on('inventoryPlace', (data) => {
+      if (!inventoryUsable()) return;
+      const state = store.placeCursor(socket.id, data && data.index, Boolean(data && data.one));
+      emitInventoryCursor(state);
+    });
+    socket.on('inventoryCancel', () => {
+      const state = store.cancelCursor ? store.cancelCursor(socket.id) : null;
+      if (!state) return;
+      socket.emit('inventoryState', state);
+      void persistInventory(socket.id, state);
+    });
+    socket.on('inventoryDrop', (data) => {
+      if (!inventoryUsable()) return;
+      const player = players.get(socket.id);
+      const x = Number.isFinite(Number(data && data.x)) ? Number(data.x) : (player ? Number(player.x) || 0 : 0);
+      const y = Number.isFinite(Number(data && data.y)) ? Number(data.y) : (player ? Number(player.y) || 0 : 0);
+      const result = store.dropCursor ? store.dropCursor(socket.id, x, y) : null;
+      if (!result) return;
+      socket.emit('inventoryState', result.snapshot);
+      if (result.drops && result.drops.length) {
+        if (io && typeof io.emit === 'function') io.emit('dropsSpawned', { drops: result.drops });
+      }
+      void persistInventory(socket.id, result.snapshot);
+      void persistWorldNow();
+    });
+
+    // --- Oyuncu takası -----------------------------------------------------
+    // Teklifler sunucuda rehin tutulur (escrow); iki onay gelmeden eşya el
+    // değiştirmez. Mesafe/ölüm/kopma guard'ları TradeStore üzerinden yürür.
+    function tradePrecheck(otherId) {
+      const me = players.get(socket.id);
+      const other = players.get(otherId);
+      if (!me || !other) return { ok: false, error: 'Karşı taraf artık burada değil.' };
+      if (deadPlayers.has(socket.id) || deadPlayers.has(otherId)) {
+        return { ok: false, error: 'Hayatta olmayan oyuncularla takas yapılamaz.' };
+      }
+      const dist = Math.hypot((Number(me.x) || 0) - (Number(other.x) || 0),
+        (Number(me.y) || 0) - (Number(other.y) || 0));
+      if (dist > trades.maxDistance) {
+        return { ok: false, error: 'Takas için çok uzaksınız; yaklaşın.' };
+      }
+      return { ok: true };
+    }
+    function tradeNameOf(socketId) {
+      const player = players.get(socketId);
+      return (player && player.name) || 'Oyuncu';
+    }
+    function emitTradeState(trade) {
+      if (!trade) return;
+      const snapshot = trades.snapshot(trade);
+      for (const side of [trade.a, trade.b]) {
+        const sock = socketById(side.id);
+        if (sock) sock.emit('tradeState', snapshot);
+      }
+    }
+
+    socket.on('tradeRequest', (data) => {
+      const toId = data && data.to;
+      if (typeof toId !== 'string' || toId === socket.id) return;
+      const check = tradePrecheck(toId);
+      if (!check.ok) {
+        socket.emit('tradeNotice', { error: check.error });
+        return;
+      }
+      const trade = trades.tradeOf(socket.id);
+      if (trade) {
+        socket.emit('tradeNotice', { error: 'Zaten bir takastasınız.' });
+        return;
+      }
+      const other = socketById(toId);
+      if (!other) {
+        socket.emit('tradeNotice', { error: 'Karşı taraf artık burada değil.' });
+        return;
+      }
+      const result = trades.request(socket.id, tradeNameOf(socket.id), toId, tradeNameOf(toId));
+      if (!result.ok) {
+        socket.emit('tradeNotice', { error: result.error });
+        return;
+      }
+      other.emit('tradeIncoming', { from: socket.id, fromName: tradeNameOf(socket.id) });
+      socket.emit('tradeNotice', { info: `${tradeNameOf(toId)} oyuncusuna takas isteği gönderildi.` });
+    });
+
+    socket.on('tradeRespond', (data) => {
+      const fromId = data && data.from;
+      const accept = Boolean(data && data.accept);
+      if (typeof fromId !== 'string') return;
+      const result = trades.respond(socket.id, fromId, accept);
+      if (!result.ok) {
+        socket.emit('tradeNotice', { error: result.error });
+        return;
+      }
+      if (!accept) {
+        const from = socketById(fromId);
+        if (from) from.emit('tradeNotice', { error: `${tradeNameOf(socket.id)} teklifinizi reddetti.` });
+        return;
+      }
+      const check = tradePrecheck(fromId);
+      if (!check.ok) {
+        trades.cancel(socket.id, store, 'too_far');
+        socket.emit('tradeNotice', { error: check.error });
+        return;
+      }
+      emitTradeState(result.trade);
+    });
+
+    socket.on('tradeOffer', (data) => {
+      const trade = trades.tradeOf(socket.id);
+      if (!trade) return;
+      const result = trades.offerAdd(socket.id, data && data.itemId, data && data.count, store);
+      if (!result.ok) {
+        socket.emit('tradeNotice', { error: result.error });
+        return;
+      }
+      socket.emit('inventoryState', result.snapshot);
+      void persistInventory(socket.id, result.snapshot);
+      emitTradeState(trade);
+    });
+
+    // Teklif satırını geri çek (tamamı veya bir kısmı).
+    socket.on('tradeOfferRemove', (data) => {
+      const trade = trades.tradeOf(socket.id);
+      if (!trade) return;
+      const result = trades.offerRemove(socket.id, data && data.index, data && data.count, store);
+      if (!result.ok) {
+        socket.emit('tradeNotice', { error: result.error });
+        return;
+      }
+      socket.emit('inventoryState', result.snapshot);
+      void persistInventory(socket.id, result.snapshot);
+      emitTradeState(trade);
+    });
+
+    socket.on('tradeClearOffers', () => {
+      const trade = trades.tradeOf(socket.id);
+      if (!trade) return;
+      const result = trades.clearOffers(socket.id, store);
+      if (!result.ok) {
+        socket.emit('tradeNotice', { error: result.error });
+        return;
+      }
+      if (result.snapshot) {
+        socket.emit('inventoryState', result.snapshot);
+        void persistInventory(socket.id, result.snapshot);
+      }
+      emitTradeState(trade);
+    });
+
+    socket.on('tradeAccept', (data) => {
+      const trade = trades.tradeOf(socket.id);
+      if (!trade) return;
+      const accept = Boolean(data && data.accept);
+      if (accept) {
+        const check = tradePrecheck(trade.a.id === socket.id ? trade.b.id : trade.a.id);
+        if (!check.ok) {
+          socket.emit('tradeNotice', { error: check.error });
+          return;
+        }
+      }
+      const result = trades.setAccepted(socket.id, accept, store);
+      if (!result.ok) {
+        socket.emit('tradeNotice', { error: result.error });
+        return;
+      }
+      if (result.completed) {
+        const snapshotA = result.snapshots.a;
+        const snapshotB = result.snapshots.b;
+        for (const side of [result.trade.a, result.trade.b]) {
+          const sock = socketById(side.id);
+          if (!sock) continue;
+          sock.emit('tradeDone', { with: side.id === result.trade.a.id ? result.trade.b.name : result.trade.a.name });
+          sock.emit('inventoryState', side.id === result.trade.a.id ? snapshotA : snapshotB);
+          void persistInventory(side.id, null);
+        }
+        void persistWorldNow();
+        return;
+      }
+      emitTradeState(trade);
+    });
+
+    socket.on('tradeCancel', () => {
+      cancelTradeForExternal(socket.id, 'cancelled');
     });
 
     // --- Sandık / depolama -------------------------------------------------
@@ -970,16 +1267,43 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       void persistInventory(socket.id, result.snapshot);
     });
 
-    // Balık tutma: olta gerekir, bekleme süresi sunucuda uygulanır.
+    // Balık tutma: olta gerekir, bekleme süresi sunucuda uygulanır. Su gövdesi
+    // (küçük göl / büyük göl / deniz) ve hava durumu nadir av şansını değiştirir.
     socket.on('fish', () => {
       const player = players.get(socket.id);
       if (!player || deadPlayers.has(socket.id)) return;
       const defs = GameData.fishingDefs() || {};
       const now = Date.now();
       if (now - (lastFishAt.get(socket.id) || 0) < Math.max(0, Number(defs.cooldownMs) || 0)) return;
-      const result = store.fish(socket.id, defs);
+      const weatherType = (clock.state() && clock.state().weather && clock.state().weather.type) || 'clear';
+      const collision = world && world.enemySystem && world.enemySystem.worldCollision;
+      let waterKind = null;
+      if (collision && typeof collision.waterKindAt === 'function') {
+        const range = Number(defs.range) > 0 ? Number(defs.range) : 96;
+        for (let r = 1; r <= 2 && !waterKind; r++) {
+          const dist = range * (r === 1 ? 0.55 : 1);
+          for (let i = 0; i < 12 && !waterKind; i++) {
+            const angle = (i / 12) * Math.PI * 2 + (r - 1) * 0.26;
+            waterKind = collision.waterKindAt(
+              player.x + Math.cos(angle) * dist,
+              player.y + Math.sin(angle) * dist
+            );
+          }
+        }
+      }
+      const rareMultiplier = Rules.fishingRareMultiplier(
+        defs, GameData.weatherDefs(), waterKind || 'lake', weatherType
+      );
+      const result = store.fish(socket.id, defs, { rareMultiplier, waterKind, weatherType });
       if (!result) return;
       lastFishAt.set(socket.id, now);
+      if (defs.requiresItem) {
+        const worn = store.wearTool(socket.id, defs.requiresItem, 1);
+        if (worn && worn.snapshot) {
+          result.snapshot = worn.snapshot;
+          refreshHeldToolState(socket.id, player);
+        }
+      }
       socket.emit('inventoryState', result.snapshot);
       const itemDef = GameData.def(result.itemId) || {};
       socket.emit('fishCaught', {
@@ -988,6 +1312,8 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         count: result.count
       });
       void persistInventory(socket.id, result.snapshot);
+      if (waterKind) socket.emit('fishWater', { waterKind, weather: weatherType });
+      achievements.recordFish(socket.id, result.itemId, weatherType);
       void grantXp(socket.id, 'fish');
     });
 
@@ -1051,6 +1377,9 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (!Number.isFinite(x) || !Number.isFinite(y)) return;
       const range = Math.max(40, Number(def.placeable.range) || 90) + 40;
       if (Math.hypot(x - player.x, y - player.y) > range) return;
+      // Su üstüne yerleştirme sunucuda da reddedilir (istemciye güvenilmez).
+      const collision = world && world.enemySystem && world.enemySystem.worldCollision;
+      if (collision && typeof collision.isWaterAt === 'function' && collision.isWaterAt(x, y)) return;
       const result = store.placeItem(socket.id, data.itemId, x, y);
       if (!result) return;
       io.emit('objectPlaced', result.placed);
@@ -1082,7 +1411,8 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (state) {
         socket.emit('inventoryState', state);
         void persistInventory(socket.id, state);
-        achievements.recordCraft(socket.id);
+        const recipe = CraftingData.getRecipe(data.recipeId);
+        achievements.recordCraft(socket.id, recipe && recipe.output ? recipe.output.itemId : null);
         void grantXp(socket.id, 'craft');
       }
     });
@@ -1140,6 +1470,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     });
 
     socket.on('disconnect', () => {
+      // Bekleyen takas isteği ve açık takas: rehin eşyalar sahibine döner.
+      for (const key of Array.from(trades.requests.keys())) {
+        const req = trades.requests.get(key);
+        if (req && (req.fromId === socket.id || req.toId === socket.id)) trades.requests.delete(key);
+      }
+      cancelTradeForExternal(socket.id, 'left');
+      if (store.cancelCursor) store.cancelCursor(socket.id);
       persistPlayerStateNow(socket.id, players.get(socket.id));
       players.remove(socket.id);
       store.disconnect(socket.id);
@@ -1179,7 +1516,12 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         }
       }
       if (!fire) continue;
-      const amount = Math.max(0.5, Number(fire.placeable.healPerSecond) * 0.5);
+      const weatherType = (clock.state() && clock.state().weather && clock.state().weather.type) || 'clear';
+      const weatherEffects = (GameData.weatherDefs() && GameData.weatherDefs().effects) || {};
+      const effect = weatherEffects[weatherType] || {};
+      const healMult = Number(effect.campfireHealMultiplier) > 0
+        ? Number(effect.campfireHealMultiplier) : 1;
+      const amount = Math.max(0.5, Number(fire.placeable.healPerSecond) * 0.5 * healMult);
       player.health = Math.min(maxHealth, health + amount);
       if (io && typeof io.emit === 'function') {
         io.emit('playerHealthUpdate', {
@@ -1194,9 +1536,26 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
 
   // Hayatta kalma günlerini ve kamp ateşi şifasını periyodik kontrol et
   // (unref: test sürecini tutmaz).
+  // Takas mesafe bekçisi: uzaklaşan veya kaybolan tarafın takası iptal
+  // edilir, rehin eşyalar sahiplerine döner.
+  function checkTradeDistances() {
+    for (const trade of Array.from(trades.trades.values())) {
+      const pa = players.get(trade.a.id);
+      const pb = players.get(trade.b.id);
+      if (!pa || !pb) {
+        cancelTradeForExternal(trade.a.id, 'left');
+        continue;
+      }
+      const dist = Math.hypot((Number(pa.x) || 0) - (Number(pb.x) || 0),
+        (Number(pa.y) || 0) - (Number(pb.y) || 0));
+      if (dist > trades.maxDistance) cancelTradeForExternal(trade.a.id, 'too_far');
+    }
+  }
+
   const survivalTimer = setInterval(() => {
     achievements.tick(clock);
     applyCampfireHealing();
+    checkTradeDistances();
   }, 500);
   if (survivalTimer.unref) survivalTimer.unref();
 

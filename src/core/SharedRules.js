@@ -11,6 +11,7 @@ export const {
   BLOOD_MOON_EVERY_DAYS,
   dayInfoAt,
   isBloodMoonAt,
+  bloodMoonPressure,
   WeatherTimeline
 } = MapexTimeRules;
 
@@ -45,6 +46,9 @@ export const {
   groundTextureAtCell,
   lakesAt,
   waterDepthAt,
+  waterInfoAt,
+  fishingRareMultiplier,
+  ruinAt,
   resolveVariant,
   resolveFootprint,
   resolveCollider,
@@ -53,6 +57,7 @@ export const {
   claimFootprint,
   overlapsWater,
   generateSpawn,
+  generateRuinObjects,
   generateObjects,
   isPointBlocked,
   pickRespawnPoint

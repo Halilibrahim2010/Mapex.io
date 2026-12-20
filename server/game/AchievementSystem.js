@@ -2,6 +2,7 @@
 // yetkilidir; hangi başarımın açıldığını burada izlenir ve onUnlock kancasıyla
 // altın ödenir + istemciye duyurulur.
 const GameData = require('./GameData');
+const { isBloodMoonAt } = require('../../shared/timeRules.js');
 
 const DAY_LENGTH_MS = 15 * 60 * 1000;
 
@@ -9,6 +10,18 @@ function currentDay(clock) {
   const now = clock && typeof clock.now === 'function' ? clock.now() : Date.now();
   const start = (10 / 24) * DAY_LENGTH_MS; // GameClock START_HOUR = 10
   return Math.floor((now - start) / DAY_LENGTH_MS);
+}
+
+function bloodMoonNow(clock) {
+  if (!clock) return false;
+  if (typeof clock.state === 'function') {
+    const state = clock.state();
+    if (state && typeof state.bloodMoon === 'boolean') return state.bloodMoon;
+  }
+  if (typeof clock.now === 'function') {
+    return isBloodMoonAt(clock.now(), DAY_LENGTH_MS);
+  }
+  return false;
 }
 
 class AchievementSystem {
@@ -31,7 +44,11 @@ class AchievementSystem {
       days: 0,
       dayMarker: currentDay(clock),
       alive: true,
-      pack: null
+      pack: null,
+      bloodMoonSeen: false,
+      bloodMoonKills: 0,
+      maxDistance: 0,
+      craftedItems: {}
     };
     this.players.set(socketId, state);
     return state;
@@ -76,13 +93,24 @@ class AchievementSystem {
     return null;
   }
 
-  recordKillEnemy(socketId, enemy) {
+  recordKillEnemy(socketId, enemy, clock) {
     const state = this._state(socketId);
     if (!state || !enemy) return null;
     const name = enemy.name;
     if (!name) return null;
     state.killsByName[name] = (state.killsByName[name] || 0) + 1;
     let unlocked = null;
+
+    // Kanlı ay avı: aynı gece içinde öldürülen yaratıklar sayılır.
+    if (bloodMoonNow(clock)) {
+      state.bloodMoonKills += 1;
+      for (const def of this.defs) {
+        if (def.trigger !== 'kill_blood_moon' || state.unlocked.has(def.id)) continue;
+        if (state.bloodMoonKills >= (Number(def.count) || 1)) {
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+      }
+    }
 
     // Tek canavar avı (ve genel sayaç).
     const totalKills = Object.values(state.killsByName).reduce((a, b) => a + b, 0);
@@ -115,14 +143,55 @@ class AchievementSystem {
     return unlocked;
   }
 
-  recordCraft(socketId) {
+  recordCraft(socketId, itemId) {
     const state = this._state(socketId);
     if (!state) return null;
     state.crafts += 1;
+    if (itemId) {
+      state.craftedItems[itemId] = (state.craftedItems[itemId] || 0) + 1;
+    }
     let unlocked = null;
     for (const def of this.defs) {
-      if (def.trigger !== 'craft' || state.unlocked.has(def.id)) continue;
-      if (state.crafts >= (Number(def.count) || 1)) {
+      if (state.unlocked.has(def.id)) continue;
+      if (def.trigger === 'craft') {
+        if (state.crafts >= (Number(def.count) || 1)) {
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+      } else if (def.trigger === 'craft_item') {
+        if (!itemId || def.itemId !== itemId) continue;
+        if ((state.craftedItems[itemId] || 0) >= (Number(def.count) || 1)) {
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+      }
+    }
+    return unlocked;
+  }
+
+  // Şansa bağlı balık avı: tür + hava durumu eşleşirse başarım açılır.
+  recordFish(socketId, itemId, weatherType) {
+    const state = this._state(socketId);
+    if (!state || !itemId) return null;
+    let unlocked = null;
+    for (const def of this.defs) {
+      if (def.trigger !== 'fish_catch' || state.unlocked.has(def.id)) continue;
+      if (def.itemId && def.itemId !== itemId) continue;
+      if (def.weather && def.weather !== weatherType) continue;
+      unlocked = this._unlock(socketId, state, def) || unlocked;
+    }
+    return unlocked;
+  }
+
+  // Keşif: başlangıç noktasından uzaklaşma mesafesi.
+  recordPosition(socketId, x, y) {
+    const state = this._state(socketId);
+    if (!state) return null;
+    const distance = Math.hypot(Number(x) || 0, Number(y) || 0);
+    if (distance <= state.maxDistance) return null;
+    state.maxDistance = distance;
+    let unlocked = null;
+    for (const def of this.defs) {
+      if (def.trigger !== 'explore_distance' || state.unlocked.has(def.id)) continue;
+      if (distance >= (Number(def.distance) || 2400)) {
         unlocked = this._unlock(socketId, state, def) || unlocked;
       }
     }
@@ -148,6 +217,8 @@ class AchievementSystem {
     state.days = 0;
     state.dayMarker = currentDay(clock);
     state.pack = null;
+    state.bloodMoonSeen = false;
+    state.bloodMoonKills = 0;
   }
 
   recordRespawn(socketId, clock) {
@@ -157,15 +228,30 @@ class AchievementSystem {
     state.days = 0;
     state.dayMarker = currentDay(clock);
     state.pack = null;
+    state.bloodMoonSeen = false;
+    state.bloodMoonKills = 0;
   }
 
-  // Her tick'te çağrılır: gün dönümlerini sayar ve 5 gün başarımını açar.
+  // Her tick'te çağrılır: gün dönümlerini sayar, 5 gün ve kanlı ay
+  // başarımlarını açar.
   tick(clock) {
     const day = currentDay(clock);
+    const bloodMoon = bloodMoonNow(clock);
     for (const [socketId, state] of this.players) {
       if (!state.alive) {
         state.dayMarker = day;
+        state.bloodMoonSeen = false;
         continue;
+      }
+      if (bloodMoon) {
+        state.bloodMoonSeen = true;
+      } else if (state.bloodMoonSeen) {
+        state.bloodMoonSeen = false;
+        for (const def of this.defs) {
+          if (def.trigger === 'survive_blood_moon' && !state.unlocked.has(def.id)) {
+            this._unlock(socketId, state, def);
+          }
+        }
       }
       if (day > state.dayMarker) {
         state.days += day - state.dayMarker;

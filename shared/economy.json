@@ -57,6 +57,55 @@
       "gold": 20,
       "trigger": "kill_player",
       "count": 1
+    },
+    {
+      "id": "blood_moon_survivor",
+      "name": "Kanlı Aydan Sağ Çıktın",
+      "desc": "Kanlı ay gecesini ölmeden atlatıp şafak sökmesini gördün. Kızıl gökyüzü hâlâ rüyalarında.",
+      "gold": 150,
+      "trigger": "survive_blood_moon"
+    },
+    {
+      "id": "blood_moon_hunter",
+      "name": "Kızıl Avcı",
+      "desc": "Kanlı ay gecesinde 8 yaratık avladın. Karanlık bile senden çekiniyor.",
+      "gold": 120,
+      "trigger": "kill_blood_moon",
+      "count": 8
+    },
+    {
+      "id": "storm_angler",
+      "name": "Fırtına Balıkçısı",
+      "desc": "Yağmur yağarken nadir bir Şanslı Balık yakaladın. Şansın gerçekten yağmurdan mı geliyor?",
+      "gold": 80,
+      "trigger": "fish_catch",
+      "itemId": "rare_fish",
+      "weather": "rain"
+    },
+    {
+      "id": "alchemist",
+      "name": "Efsanevi Simyacı",
+      "desc": "Nadir parçaları birleştirip Kahraman İksiri ürettin. Bu tarif herkese nasip olmaz.",
+      "gold": 100,
+      "trigger": "craft_item",
+      "itemId": "hero_brew",
+      "count": 1
+    },
+    {
+      "id": "deep_wanderer",
+      "name": "Uzak Diyarların Yolcusu",
+      "desc": "Başlangıç noktasından 75 karo uzaklaştın. Haritanın kenarı artık sana yakın.",
+      "gold": 90,
+      "trigger": "explore_distance",
+      "distance": 2400
+    },
+    {
+      "id": "veteran",
+      "name": "Kıdemli Avcı",
+      "desc": "Toplam 25 yaratık avladın. Ormanın artık senin için bir sırrı kalmadı.",
+      "gold": 80,
+      "trigger": "kill_enemy",
+      "count": 25
     }
   ],
   "progression": {
@@ -104,125 +153,125 @@
         "id": "berry_bundle",
         "itemId": "berry",
         "count": 3,
-        "price": 12
+        "price": 18
       },
       {
         "id": "wood_bundle",
         "itemId": "wood",
         "count": 5,
-        "price": 10
+        "price": 30
       },
       {
         "id": "stone_bundle",
         "itemId": "stone",
         "count": 5,
-        "price": 10
+        "price": 35
       },
       {
         "id": "torch",
         "itemId": "torch",
         "count": 1,
-        "price": 15
+        "price": 45
       },
       {
         "id": "campfire",
         "itemId": "campfire",
         "count": 1,
-        "price": 25
+        "price": 90
       },
       {
         "id": "fishing_rod",
         "itemId": "fishing_rod",
         "count": 1,
-        "price": 30
+        "price": 130
       },
       {
         "id": "chest",
         "itemId": "chest",
         "count": 1,
-        "price": 40
+        "price": 170
       },
       {
         "id": "stone_axe",
         "itemId": "stone_axe",
         "count": 1,
-        "price": 45
+        "price": 180
       },
       {
         "id": "stone_sword",
         "itemId": "stone_sword",
         "count": 1,
-        "price": 55
+        "price": 210
       },
       {
         "id": "hearty_stew",
         "itemId": "hearty_stew",
         "count": 1,
-        "price": 28
+        "price": 70
       },
       {
         "id": "fish_skewer",
         "itemId": "fish_skewer",
         "count": 1,
-        "price": 30
+        "price": 75
       },
       {
         "id": "speed_tonic",
         "itemId": "speed_tonic",
         "count": 1,
-        "price": 65
+        "price": 170
       },
       {
         "id": "stone_skin",
         "itemId": "stone_skin",
         "count": 1,
-        "price": 70
+        "price": 190
       },
       {
         "id": "hero_brew",
         "itemId": "hero_brew",
         "count": 1,
-        "price": 120
+        "price": 400
       },
       {
         "id": "wood_axe",
         "itemId": "wood_axe",
         "count": 1,
-        "price": 20
+        "price": 65
       },
       {
         "id": "wood_sword",
         "itemId": "wood_sword",
         "count": 1,
-        "price": 18
+        "price": 60
       },
       {
         "id": "wood_knife",
         "itemId": "wood_knife",
         "count": 1,
-        "price": 10
+        "price": 38
       },
       {
         "id": "stone_knife",
         "itemId": "stone_knife",
         "count": 1,
-        "price": 22
+        "price": 80
       },
       {
         "id": "barrel",
         "itemId": "barrel",
         "count": 1,
-        "price": 30
+        "price": 105
       }
     ],
     "sell": [
       {
         "itemId": "wood",
-        "price": 2
+        "price": 1
       },
       {
         "itemId": "stone",
-        "price": 2
+        "price": 1
       },
       {
         "itemId": "stick",
@@ -230,75 +279,75 @@
       },
       {
         "itemId": "berry",
-        "price": 4
+        "price": 1
       },
       {
         "itemId": "fish",
-        "price": 6
+        "price": 2
       },
       {
         "itemId": "rare_fish",
-        "price": 12
+        "price": 5
       },
       {
         "itemId": "red_essence",
-        "price": 8
+        "price": 4
       },
       {
         "itemId": "shadow_dust",
-        "price": 8
+        "price": 4
       },
       {
         "itemId": "ember_shard",
-        "price": 9
+        "price": 5
       },
       {
         "itemId": "hearty_stew",
-        "price": 14
+        "price": 18
       },
       {
         "itemId": "fish_skewer",
-        "price": 15
-      },
-      {
-        "itemId": "speed_tonic",
-        "price": 32
-      },
-      {
-        "itemId": "stone_skin",
-        "price": 35
-      },
-      {
-        "itemId": "hero_brew",
-        "price": 60
-      },
-      {
-        "itemId": "campfire",
-        "price": 12
-      },
-      {
-        "itemId": "torch",
-        "price": 7
-      },
-      {
-        "itemId": "fishing_rod",
-        "price": 15
-      },
-      {
-        "itemId": "chest",
         "price": 20
       },
       {
+        "itemId": "speed_tonic",
+        "price": 45
+      },
+      {
+        "itemId": "stone_skin",
+        "price": 50
+      },
+      {
+        "itemId": "hero_brew",
+        "price": 110
+      },
+      {
+        "itemId": "campfire",
+        "price": 25
+      },
+      {
+        "itemId": "torch",
+        "price": 12
+      },
+      {
+        "itemId": "fishing_rod",
+        "price": 35
+      },
+      {
+        "itemId": "chest",
+        "price": 45
+      },
+      {
         "itemId": "stone_axe",
-        "price": 22
+        "price": 48
       },
       {
         "itemId": "stone_sword",
-        "price": 27
+        "price": 55
       },
       {
         "itemId": "stone_wall",
-        "price": 10
+        "price": 12
       },
       {
         "itemId": "wood_fence",
@@ -306,23 +355,23 @@
       },
       {
         "itemId": "wood_axe",
-        "price": 10
+        "price": 18
       },
       {
         "itemId": "wood_sword",
-        "price": 9
+        "price": 16
       },
       {
         "itemId": "wood_knife",
-        "price": 5
+        "price": 10
       },
       {
         "itemId": "stone_knife",
-        "price": 11
+        "price": 22
       },
       {
         "itemId": "barrel",
-        "price": 15
+        "price": 28
       }
     ]
   }

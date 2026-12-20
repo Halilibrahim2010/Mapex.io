@@ -351,8 +351,13 @@
   }
 
   // --- Göller / su ---------------------------------------------------------
-  function lakesAt(chunkSize, lakeCfg, chunkX, chunkY) {
-    const cfg = lakeCfg || { chance: 0 };
+  // Su gövdeleri üç kademedir:
+  //   lake  : mevcut küçük, tek chunk'a sığan göller (nadir balık şansı düşük)
+  //   large : birden çok chunk'a yayılan büyük göller (bölge başına deterministik)
+  //   sea   : çok büyük, pratikte ucu görünmeyen denizler (çok nadir)
+  // Büyük göl ve denizler bölge (region) tohumundan üretilir; her chunk yalnızca
+  // kendisine değen gövdeleri yerel koordinatlara çevirerek görür.
+  function smallLakesAt(chunkSize, cfg, chunkX, chunkY) {
     const rnd = randomAt(chunkX, chunkY, 3);
     const lakes = [];
     if (rnd() < (cfg.chance || 0)) {
@@ -378,25 +383,157 @@
           )
         );
       }
-      lakes.push({ circles });
+      lakes.push({ kind: 'lake', circles });
     }
     return lakes;
   }
 
-  function waterDepthAt(lakes, col, row) {
-    let best = -1;
+  // Bölge (region) koordinatından deterministik su gövdesi üretir. Dönüş:
+  // { kind, circles:[{cx,cy,r}] } (koordinatlar karo/global) veya null.
+  function regionWaterBody(chunkSize, spec, kind, salt, regionX, regionY) {
+    if (!spec || !(Number(spec.chance) > 0)) return null;
+    const regionChunks = Math.max(1, Math.floor(Number(spec.regionChunks) || 6));
+    const rnd = seededRandom(chunkSeed(regionX, regionY, salt));
+    if (rnd() >= Number(spec.chance)) return null;
+    const regionTiles = regionChunks * chunkSize;
+    const offsetX = (rnd() - 0.5) * regionTiles * 0.7;
+    const offsetY = (rnd() - 0.5) * regionTiles * 0.7;
+    const cx = (regionX + 0.5) * regionTiles + offsetX;
+    const cy = (regionY + 0.5) * regionTiles + offsetY;
+    const baseR = (Number(spec.minRadius) || 5)
+      + rnd() * (Number(spec.radiusSpread) || 0);
+    const circles = [{ cx, cy, r: baseR }];
+    const lobeCount = Math.max(0, Math.floor(Number(spec.minLobes) || 0))
+      + Math.floor(rnd() * (Number(spec.lobeSpread) || 0));
+    for (let i = 0; i < lobeCount; i++) {
+      const angle = rnd() * Math.PI * 2;
+      const dist = baseR * (0.45 + rnd() * 0.5);
+      circles.push({
+        cx: cx + Math.cos(angle) * dist,
+        cy: cy + Math.sin(angle) * dist,
+        r: (Number(spec.lobeMinRadius) || 2) + rnd() * (Number(spec.lobeRadiusSpread) || 0)
+      });
+    }
+    return { kind, circles };
+  }
+
+  function lakesAt(chunkSize, lakeCfg, chunkX, chunkY) {
+    const cfg = lakeCfg || { chance: 0 };
+    const bodies = smallLakesAt(chunkSize, cfg, chunkX, chunkY);
+    const cs = Math.max(1, Math.floor(Number(chunkSize) || 16));
+    const gx0 = chunkX * cs;
+    const gy0 = chunkY * cs;
+    const gx1 = gx0 + cs - 1;
+    const gy1 = gy0 + cs - 1;
+    const addRegionBodies = (spec, kind, salt) => {
+      if (!spec || !(Number(spec.chance) > 0)) return;
+      const regionChunks = Math.max(1, Math.floor(Number(spec.regionChunks) || 6));
+      const regionTiles = regionChunks * cs;
+      const maxR = (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0)
+        + (Number(spec.lobeMinRadius) || 0) + (Number(spec.lobeRadiusSpread) || 0)
+        + (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0);
+      const minRx = Math.floor((gx0 - maxR) / regionTiles);
+      const maxRx = Math.floor((gx1 + maxR) / regionTiles);
+      const minRy = Math.floor((gy0 - maxR) / regionTiles);
+      const maxRy = Math.floor((gy1 + maxR) / regionTiles);
+      for (let ry = minRy; ry <= maxRy; ry++) {
+        for (let rx = minRx; rx <= maxRx; rx++) {
+          const body = regionWaterBody(cs, spec, kind, salt, rx, ry);
+          if (!body) continue;
+          let touches = false;
+          for (const circle of body.circles) {
+            if (circle.cx + circle.r < gx0 || circle.cx - circle.r > gx1
+              || circle.cy + circle.r < gy0 || circle.cy - circle.r > gy1) continue;
+            touches = true;
+            break;
+          }
+          if (!touches) continue;
+          bodies.push({
+            kind,
+            circles: body.circles.map((circle) => ({
+              cx: circle.cx - gx0,
+              cy: circle.cy - gy0,
+              r: circle.r
+            }))
+          });
+        }
+      }
+    };
+    addRegionBodies(cfg.large, 'large', 71);
+    addRegionBodies(cfg.sea, 'sea', 83);
+    return bodies;
+  }
+
+  // Su gövdesi bilgisi: { depth (0..1, su değilse -1), kind ('lake'|'large'|'sea'|null) }.
+  function waterInfoAt(lakes, col, row) {
+    let bestDepth = -1;
+    let bestKind = null;
     for (const lake of lakes || []) {
-      for (const circle of lake.circles) {
+      for (const circle of lake.circles || []) {
         const dx = col - circle.cx;
         const dy = row - circle.cy;
         const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist <= circle.r) {
           const depth = 1 - dist / circle.r;
-          if (depth > best) best = depth;
+          if (depth > bestDepth) {
+            bestDepth = depth;
+            bestKind = (lake && lake.kind) || 'lake';
+          }
         }
       }
     }
-    return best;
+    return { depth: bestDepth, kind: bestKind };
+  }
+
+  function waterDepthAt(lakes, col, row) {
+    return waterInfoAt(lakes, col, row).depth;
+  }
+
+  // Balık avı nadir ödül çarpanı: su gövdesi büyüdükçe ve yağmurda artar;
+  // küçük gölde hafif düşüktür (uçurum değil, kademeli fark).
+  function fishingRareMultiplier(fishingCfg, weatherDefs, waterKind, weatherType) {
+    const tiers = (fishingCfg && fishingCfg.tierRareMultipliers) || {};
+    let mult = Number.isFinite(Number(tiers[waterKind])) ? Number(tiers[waterKind]) : 1;
+    if (!(mult > 0)) mult = 1;
+    const effects = (weatherDefs && weatherDefs.effects) || {};
+    const effect = effects[weatherType || 'clear'];
+    const weatherMult = effect && Number(effect.rareFishWeightMultiplier);
+    if (Number.isFinite(weatherMult) && weatherMult > 0) mult *= weatherMult;
+    return mult;
+  }
+
+  // --- Harabeler / ilgi noktaları ------------------------------------------
+  // Her chunk için deterministik, nadir bir harabe noktası üretir. Dönüş:
+  // { id, kind, x, y, radius, factor? } veya null. Konum chunk ortasına
+  // yakın seçilir; su üstüne denk gelirse çağıran isWaterAt ile atlar.
+  function ruinAt(chunkSize, tileSize, ruinCfg, chunkX, chunkY) {
+    const cfg = ruinCfg || {};
+    if (!(Number(cfg.chance) > 0)) return null;
+    const rnd = randomAt(chunkX, chunkY, 57);
+    if (rnd() >= Number(cfg.chance)) return null;
+    const types = Array.isArray(cfg.types) && cfg.types.length
+      ? cfg.types
+      : [{ id: 'camp', weight: 1, radiusTiles: 7 }];
+    const total = types.reduce((sum, type) => sum + Math.max(0, Number(type.weight) || 0), 0);
+    let roll = rnd() * (total > 0 ? total : 1);
+    let chosen = types[types.length - 1];
+    for (const type of types) {
+      roll -= Math.max(0, Number(type.weight) || 0);
+      if (roll < 0) { chosen = type; break; }
+    }
+    const cs = Math.max(1, Math.floor(Number(chunkSize) || 16));
+    const ts = Math.max(1, Number(tileSize) || 32);
+    const tileX = (0.25 + rnd() * 0.5) * cs;
+    const tileY = (0.25 + rnd() * 0.5) * cs;
+    return {
+      id: `ruin:${chunkX},${chunkY}`,
+      kind: chosen.id || 'camp',
+      chunkX,
+      chunkY,
+      x: (chunkX * cs + tileX) * ts,
+      y: (chunkY * cs + tileY) * ts,
+      radiusTiles: Math.max(3, Number(chosen.radiusTiles) || 7)
+    };
   }
 
   // --- Nesne çözümleme -----------------------------------------------------
@@ -529,6 +666,60 @@
     return list;
   }
 
+  // Harabe içeriğini deterministik üretir: tür seçimi, yapı yerleşimi ve
+  // sandık konumu chunk tohumundan gelir. Dönüş: [{ type, x, y, texture }].
+  function generateRuinObjects(options) {
+    const { objects, ruinConfig, chunkSize, tileSize, chunkX, chunkY, isWaterAt } = options;
+    const site = ruinAt(chunkSize, tileSize, ruinConfig, chunkX, chunkY);
+    if (!site) return { site: null, list: [] };
+    const rnd = randomAt(chunkX, chunkY, 61);
+    const ts = Math.max(1, Number(tileSize) || 32);
+    const list = [];
+    const tryAdd = (type, x, y, texture) => {
+      const def = objects && objects[type];
+      if (!def) return null;
+      if (typeof isWaterAt === 'function' && isWaterAt(x, y)) return null;
+      const entry = {
+        itemId: type,
+        size: 'big',
+        isBig: true,
+        texture,
+        x,
+        y,
+        chunkX,
+        chunkY,
+        index: 0
+      };
+      return entry;
+    };
+    const pick = (type) => {
+      const def = objects && objects[type];
+      const textures = (def && def.sprite && def.sprite.textures) || [];
+      if (!textures.length) return null;
+      return textures[Math.min(textures.length - 1, Math.floor(rnd() * textures.length))];
+    };
+    const houseTex = pick('ruin_house');
+    const tentTex = pick('ruin_tent');
+    const cacheTex = pick('ruin_cache');
+    if (site.kind === 'house') {
+      const house = tryAdd('ruin_house', site.x, site.y, houseTex);
+      if (house) list.push(house);
+      const cache = tryAdd('ruin_cache', site.x + 72, site.y + 42, cacheTex);
+      if (cache) list.push(cache);
+    } else {
+      const tentA = tryAdd('ruin_tent', site.x - 46, site.y - 12, tentTex);
+      if (tentA) list.push(tentA);
+      const tentB = tryAdd('ruin_tent', site.x + 58, site.y - 24, pick('ruin_tent'));
+      if (tentB) list.push(tentB);
+      const cache = tryAdd('ruin_cache', site.x + 4, site.y + 46, cacheTex);
+      if (cache) list.push(cache);
+    }
+    // Harabe yerleşimi su üstüne denk geldiyse hiç yapı üretme.
+    if (!list.length) return { site: null, list: [] };
+    list.forEach((entry, index) => { entry.index = index; });
+    return { site, list };
+  }
+
   // Tüm veri odaklı nesne türlerini tek geçişte üretir (JSON anahtar sırası).
   function generateObjects(options) {
     const {
@@ -543,6 +734,26 @@
       : (biomeConfig
         ? (x, y) => tileIsDesertAtWorld(biomeConfig, chunkSize, safeTileSize, x, y)
         : null);
+    // Harabeler normal nesnelerden önce üretilir; ayak izleri rezerve edilir ki
+    // ağaç/taş harabenin içine doğmasın.
+    if (options.ruinConfig) {
+      const ruin = generateRuinObjects({
+        objects, ruinConfig: options.ruinConfig, chunkSize, tileSize,
+        chunkX, chunkY, isWaterAt
+      });
+      if (ruin.site) {
+        const byType = {};
+        for (const entry of ruin.list) {
+          const def = objects[entry.itemId];
+          if (!def) continue;
+          if (!claimFootprint(entry.x, entry.y, def, entry.texture, taken, safeTileSize)) continue;
+          if (!byType[entry.itemId]) byType[entry.itemId] = [];
+          entry.index = byType[entry.itemId].length;
+          byType[entry.itemId].push(entry);
+        }
+        for (const [type, entries] of Object.entries(byType)) result[type] = entries;
+      }
+    }
     for (const [id, def] of Object.entries(objects || {})) {
       if (!def || !def.spawn || !(def.spawn.chance > 0)) continue;
       const desertBlocked = biomeSpawnMultiplier(biomeConfig, 'desert', id) <= 0;
@@ -668,6 +879,9 @@
     groundTextureAtCell,
     lakesAt,
     waterDepthAt,
+    waterInfoAt,
+    fishingRareMultiplier,
+    ruinAt,
     resolveVariant,
     resolveFootprint,
     resolveCollider,
@@ -676,6 +890,7 @@
     claimFootprint,
     overlapsWater,
     generateSpawn,
+    generateRuinObjects,
     generateObjects,
     isPointBlocked,
     pickRespawnPoint

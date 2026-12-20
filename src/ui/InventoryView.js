@@ -41,7 +41,30 @@ export class InventoryView {
     this._onPointerMove = null;
     this._onPointerUp = null;
     this._onPointerDown = null;
+    this._lastPointer = { x: 0, y: 0 };
     ensureIconPlaceholder(scene);
+  }
+
+  // Üretim sahnesinde taşıma işlemleri sunucuya iletilir; saf UI testlerinde
+  // (scene.inventoryLift yoksa) yerel geri dönüş davranışı korunur.
+  _authoritative() {
+    return Boolean(this.scene && typeof this.scene.inventoryLift === 'function');
+  }
+
+  // Sunucudan gelen imleç (cursor) durumunu hayalet ikona yansıtır.
+  syncCursor(cursor) {
+    if (!cursor || !cursor.itemId || !(Number(cursor.count) > 0)) {
+      if (this._dragItem) this._cancelDrag(false);
+      return;
+    }
+    this._dragItem = { itemId: cursor.itemId, count: Math.max(1, Math.floor(Number(cursor.count) || 1)) };
+    if (cursor.durability !== undefined) this._dragItem.durability = Number(cursor.durability) || 0;
+    this._dragSourceIndex = null;
+    const p = this._lastPointer || { x: 0, y: 0 };
+    this._createGhost(this._dragItem.itemId, p.x, p.y);
+    if (this.scene.input && this.scene.input.setDefaultCursor) {
+      this.scene.input.setDefaultCursor("grabbing");
+    }
   }
 
   // Nesnenin envanterde gösterilecek ikon anahtarı (JSON'daki ilk texture).
@@ -64,10 +87,18 @@ export class InventoryView {
   }
 
   // Eşyanın kısa etki açıklaması (hover ipucu için, JSON tanımından türetilir).
-  describeOf(itemId) {
+  describeOf(itemId, slotData = null) {
     const def = getObjectDef(itemId);
     if (!def) return '';
     const parts = [];
+    if (def.durability && Number(def.durability.max) > 0) {
+      const max = Number(def.durability.max);
+      const current = slotData && slotData.durability !== undefined
+        ? Number(slotData.durability) : max;
+      if (current <= 0) parts.push('Körelmiş (onarım gerek)');
+      else parts.push(`Dayanıklılık: ${Math.round(current)}/${max}`);
+      if (def.durability.repairItem) parts.push('onarım tarifiyle tamir et');
+    }
     if (def.consume) {
       if (Number(def.consume.health) > 0) parts.push(`+${Number(def.consume.health)} can`);
       if (Number(def.consume.energy) > 0) parts.push(`+${Number(def.consume.energy)} enerji`);
@@ -369,13 +400,18 @@ export class InventoryView {
   _bindWindowInput() {
     if (this._onPointerMove) return;
     this._onPointerMove = (pointer) => {
-      if (this._ghostIcon && pointer) {
+      if (!pointer) return;
+      this._lastPointer = { x: pointer.x, y: pointer.y };
+      if (this._ghostIcon) {
         this._ghostIcon.setPosition(pointer.x, pointer.y);
       }
     };
     // Panel dışına tıklama: taşınan yığının tamamı yere bırakılır. Hücre ve
     // üretim slotu tıklamaları kendi pointerdown işleyicilerinde ele alınır.
-    this._onPointerDown = (pointer) => this._handleGlobalPointerDown(pointer);
+    this._onPointerDown = (pointer) => {
+      if (pointer) this._lastPointer = { x: pointer.x, y: pointer.y };
+      this._handleGlobalPointerDown(pointer);
+    };
     this.scene.input.on("pointermove", this._onPointerMove);
     this.scene.input.on("pointerdown", this._onPointerDown);
   }
@@ -463,6 +499,10 @@ export class InventoryView {
     }
     const item = this._dragItem;
     if (!item) return;
+    if (this._authoritative()) {
+      this.inventoryDropToWorld();
+      return;
+    }
     this._cancelDrag(false);
     if (this.scene.dropItem) this.scene.dropItem(item.itemId, item.count);
     if (this.scene.inventoryUi) this.scene.inventoryUi.refresh();
@@ -475,12 +515,15 @@ export class InventoryView {
     const group = this.scene.add.group();
     const d = UI_DEPTH;
 
+    // Karartma katmanı her zaman ekranın TAM ortasına hizalanır; üretim
+    // açılınca envanter sola kaydığından px kullanılırsa sağ taraf açıkta kalır.
     const backdrop = this.scene.add
-      .rectangle(px, py, cam.width, cam.height, 0x000000, 0.55)
+      .rectangle(cam.width / 2, cam.height / 2, cam.width, cam.height, 0x000000, 0.55)
       .setDepth(d)
       .setScrollFactor(0)
       .setInteractive();
     group.add(backdrop);
+    this._backdrop = backdrop;
     const panel = this.scene.add
       .rectangle(px, py, pw, ph, 0x2b2118, 0.97)
       .setDepth(d)
@@ -686,11 +729,25 @@ export class InventoryView {
     return { bg, icon, countText, label };
   }
 
+  // Panel dışına bırakma: sunucu yetkili modda imleçteki yığın yere düşer.
+  inventoryDropToWorld() {
+    if (!this._dragItem) return;
+    if (this.scene.inventoryDropDrag) {
+      this.scene.inventoryDropDrag();
+    } else if (this.scene.network && this.scene.network.sendInventoryDrop) {
+      const player = this.scene.player || { x: 0, y: 0 };
+      this.scene.network.sendInventoryDrop(player.x, player.y);
+    }
+    // Sunucu yeni durumu yollar; hemen hayaleti kaldır.
+    this._cancelDrag(false);
+  }
+
   // Sol tık: yığının tamamını taşıma kipine alır. Sağ tık: yığının yarısını
   // (yukarı yuvarlanmış) taşıma kipine alır. Taşıma kipi fare bırakılınca
   // bitmez; sonraki tıklama hedefe bırakır.
   _handleCellPointerDown(index, bg, pointer, event) {
     const isRight = this._isRightPointer(pointer, event);
+    if (pointer) this._lastPointer = { x: pointer.x, y: pointer.y };
     if (this.isDragging) {
       if (isRight) this._placeOneFromDrag(index);
       else this._placeAllToCell(index, pointer);
@@ -701,10 +758,15 @@ export class InventoryView {
     if (!entry || !entry.slot) return;
     const total = Math.max(1, Math.floor(Number(entry.slot.count) || 1));
     const take = isRight ? Math.max(1, Math.ceil(total / 2)) : total;
-    this._pickupFromSlot(index, take, pointer);
+    this._pickupFromSlot(index, take, pointer, isRight);
   }
 
-  _pickupFromSlot(index, takeCount, pointer) {
+  _pickupFromSlot(index, takeCount, pointer, isRight = false) {
+    if (this._authoritative()) {
+      // Sunucu yığını imlece taşır; sonuç inventoryState (cursor) ile döner.
+      if (this.scene.inventoryLift) this.scene.inventoryLift(index, Boolean(isRight));
+      return;
+    }
     const slots = this.scene.inventory ? this.scene.inventory.slots : null;
     if (!slots || !slots[index]) return;
     const slot = slots[index];
@@ -741,6 +803,10 @@ export class InventoryView {
 
   _placeOneFromDrag(targetIndex) {
     if (!this.isDragging) return;
+    if (this._authoritative()) {
+      if (this.scene.inventoryPlace) this.scene.inventoryPlace(targetIndex, true);
+      return;
+    }
     const slots = this.scene.inventory ? this.scene.inventory.slots : null;
     if (!slots || targetIndex < 0 || targetIndex >= slots.length) return;
     const cursor = this._dragItem;
@@ -757,6 +823,10 @@ export class InventoryView {
 
   _placeAllToCell(targetIndex, pointer) {
     if (!this.isDragging) return;
+    if (this._authoritative()) {
+      if (this.scene.inventoryPlace) this.scene.inventoryPlace(targetIndex, false);
+      return;
+    }
     const slots = this.scene.inventory ? this.scene.inventory.slots : null;
     if (!slots || targetIndex === null || targetIndex === undefined
       || targetIndex < 0 || targetIndex >= slots.length) return;
@@ -793,7 +863,6 @@ export class InventoryView {
     if (!this.isDragging || !this.craftingView || !this.craftingView.isOpen) return false;
     const isRight = this._isRightPointer(pointer, event);
     const cursor = this._dragItem;
-    const original = { itemId: cursor.itemId, count: cursor.count };
     if (isRight) {
       const existing = this.craftingView.slots[craftSlot];
       if (existing && existing.itemId !== cursor.itemId) return false;
@@ -804,7 +873,7 @@ export class InventoryView {
     }
     // Taşınan yığının tamamını envantere geri koy (görsel olarak üretim
     // slotunda da durur); böylece panel kapanınca eşya kaybolmaz.
-    this._dragItem = original;
+    // Sunucu yetkili modda iptal isteği imleçteki yığını envantere iade eder.
     this._cancelDrag(true);
     return true;
   }
@@ -884,9 +953,13 @@ export class InventoryView {
 
   _cancelDrag(restore = false) {
     if (restore) {
-      const hadItem = Boolean(this._dragItem);
-      this._returnDragStackToInventory();
-      if (hadItem) this._refreshAfterDragChange();
+      if (this._authoritative()) {
+        if (this.scene.inventoryCancelDrag) this.scene.inventoryCancelDrag();
+      } else {
+        const hadItem = Boolean(this._dragItem);
+        this._returnDragStackToInventory();
+        if (hadItem) this._refreshAfterDragChange();
+      }
     }
     if (this._ghostIcon) {
       this._ghostIcon.destroy();
@@ -908,6 +981,10 @@ export class InventoryView {
       return;
     }
     if (!this._insideUiAt(pointer)) {
+      if (this._authoritative()) {
+        this.inventoryDropToWorld();
+        return;
+      }
       const dropItem = this._dragItem;
       this._cancelDrag(false);
       if (this.scene.dropItem) this.scene.dropItem(dropItem.itemId, dropItem.count);
@@ -984,7 +1061,7 @@ export class InventoryView {
       if (this.selectedIndex !== index) bg.setStrokeStyle(2, 0x4cd964, 0.6);
       const hover = this._hoverText;
       if (!hover) return;
-      const desc = this.describeOf(slotData.itemId);
+      const desc = this.describeOf(slotData.itemId, slotData);
       hover.setText(this.stackLabelOf(slotData.itemId, slotData.count) + (desc ? ` — ${desc}` : ''));
       hover.setPosition(bg.x, bg.y - 46).setVisible(true);
     });

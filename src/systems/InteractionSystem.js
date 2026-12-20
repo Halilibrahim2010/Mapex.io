@@ -1,7 +1,7 @@
 // Veri odaklı nesne sistemi: toplanabilir nesne arama ve kesme (hold)
 // etkileşimi + çarpışma çözümü. Hedef türleri JSON'daki "interaction"
 // alanından gelir (hold | pickup); kodda tür adı geçmez.
-import { getObjectDef } from '../core/ObjectDefs.js';
+import { getObjectDef, getFishingDefs } from '../core/ObjectDefs.js';
 import { FEET_OFFSET, PLAYER_RADIUS, PICKUP_RANGE } from '../core/SharedRules.js';
 
 export class InteractionSystem {
@@ -104,11 +104,33 @@ export class InteractionSystem {
       }
     }
     const record = this.nearestPickup(PICKUP_RANGE);
-    if (!record) {
-      this.hideHover();
+    if (record) {
+      this.showHover('object', record, record.def.stackLabel || record.def.name);
       return;
     }
-    this.showHover('object', record, record.def.stackLabel || record.def.name);
+    if (this._showFishingHint()) return;
+    this.hideHover();
+  }
+
+  // Elinde olta varken su kenarındaysa "G / F: Balık tut" ipucu gösterilir.
+  _showFishingHint() {
+    const player = this.scene.player;
+    if (!player) return false;
+    const itemId = player.heldItemId;
+    const def = itemId ? getObjectDef(itemId) : null;
+    if (!def || !def.tool || def.tool.action !== 'fish') return false;
+    const cfg = getFishingDefs() || {};
+    const range = Number(cfg.range) > 0 ? Number(cfg.range) : 96;
+    const terrain = this.scene.terrain;
+    if (!terrain || typeof terrain.isWaterAt !== 'function') return false;
+    let near = false;
+    for (let i = 0; i < 12 && !near; i++) {
+      const angle = (i / 12) * Math.PI * 2;
+      near = terrain.isWaterAt(player.x + Math.cos(angle) * range, player.y + Math.sin(angle) * range);
+    }
+    if (!near) return false;
+    this.showHover('fish', { x: player.x, y: player.y - 22 }, 'G / F: Balık tut');
+    return true;
   }
 
   _dropDef(itemId) {

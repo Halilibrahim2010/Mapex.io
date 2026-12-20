@@ -584,6 +584,42 @@ const { LocalServer } = await import(new URL('../../src/network/LocalServer.js',
       && local.inventory.every((slot) => slot && slot.itemId === 'stone' && slot.count === 99),
     events.map((e) => e.name));
 
+  // Yerel modda sunucu yetkili envanter taşıma (cursor) ve su üstüne koyma engeli.
+  local.inventory = new Array(objectSource.inventorySlots).fill(null);
+  local.cursor = null;
+  local.inventory[0] = { itemId: 'wood', count: 5 };
+  events.length = 0;
+  local.emit('inventoryLift', { index: 0, half: true });
+  const localLift = local._snapshot();
+  check('yerel modda lift yarım yığını imlece alır',
+    localLift.cursor && localLift.cursor.itemId === 'wood' && localLift.cursor.count === 3
+      && local.inventory[0] && local.inventory[0].count === 2,
+    { cursor: localLift.cursor, slot0: local.inventory[0] });
+  local.emit('inventoryPlace', { index: 1, one: true });
+  check('yerel modda place tek adet bırakır',
+    local.cursor && local.cursor.count === 2
+      && local.inventory[1] && local.inventory[1].itemId === 'wood' && local.inventory[1].count === 1);
+  local.emit('inventoryCancel');
+  const localCancelled = local._snapshot();
+  check('yerel modda iptal imleçtekini envantere iade eder',
+    localCancelled.cursor === null
+      && local.inventory.reduce((n, sl) => n + (sl && sl.itemId === 'wood' ? sl.count : 0), 0) === 5);
+  local.emit('inventoryLift', { index: 1, half: false });
+  local.drops = [];
+  local.emit('inventoryDrop', { x: 10, y: 20 });
+  check('yerel modda panel dışına bırakma yere düşürür',
+    local.cursor === null && local.drops.length === 1 && local.drops[0].x === 10 && local.drops[0].y === 20);
+
+  local.inventory = new Array(objectSource.inventorySlots).fill(null);
+  local.inventory[0] = { itemId: 'campfire', count: 1 };
+  local.placed = [];
+  const wetLocalScene = local.scene;
+  wetLocalScene.terrain = { isWaterAt: () => true };
+  local.emit('place', { itemId: 'campfire', x: 10, y: 10 });
+  check('yerel modda su üstüne nesne yerleştirilemez',
+    local.placed.length === 0 && local.inventory[0] && local.inventory[0].count === 1);
+  wetLocalScene.terrain = { isWaterAt: () => false };
+
   local.dead = true;
   events.length = 0;
   local._handleRespawn();

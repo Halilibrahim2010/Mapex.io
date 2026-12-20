@@ -149,7 +149,7 @@ export class ChatBox {
     group.add(scene.add.text(ox + PADDING, oy + PADDING, TITLE, {
       fontFamily: 'Monocraft', fontSize: '16px', fontStyle: 'bold', color: COLORS.title
     }).setOrigin(0, 0).setDepth(depth).setScrollFactor(0));
-    group.add(scene.add.text(ox + w - PADDING - 24, oy + PADDING + 2, 'Sag ustten boyutlandir', {
+    group.add(scene.add.text(ox + w - PADDING - 24, oy + PADDING + 2, 'Sağ üstten boyutlandır', {
       fontFamily: 'Monocraft', fontSize: '12px', color: COLORS.name
     }).setOrigin(1, 0).setDepth(depth).setScrollFactor(0));
 

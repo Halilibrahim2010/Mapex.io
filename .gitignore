@@ -10,3 +10,6 @@ Thumbs.db
 # Log dosyaları ve ortam değişkenleri
 *.log
 .env
+
+# Sunucu çalışma zamanı verisi (kalıcı dünya + hesap yedeği)
+server/data/
