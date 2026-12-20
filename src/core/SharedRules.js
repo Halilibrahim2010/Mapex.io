@@ -2,9 +2,11 @@
 // yaşar; burada yalnızca global API'yi isimli export olarak dışa açarız.
 import '../../shared/worldRules.js';
 import '../../shared/timeRules.js';
+import '../../shared/creatureRules.js';
 
 const MapexWorldRules = globalThis.MapexWorldRules;
 const MapexTimeRules = globalThis.MapexTimeRules;
+const MapexCreatureRules = globalThis.MapexCreatureRules;
 
 export const {
   DEFAULT_DAY_LENGTH_MS,
@@ -20,6 +22,7 @@ export const {
   PICKUP_TARGET_RANGE,
   FEET_OFFSET,
   WATER_FEET_OFFSET,
+  WATER_COLLISION_MARGIN,
   PLAYER_RADIUS,
   RESPAWN_TILE_SIZE,
   RESPAWN_MIN,
@@ -47,6 +50,7 @@ export const {
   lakesAt,
   waterDepthAt,
   waterInfoAt,
+  isWaterAtPoint,
   fishingRareMultiplier,
   ruinAt,
   resolveVariant,
@@ -55,6 +59,7 @@ export const {
   resolveGroundOffset,
   pickTexture,
   claimFootprint,
+  objectBounds,
   overlapsWater,
   generateSpawn,
   generateRuinObjects,
@@ -64,3 +69,17 @@ export const {
 } = MapexWorldRules;
 
 export const worldRules = MapexWorldRules;
+
+export const {
+  DEFAULT_AVOID_ANGLES,
+  avoidAngles,
+  rayClear,
+  steerDirection,
+  chooseFleeTarget,
+  pickWanderTarget,
+  findWaterEdge,
+  chooseDetour,
+  spawnAllowed
+} = MapexCreatureRules;
+
+export const creatureRules = MapexCreatureRules;

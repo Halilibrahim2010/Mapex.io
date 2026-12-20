@@ -17,6 +17,7 @@
   const PICKUP_TARGET_RANGE = 72; // hedeften hedefe toplu toplama payı
   const FEET_OFFSET = 34;         // oyuncu ayak noktası (sprite merkezinden)
   const WATER_FEET_OFFSET = 30;   // su kontrolünde kullanılan ayak ofseti
+  const WATER_COLLISION_MARGIN = 14; // su collider'ının karaya doğru genişlemesi (px)
   const PLAYER_RADIUS = 12;       // oyuncu gövde yarıçapı
   const RESPAWN_TILE_SIZE = 32;
   const RESPAWN_MIN = -100;
@@ -356,41 +357,120 @@
   //   large : birden çok chunk'a yayılan büyük göller (bölge başına deterministik)
   //   sea   : çok büyük, pratikte ucu görünmeyen denizler (çok nadir)
   // Büyük göl ve denizler bölge (region) tohumundan üretilir; her chunk yalnızca
-  // kendisine değen gövdeleri yerel koordinatlara çevirerek görür.
-  function smallLakesAt(chunkSize, cfg, chunkX, chunkY) {
-    const rnd = randomAt(chunkX, chunkY, 3);
-    const lakes = [];
-    if (rnd() < (cfg.chance || 0)) {
-      const cx = 5 + Math.floor(rnd() * 6);
-      const cy = 5 + Math.floor(rnd() * 6);
-      const clampCircle = (ccx, ccy, r) => ({
-        cx: Math.max(r, Math.min(chunkSize - 1 - r, ccx)),
-        cy: Math.max(r, Math.min(chunkSize - 1 - r, ccy)),
-        r
-      });
-      const circles = [
-        clampCircle(cx, cy, (cfg.minRadius || 2) + Math.floor(rnd() * (cfg.radiusSpread || 0)))
-      ];
-      const lobes = (cfg.minLobes || 1) + Math.floor(rnd() * (cfg.lobeSpread || 0));
-      for (let i = 0; i < lobes; i++) {
-        const ox = cx + Math.floor(rnd() * 5) - 2;
-        const oy = cy + Math.floor(rnd() * 5) - 2;
-        circles.push(
-          clampCircle(
-            ox,
-            oy,
-            (cfg.lobeMinRadius || 1) + Math.floor(rnd() * (cfg.lobeRadiusSpread || 0))
-          )
-        );
-      }
-      lakes.push({ kind: 'lake', circles });
+  // kendisine değen gövdeleri yerel koordinatlara çevirerek görür. Gövde
+  // şekilleri harmonik salınımlarla düzensiz/zigzag yapılır; birbirine yakın
+  // gövdeler öncelik sırasına göre (deniz > büyük göl > küçük göl) elenerek
+  // birleşmeleri ve aradaki boşluğun kapanması engellenir.
+  const WATER_KIND_RANK = { lake: 1, large: 2, sea: 3 };
+  const DEFAULT_WATER_SHAPE = {
+    wobble: 0.34,
+    frequencies: [3, 5, 7, 11],
+    weights: [0.4, 0.3, 0.2, 0.1]
+  };
+  const WATER_REGION_OFFSET_RATIO = 0.35; // bölge merkezinden maksimum eksen kayması
+
+  function resolveWaterShape(cfg) {
+    const raw = (cfg && cfg.shape) || {};
+    const wobbleValue = Number(raw.wobble);
+    const wobble = Number.isFinite(wobbleValue)
+      ? Math.max(0, Math.min(0.5, wobbleValue))
+      : DEFAULT_WATER_SHAPE.wobble;
+    let frequencies = DEFAULT_WATER_SHAPE.frequencies.slice();
+    let weights = DEFAULT_WATER_SHAPE.weights.slice();
+    if (Array.isArray(raw.frequencies) && raw.frequencies.length === 4) {
+      frequencies = raw.frequencies.map((value) => Math.max(1, Math.floor(Number(value) || 1)));
     }
-    return lakes;
+    if (Array.isArray(raw.weights) && raw.weights.length === 4) {
+      weights = raw.weights.map((value) => Math.max(0, Number(value) || 0));
+      const total = weights.reduce((sum, value) => sum + value, 0);
+      if (total > 0) weights = weights.map((value) => value / total);
+      else weights = DEFAULT_WATER_SHAPE.weights.slice();
+    }
+    return { wobble, frequencies, weights };
+  }
+
+  function assignCircleShape(circle, rnd, shape) {
+    if (!circle || !shape || !(shape.wobble > 0)) return circle;
+    circle.wobble = shape.wobble;
+    circle.frequencies = shape.frequencies.slice();
+    circle.weights = shape.weights.slice();
+    circle.phases = [
+      rnd() * Math.PI * 2,
+      rnd() * Math.PI * 2,
+      rnd() * Math.PI * 2,
+      rnd() * Math.PI * 2
+    ];
+    return circle;
+  }
+
+  function circleOuterRadius(circle) {
+    const r = Number(circle && circle.r) || 0;
+    if (!(r > 0)) return 0;
+    const wobble = Math.max(0, Math.min(0.5, Number(circle.wobble) || 0));
+    return r * (1 + wobble);
+  }
+
+  function circleRadiusAt(circle, col, row) {
+    const r = Number(circle && circle.r) || 0;
+    if (!(r > 0)) return 0;
+    const wobble = Number(circle.wobble) || 0;
+    if (!(wobble > 0)) return r;
+    const freqs = Array.isArray(circle.frequencies) && circle.frequencies.length
+      ? circle.frequencies : DEFAULT_WATER_SHAPE.frequencies;
+    const weights = Array.isArray(circle.weights) && circle.weights.length
+      ? circle.weights : DEFAULT_WATER_SHAPE.weights;
+    const phases = circle.phases || [];
+    const dx = col - circle.cx;
+    const dy = row - circle.cy;
+    const angle = Math.atan2(dy, dx);
+    let wave = 0;
+    for (let i = 0; i < freqs.length; i++) {
+      wave += Math.sin(angle * freqs[i] + (phases[i] || 0)) * weights[i];
+    }
+    wave = Math.max(-1, Math.min(1, wave));
+    return r * (1 + wobble * wave);
+  }
+
+  // Küçük göl: eski rastgelelik akışı korunarak küresel karo koordinatında
+  // gövde üretir (şekil fazları geometri bittikten sonra atanır).
+  function smallWaterBody(chunkSize, cfg, chunkX, chunkY, shape) {
+    const rnd = randomAt(chunkX, chunkY, 3);
+    if (!(rnd() < (cfg.chance || 0))) return null;
+    const cx = 5 + Math.floor(rnd() * 6);
+    const cy = 5 + Math.floor(rnd() * 6);
+    const clampCircle = (ccx, ccy, r) => ({
+      cx: Math.max(r, Math.min(chunkSize - 1 - r, ccx)),
+      cy: Math.max(r, Math.min(chunkSize - 1 - r, ccy)),
+      r
+    });
+    const rawCircles = [
+      clampCircle(cx, cy, (cfg.minRadius || 2) + Math.floor(rnd() * (cfg.radiusSpread || 0)))
+    ];
+    const lobes = (cfg.minLobes || 1) + Math.floor(rnd() * (cfg.lobeSpread || 0));
+    for (let i = 0; i < lobes; i++) {
+      const ox = cx + Math.floor(rnd() * 5) - 2;
+      const oy = cy + Math.floor(rnd() * 5) - 2;
+      rawCircles.push(
+        clampCircle(
+          ox,
+          oy,
+          (cfg.lobeMinRadius || 1) + Math.floor(rnd() * (cfg.lobeRadiusSpread || 0))
+        )
+      );
+    }
+    const originX = chunkX * chunkSize;
+    const originY = chunkY * chunkSize;
+    const circles = rawCircles.map((circle) => assignCircleShape({
+      cx: originX + circle.cx,
+      cy: originY + circle.cy,
+      r: circle.r
+    }, rnd, shape));
+    return { kind: 'lake', chunkX, chunkY, sortX: chunkX, sortY: chunkY, circles };
   }
 
   // Bölge (region) koordinatından deterministik su gövdesi üretir. Dönüş:
-  // { kind, circles:[{cx,cy,r}] } (koordinatlar karo/global) veya null.
-  function regionWaterBody(chunkSize, spec, kind, salt, regionX, regionY) {
+  // { kind, circles:[{cx,cy,r,...}] } (koordinatlar karo/global) veya null.
+  function regionWaterBody(chunkSize, spec, kind, salt, regionX, regionY, shape) {
     if (!spec || !(Number(spec.chance) > 0)) return null;
     const regionChunks = Math.max(1, Math.floor(Number(spec.regionChunks) || 6));
     const rnd = seededRandom(chunkSeed(regionX, regionY, salt));
@@ -414,53 +494,211 @@
         r: (Number(spec.lobeMinRadius) || 2) + rnd() * (Number(spec.lobeRadiusSpread) || 0)
       });
     }
+    const shapeCfg = shape || resolveWaterShape(spec.shape);
+    for (const circle of circles) assignCircleShape(circle, rnd, shapeCfg);
     return { kind, circles };
+  }
+
+  function specMaxExtent(spec, shape) {
+    if (!spec) return 0;
+    const baseMax = (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0);
+    const lobeMax = (Number(spec.lobeMinRadius) || 2) + (Number(spec.lobeRadiusSpread) || 0);
+    const wobble = shape ? Number(shape.wobble) || 0 : 0;
+    const outerFactor = 1 + wobble;
+    return Math.max(baseMax * outerFactor, baseMax * 0.95 + lobeMax * outerFactor);
+  }
+
+  function smallMaxOuterRadius(cfg, shape) {
+    const baseMax = (Number(cfg.minRadius) || 2) + (Number(cfg.radiusSpread) || 0);
+    const lobeMax = (Number(cfg.lobeMinRadius) || 1) + (Number(cfg.lobeRadiusSpread) || 0);
+    const wobble = shape ? Number(shape.wobble) || 0 : 0;
+    return Math.max(baseMax, lobeMax) * (1 + wobble);
+  }
+
+  function waterBodiesConflict(a, b, spacing) {
+    const gap = Math.max(0, Number(spacing) || 0);
+    for (const circleA of a.circles || []) {
+      const ra = circleOuterRadius(circleA);
+      for (const circleB of b.circles || []) {
+        const rb = circleOuterRadius(circleB);
+        const reach = ra + rb + gap;
+        const dx = circleA.cx - circleB.cx;
+        const dy = circleA.cy - circleB.cy;
+        if (dx * dx + dy * dy <= reach * reach) return true;
+      }
+    }
+    return false;
+  }
+
+  function waterBodyIsHigher(a, b) {
+    const rankA = WATER_KIND_RANK[a.kind] || 0;
+    const rankB = WATER_KIND_RANK[b.kind] || 0;
+    if (rankA !== rankB) return rankA > rankB;
+    if (a.sortY !== b.sortY) return a.sortY < b.sortY;
+    return a.sortX < b.sortX;
+  }
+
+  function waterBodyTouchesBox(body, gx0, gy0, gx1, gy1) {
+    for (const circle of body.circles || []) {
+      const outer = circleOuterRadius(circle);
+      if (circle.cx + outer < gx0 || circle.cx - outer > gx1
+        || circle.cy + outer < gy0 || circle.cy - outer > gy1) continue;
+      return true;
+    }
+    return false;
   }
 
   function lakesAt(chunkSize, lakeCfg, chunkX, chunkY) {
     const cfg = lakeCfg || { chance: 0 };
-    const bodies = smallLakesAt(chunkSize, cfg, chunkX, chunkY);
     const cs = Math.max(1, Math.floor(Number(chunkSize) || 16));
     const gx0 = chunkX * cs;
     const gy0 = chunkY * cs;
     const gx1 = gx0 + cs - 1;
     const gy1 = gy0 + cs - 1;
-    const addRegionBodies = (spec, kind, salt) => {
+    const spacing = Math.max(0, Number(cfg.spacing) || 0);
+    const shape = resolveWaterShape(cfg);
+    const smallOuter = smallMaxOuterRadius(cfg, shape);
+    const smallExtent = Math.max(2, smallOuter + 2);
+
+    // --- Bölge gövdeleri (büyük göl + deniz) ---
+    const regionKinds = [];
+    const pushRegionSpec = (spec, kind, salt) => {
       if (!spec || !(Number(spec.chance) > 0)) return;
       const regionChunks = Math.max(1, Math.floor(Number(spec.regionChunks) || 6));
       const regionTiles = regionChunks * cs;
-      const maxR = (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0)
-        + (Number(spec.lobeMinRadius) || 0) + (Number(spec.lobeRadiusSpread) || 0)
-        + (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0);
-      const minRx = Math.floor((gx0 - maxR) / regionTiles);
-      const maxRx = Math.floor((gx1 + maxR) / regionTiles);
-      const minRy = Math.floor((gy0 - maxR) / regionTiles);
-      const maxRy = Math.floor((gy1 + maxR) / regionTiles);
+      const extent = specMaxExtent(spec, shape);
+      const offset = regionTiles * WATER_REGION_OFFSET_RATIO * Math.SQRT2;
+      regionKinds.push({
+        spec, kind, salt, regionTiles, extent, offset,
+        scanMargin: 0
+      });
+    };
+    pushRegionSpec(cfg.large, 'large', 71);
+    pushRegionSpec(cfg.sea, 'sea', 83);
+    const kindInfo = {};
+    for (const info of regionKinds) kindInfo[info.kind] = info;
+    // Tarama payı: herhangi bir türden gövde sorgu chunk'ına değebilir ve
+    // başka bir türden gövdeyle (bölge merkezi kayması + yarıçap + boşluk)
+    // çakışabilir. En büyük bölge türüne göre tek, güvenli bir pay kullanılır.
+    let maxOffset = 0;
+    let maxExtent = 0;
+    for (const info of regionKinds) {
+      maxOffset = Math.max(maxOffset, info.offset);
+      maxExtent = Math.max(maxExtent, info.extent);
+    }
+    for (const info of regionKinds) {
+      // Aynı tür + diğer bölge türü çakışması için gereken en geniş mesafe:
+      // (2*offsetK + 2*extentK) + (offsetC + extentC) + boşluk.
+      let margin = 3 * maxOffset + 3 * maxExtent + spacing;
+      // Küçük göllerle çakışabilecek bölge gövdeleri.
+      margin = Math.max(margin, smallExtent + spacing + info.extent + info.offset);
+      info.scanMargin = margin;
+    }
+    const regionCandidates = { large: [], sea: [] };
+    for (const info of regionKinds) {
+      const { spec, kind, salt, regionTiles, scanMargin } = info;
+      const minRx = Math.floor((gx0 - scanMargin) / regionTiles);
+      const maxRx = Math.floor((gx1 + scanMargin) / regionTiles);
+      const minRy = Math.floor((gy0 - scanMargin) / regionTiles);
+      const maxRy = Math.floor((gy1 + scanMargin) / regionTiles);
       for (let ry = minRy; ry <= maxRy; ry++) {
         for (let rx = minRx; rx <= maxRx; rx++) {
-          const body = regionWaterBody(cs, spec, kind, salt, rx, ry);
+          const body = regionWaterBody(cs, spec, kind, salt, rx, ry, shape);
           if (!body) continue;
-          let touches = false;
-          for (const circle of body.circles) {
-            if (circle.cx + circle.r < gx0 || circle.cx - circle.r > gx1
-              || circle.cy + circle.r < gy0 || circle.cy - circle.r > gy1) continue;
-            touches = true;
-            break;
-          }
-          if (!touches) continue;
-          bodies.push({
-            kind,
-            circles: body.circles.map((circle) => ({
-              cx: circle.cx - gx0,
-              cy: circle.cy - gy0,
-              r: circle.r
-            }))
-          });
+          body.sortX = rx;
+          body.sortY = ry;
+          regionCandidates[kind].push(body);
         }
       }
-    };
-    addRegionBodies(cfg.large, 'large', 71);
-    addRegionBodies(cfg.sea, 'sea', 83);
+    }
+
+    const bodies = [];
+
+    // --- Küçük göller: komşu chunk'lar da taranır ki birleşme engellensin ---
+    const smallScanChunks = Math.max(
+      1,
+      Math.ceil((smallOuter * 2 + spacing + 2) / cs)
+    );
+    const smallCandidates = [];
+    for (let sy = chunkY - smallScanChunks; sy <= chunkY + smallScanChunks; sy++) {
+      for (let sx = chunkX - smallScanChunks; sx <= chunkX + smallScanChunks; sx++) {
+        const body = smallWaterBody(cs, cfg, sx, sy, shape);
+        if (body) smallCandidates.push(body);
+      }
+    }
+    const regionAll = regionCandidates.large.concat(regionCandidates.sea);
+    for (const candidate of smallCandidates) {
+      if (!waterBodyTouchesBox(candidate, gx0, gy0, gx1, gy1)) continue;
+      let blocked = false;
+      for (const regionBody of regionAll) {
+        if (waterBodiesConflict(candidate, regionBody, spacing)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        for (const other of smallCandidates) {
+          if (other === candidate || !waterBodyIsHigher(other, candidate)) continue;
+          if (waterBodiesConflict(candidate, other, spacing)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (blocked) continue;
+      bodies.push({
+        kind: candidate.kind,
+        circles: candidate.circles.map((circle) => ({
+          ...circle,
+          cx: circle.cx - gx0,
+          cy: circle.cy - gy0
+        }))
+      });
+    }
+
+    // --- Bölge gövdeleri: yalnızca chunk'a değenler döndürülür ---
+    const regionTouchOrder = ['large', 'sea'];
+    for (const kind of regionTouchOrder) {
+      const list = regionCandidates[kind] || [];
+      for (const candidate of list) {
+        if (!waterBodyTouchesBox(candidate, gx0, gy0, gx1, gy1)) continue;
+        let blocked = false;
+        if (kind === 'sea') {
+          for (const other of regionCandidates.sea) {
+            if (other === candidate || !waterBodyIsHigher(other, candidate)) continue;
+            if (waterBodiesConflict(candidate, other, spacing)) {
+              blocked = true;
+              break;
+            }
+          }
+        } else {
+          for (const sea of regionCandidates.sea) {
+            if (waterBodiesConflict(candidate, sea, spacing)) {
+              blocked = true;
+              break;
+            }
+          }
+          if (!blocked) {
+            for (const other of regionCandidates.large) {
+              if (other === candidate || !waterBodyIsHigher(other, candidate)) continue;
+              if (waterBodiesConflict(candidate, other, spacing)) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+        }
+        if (blocked) continue;
+        bodies.push({
+          kind: candidate.kind,
+          circles: candidate.circles.map((circle) => ({
+            ...circle,
+            cx: circle.cx - gx0,
+            cy: circle.cy - gy0
+          }))
+        });
+      }
+    }
     return bodies;
   }
 
@@ -473,8 +711,11 @@
         const dx = col - circle.cx;
         const dy = row - circle.cy;
         const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist <= circle.r) {
-          const depth = 1 - dist / circle.r;
+        const outer = circleOuterRadius(circle);
+        if (!(outer > 0) || dist > outer) continue;
+        const radius = circleRadiusAt(circle, col, row);
+        if (radius > 0 && dist <= radius) {
+          const depth = 1 - dist / radius;
           if (depth > bestDepth) {
             bestDepth = depth;
             bestKind = (lake && lake.kind) || 'lake';
@@ -487,6 +728,37 @@
 
   function waterDepthAt(lakes, col, row) {
     return waterInfoAt(lakes, col, row).depth;
+  }
+
+  // Su collider'ı: kıyı karosunun merkezine yakın (margin px) noktalar da su
+  // sayılır; böylece oyuncu/hayvanlar su kenarına sürtünüp içeri giremez.
+  function isWaterAtPoint(worldX, worldY, tileSize, isTileWater, margin) {
+    const x = Number(worldX);
+    const y = Number(worldY);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || typeof isTileWater !== 'function') {
+      return false;
+    }
+    const ts = Math.max(1, Number(tileSize) || RESPAWN_TILE_SIZE);
+    const extra = margin === undefined ? WATER_COLLISION_MARGIN : Math.max(0, Number(margin) || 0);
+    const tx = Math.floor(x / ts);
+    const ty = Math.floor(y / ts);
+    if (isTileWater(tx, ty)) return true;
+    if (!(extra > 0)) return false;
+    const fx = x - tx * ts;
+    const fy = y - ty * ts;
+    const nearLeft = fx <= extra;
+    const nearRight = fx >= ts - extra;
+    const nearTop = fy <= extra;
+    const nearBottom = fy >= ts - extra;
+    if (nearLeft && isTileWater(tx - 1, ty)) return true;
+    if (nearRight && isTileWater(tx + 1, ty)) return true;
+    if (nearTop && isTileWater(tx, ty - 1)) return true;
+    if (nearBottom && isTileWater(tx, ty + 1)) return true;
+    if (nearLeft && nearTop && isTileWater(tx - 1, ty - 1)) return true;
+    if (nearRight && nearTop && isTileWater(tx + 1, ty - 1)) return true;
+    if (nearLeft && nearBottom && isTileWater(tx - 1, ty + 1)) return true;
+    if (nearRight && nearBottom && isTileWater(tx + 1, ty + 1)) return true;
+    return false;
   }
 
   // Balık avı nadir ödül çarpanı: su gövdesi büyüdükçe ve yağmurda artar;
@@ -574,35 +846,95 @@
   }
 
   // --- Spawn / ayak izi ----------------------------------------------------
-  function claimFootprint(x, y, def, texture, taken, tileSize) {
+  // Nesnenin hem ayak izi hem de varsa çarpışma kutusunu kapsayan piksel
+  // sınırları. Böylece kaya/ağaç harabe binası gibi büyük collider'lar da su ve
+  // çakışma kontrolüne dahil edilir.
+  function objectBounds(x, y, def, texture, tileSize) {
+    const ts = Math.max(1, Number(tileSize) || 32);
     const footprint = resolveFootprint(def, texture);
-    const w = footprint ? footprint.w : 1;
-    const h = footprint ? footprint.h : 1;
-    const left = Math.floor((x - (w * tileSize) / 2) / tileSize);
-    const right = Math.floor((x + (w * tileSize) / 2) / tileSize);
-    const top = Math.floor((y - (h * tileSize) / 2) / tileSize);
-    const bottom = Math.floor((y + (h * tileSize) / 2) / tileSize);
-    for (let ty = top; ty <= bottom; ty++) {
-      for (let tx = left; tx <= right; tx++) {
-        if (taken.has(`${tx},${ty}`)) return false;
+    const fw = Math.max(1, Number(footprint && footprint.w) || 1);
+    const fh = Math.max(1, Number(footprint && footprint.h) || 1);
+    let left = x - (fw * ts) / 2;
+    let right = x + (fw * ts) / 2;
+    let top = y - (fh * ts) / 2;
+    let bottom = y + (fh * ts) / 2;
+    const collider = resolveCollider(def, texture);
+    const box = collider && collider.box;
+    if (box) {
+      const w = Math.max(0, Number(box.w) || 0);
+      const h = Math.max(0, Number(box.h) || 0);
+      if (w > 0 && h > 0) {
+        const boxLeft = Number.isFinite(box.left) ? box.left : 0;
+        const boxTop = Number.isFinite(box.top) ? box.top : 0;
+        const offsetY = Number.isFinite(box.offsetY) ? box.offsetY : 0;
+        const groundY = y + resolveGroundOffset(def, texture);
+        const cx = x + boxLeft;
+        const cy = groundY + boxTop - h / 2 + offsetY;
+        const angle = Number.isFinite(box.angle) ? (box.angle * Math.PI) / 180 : 0;
+        const cos = Math.abs(Math.cos(angle));
+        const sin = Math.abs(Math.sin(angle));
+        const hw = (w / 2) * cos + (h / 2) * sin;
+        const hh = (w / 2) * sin + (h / 2) * cos;
+        left = Math.min(left, cx - hw);
+        right = Math.max(right, cx + hw);
+        top = Math.min(top, cy - hh);
+        bottom = Math.max(bottom, cy + hh);
       }
     }
+    return { left, right, top, bottom };
+  }
+
+  function objectInsideRect(x, y, def, texture, tileSize, minX, minY, maxX, maxY) {
+    const bounds = objectBounds(x, y, def, texture, tileSize);
+    return bounds.left >= minX && bounds.right <= maxX
+      && bounds.top >= minY && bounds.bottom <= maxY;
+  }
+
+  function footprintCellKeys(x, y, def, texture, tileSize) {
+    const ts = Math.max(1, Number(tileSize) || 32);
+    const bounds = objectBounds(x, y, def, texture, ts);
+    const left = Math.floor(bounds.left / ts);
+    const right = Math.floor(bounds.right / ts);
+    const top = Math.floor(bounds.top / ts);
+    const bottom = Math.floor(bounds.bottom / ts);
+    const keys = [];
     for (let ty = top; ty <= bottom; ty++) {
-      for (let tx = left; tx <= right; tx++) {
-        taken.add(`${tx},${ty}`);
-      }
+      for (let tx = left; tx <= right; tx++) keys.push(`${tx},${ty}`);
     }
+    return keys;
+  }
+
+  function claimFootprint(x, y, def, texture, taken, tileSize) {
+    const keys = footprintCellKeys(x, y, def, texture, tileSize);
+    for (const key of keys) {
+      if (taken.has(key)) return false;
+    }
+    for (const key of keys) taken.add(key);
     return true;
   }
 
   function overlapsWater(x, y, def, texture, tileSize, isWaterAt) {
     if (typeof isWaterAt !== 'function') return false;
-    const footprint = resolveFootprint(def, texture);
-    const halfW = (footprint ? footprint.w : 1) * tileSize * 0.5;
-    const halfH = (footprint ? footprint.h : 1) * tileSize * 0.5;
-    return isWaterAt(x - halfW, y - halfH) || isWaterAt(x + halfW, y - halfH) ||
-      isWaterAt(x - halfW, y + halfH) || isWaterAt(x + halfW, y + halfH) ||
-      isWaterAt(x, y);
+    const ts = Math.max(1, Number(tileSize) || 32);
+    const bounds = objectBounds(x, y, def, texture, ts);
+    const left = Math.floor(bounds.left / ts);
+    const right = Math.floor(bounds.right / ts);
+    const top = Math.floor(bounds.top / ts);
+    const bottom = Math.floor(bounds.bottom / ts);
+    // Ayak izi + collider'ın değdiği tüm karoları (yalnız köşeleri değil)
+    // kontrol et; içeride kalan küçük bir göl parçası gözden kaçmasın.
+    for (let ty = top; ty <= bottom; ty++) {
+      for (let tx = left; tx <= right; tx++) {
+        if (isWaterAt((tx + 0.5) * ts, (ty + 0.5) * ts)) return true;
+      }
+    }
+    const midX = (bounds.left + bounds.right) / 2;
+    const midY = (bounds.top + bounds.bottom) / 2;
+    return isWaterAt(midX, midY)
+      || isWaterAt(bounds.left, bounds.top)
+      || isWaterAt(bounds.right, bounds.top)
+      || isWaterAt(bounds.left, bounds.bottom)
+      || isWaterAt(bounds.right, bounds.bottom);
   }
 
   // Bir nesne türünün chunk'taki örneklerini üretir (istemci/sunucu aynı).
@@ -647,6 +979,12 @@
           // karolarda (cöl chunk'i icinde bile) görünebilir.
           if (disallowDesert && typeof isDesertAt === 'function' && isDesertAt(x, y)) continue;
           if (overlapsWater(x, y, def, texture, tileSize, isWaterAt)) continue;
+          // Nesne sınırları chunk içinde kalsın: komşu chunk'ta üretilen bir
+          // nesneyle sınırda üst üste binmeyi böylece engelleriz.
+          if (!objectInsideRect(
+            x, y, def, texture, tileSize,
+            chunkMinX, chunkMinY, chunkMaxX, chunkMaxY
+          )) continue;
           if (!spawn.noClaim && !claimFootprint(x, y, def, texture, taken, tileSize)) continue;
 
           list.push({
@@ -669,16 +1007,22 @@
   // Harabe içeriğini deterministik üretir: tür seçimi, yapı yerleşimi ve
   // sandık konumu chunk tohumundan gelir. Dönüş: [{ type, x, y, texture }].
   function generateRuinObjects(options) {
-    const { objects, ruinConfig, chunkSize, tileSize, chunkX, chunkY, isWaterAt } = options;
+    const { objects, ruinConfig, chunkSize, tileSize, chunkX, chunkY, isWaterAt, blockedCells } = options;
     const site = ruinAt(chunkSize, tileSize, ruinConfig, chunkX, chunkY);
     if (!site) return { site: null, list: [] };
     const rnd = randomAt(chunkX, chunkY, 61);
     const ts = Math.max(1, Number(tileSize) || 32);
     const list = [];
+    // Harabe içi karo rezervasyonu: aynı karo hücresine iki kap düşmesin
+    // (generateObjects sonradan bu ayak izlerini tekrar sahiplenir).
+    const takenCells = new Set();
     const tryAdd = (type, x, y, texture) => {
       const def = objects && objects[type];
       if (!def) return null;
-      if (typeof isWaterAt === 'function' && isWaterAt(x, y)) return null;
+      if (overlapsWater(x, y, def, texture, ts, isWaterAt)) return null;
+      const cells = footprintCellKeys(x, y, def, texture, ts);
+      if (blockedCells && cells.some((key) => blockedCells.has(key))) return null;
+      if (!claimFootprint(x, y, def, texture, takenCells, ts)) return null;
       const entry = {
         itemId: type,
         size: 'big',
@@ -700,19 +1044,44 @@
     };
     const houseTex = pick('ruin_house');
     const tentTex = pick('ruin_tent');
-    const cacheTex = pick('ruin_cache');
+    // Aynı konuma iki kap konmasın: kullanılan (yuvarlanmış) noktaları tut.
+    const usedSpots = new Set();
+    const addAt = (type, candidates, texture) => {
+      for (const [dx, dy] of candidates) {
+        const key = `${Math.round(dx)},${Math.round(dy)}`;
+        if (usedSpots.has(key)) continue;
+        const entry = tryAdd(type, site.x + dx, site.y + dy, texture);
+        if (!entry) continue;
+        usedSpots.add(key);
+        list.push(entry);
+        return entry;
+      }
+      return null;
+    };
+    const addBarrel = (candidates) => addAt('ruin_barrel', candidates, pick('ruin_barrel'));
+    const addChest = (candidates) => addAt('ruin_chest', candidates, pick('ruin_chest'));
+    // Kaplar yapıların gövde collider'larının dışında, birbirleriyle
+    // çakışmayacak biçimde önlerine/yanlarına yerleşir (istemci ve sunucu
+    // aynı deterministik konumu üretir). Su üstüne denk gelen aday atlanır.
     if (site.kind === 'house') {
       const house = tryAdd('ruin_house', site.x, site.y, houseTex);
       if (house) list.push(house);
-      const cache = tryAdd('ruin_cache', site.x + 72, site.y + 42, cacheTex);
-      if (cache) list.push(cache);
+      // Evin önünde bir sıra kap + sağ yanında (gerekirse solunda) eski sandık.
+      addAt('ruin_cache', [[-130, 130], [130, 150], [0, 120], [-60, 170]], pick('ruin_cache'));
+      addBarrel([[-10, 138], [60, 165], [-70, 165], [200, 150]]);
+      addBarrel([[130, 130], [220, 155], [-130, 150], [-220, 150]]);
+      addChest([[224, 70], [-224, 70], [224, 115], [-224, 115]]);
     } else {
-      const tentA = tryAdd('ruin_tent', site.x - 46, site.y - 12, tentTex);
+      // İki çadır yan yana (collider'ları çakışmaz), kaplar önlerinde yay
+      // biçiminde dizilir.
+      const tentA = tryAdd('ruin_tent', site.x - 130, site.y - 10, tentTex);
       if (tentA) list.push(tentA);
-      const tentB = tryAdd('ruin_tent', site.x + 58, site.y - 24, pick('ruin_tent'));
+      const tentB = tryAdd('ruin_tent', site.x + 130, site.y - 20, pick('ruin_tent'));
       if (tentB) list.push(tentB);
-      const cache = tryAdd('ruin_cache', site.x + 4, site.y + 46, cacheTex);
-      if (cache) list.push(cache);
+      addAt('ruin_cache', [[-140, 108], [140, 108], [-140, 160], [0, 195]], pick('ruin_cache'));
+      addBarrel([[-45, 126], [-45, 165], [0, 105], [-200, 70]]);
+      addChest([[55, 146], [55, 195], [-55, 175], [0, 175], [200, 160], [100, 60], [100, 175]]);
+      addBarrel([[150, 108], [150, 160], [200, 70], [-150, 108]]);
     }
     // Harabe yerleşimi su üstüne denk geldiyse hiç yapı üretme.
     if (!list.length) return { site: null, list: [] };
@@ -735,11 +1104,42 @@
         ? (x, y) => tileIsDesertAtWorld(biomeConfig, chunkSize, safeTileSize, x, y)
         : null);
     // Harabeler normal nesnelerden önce üretilir; ayak izleri rezerve edilir ki
-    // ağaç/taş harabenin içine doğmasın.
+    // ağaç/taş harabenin içine doğmasın. Komşu chunk'ların taşan harabe
+    // nesneleri de taranır: sınır boyunca üst üste binme engellenir. İki
+    // komşu harabe çakışırsa daha küçük (chunkY, chunkX) öncelikli olanda kalır.
     if (options.ruinConfig) {
+      const ruinPriority = (rx, ry) => ry * 1000003 + rx;
+      const ownPriority = ruinPriority(chunkX, chunkY);
+      const higherBlocked = new Set();
+      const neighborRuins = [];
+      const claimNeighborCells = (list, target) => {
+        for (const entry of list) {
+          const def = objects[entry.itemId];
+          if (!def) continue;
+          for (const key of footprintCellKeys(entry.x, entry.y, def, entry.texture, safeTileSize)) {
+            target.add(key);
+          }
+        }
+      };
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = chunkX + dx;
+          const ny = chunkY + dy;
+          const neighbor = generateRuinObjects({
+            objects, ruinConfig: options.ruinConfig, chunkSize, tileSize,
+            chunkX: nx, chunkY: ny, isWaterAt
+          });
+          if (!neighbor.site) continue;
+          neighborRuins.push(neighbor);
+          if (ruinPriority(nx, ny) < ownPriority) {
+            claimNeighborCells(neighbor.list, higherBlocked);
+          }
+        }
+      }
       const ruin = generateRuinObjects({
         objects, ruinConfig: options.ruinConfig, chunkSize, tileSize,
-        chunkX, chunkY, isWaterAt
+        chunkX, chunkY, isWaterAt, blockedCells: higherBlocked
       });
       if (ruin.site) {
         const byType = {};
@@ -753,6 +1153,9 @@
         }
         for (const [type, entries] of Object.entries(byType)) result[type] = entries;
       }
+      // Komşu harabelerin bu chunk'a taşan kısımlarını da normal nesneler
+      // için rezerve et.
+      for (const neighbor of neighborRuins) claimNeighborCells(neighbor.list, taken);
     }
     for (const [id, def] of Object.entries(objects || {})) {
       if (!def || !def.spawn || !(def.spawn.chance > 0)) continue;
@@ -853,6 +1256,7 @@
     PICKUP_TARGET_RANGE,
     FEET_OFFSET,
     WATER_FEET_OFFSET,
+    WATER_COLLISION_MARGIN,
     PLAYER_RADIUS,
     RESPAWN_TILE_SIZE,
     RESPAWN_MIN,
@@ -880,6 +1284,7 @@
     lakesAt,
     waterDepthAt,
     waterInfoAt,
+    isWaterAtPoint,
     fishingRareMultiplier,
     ruinAt,
     resolveVariant,
@@ -888,6 +1293,7 @@
     resolveGroundOffset,
     pickTexture,
     claimFootprint,
+    objectBounds,
     overlapsWater,
     generateSpawn,
     generateRuinObjects,

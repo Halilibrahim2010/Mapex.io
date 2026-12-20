@@ -48,6 +48,8 @@ const modules = [
   'src/ui/ShopPanel.js',
   'src/ui/TradePanel.js',
   'src/ui/Minimap.js',
+  'src/entities/Animal.js',
+  'src/systems/AnimalSystem.js',
   'src/network/LocalServer.js',
   'src/systems/MenuBackdrop.js',
   'src/scenes/PreloadScene.js',

@@ -2,7 +2,8 @@
   "server": {
     "port": 12090,
     "corsOrigin": "*",
-    "enableEnemies": true
+    "enableEnemies": true,
+    "enableWildlife": true
   },
   "scaling": {
     "world": {

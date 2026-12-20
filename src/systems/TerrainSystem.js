@@ -2,7 +2,12 @@
 // (JSON'daki terrain.lake ayarlarıyla üretilir) ve suya girilemez. Üretim
 // kuralları sunucuyla ortak shared/worldRules.js'ten gelir.
 import { getGameData } from '../core/ObjectDefs.js';
-import { lakesAt as sharedLakesAt, waterDepthAt, waterInfoAt } from '../core/SharedRules.js';
+import {
+  lakesAt as sharedLakesAt,
+  waterDepthAt,
+  waterInfoAt,
+  isWaterAtPoint
+} from '../core/SharedRules.js';
 
 export class TerrainSystem {
   constructor(generator) {
@@ -45,12 +50,18 @@ export class TerrainSystem {
   }
 
   // Dünya koordinatındaki nokta su mu? (oyuncu hareketi bunu kullanır)
+  // Su collider'ı kıyıya doğru pay eklenerek genişletilir; oyuncu kenara
+  // sürtünüp suya giremez.
   isWaterAt(worldX, worldY) {
-    const tx = Math.floor(worldX / this.tileSize);
-    const ty = Math.floor(worldY / this.tileSize);
-    const chunkX = Math.floor(tx / this.chunkSize);
-    const chunkY = Math.floor(ty / this.chunkSize);
-    return this.waterDepthAt(chunkX, chunkY, tx - chunkX * this.chunkSize, ty - chunkY * this.chunkSize) >= 0;
+    const isTileWater = (tx, ty) => {
+      const chunkX = Math.floor(tx / this.chunkSize);
+      const chunkY = Math.floor(ty / this.chunkSize);
+      return this.waterDepthAt(
+        chunkX, chunkY,
+        tx - chunkX * this.chunkSize, ty - chunkY * this.chunkSize
+      ) >= 0;
+    };
+    return isWaterAtPoint(worldX, worldY, this.tileSize, isTileWater);
   }
 
   // Karonun göl derinliği: 0 (kıyı) .. 1 (en derin). Suda değilse -1.

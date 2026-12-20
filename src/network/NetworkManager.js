@@ -166,7 +166,22 @@ export class NetworkManager {
         );
     });
 
+    // Sunucu ölüm nedenini ayrıca yollar (örn. istemci kendi ölümünü bildirdiyse).
+    this.on("playerDied", (info) => {
+      if (this.scene && typeof this.scene.onPlayerDied === "function") {
+        this.scene.onPlayerDied(info || {});
+      }
+    });
+
     this.on("playerNameSet", (info) => {
+      if (!info) return;
+      if (this.socket && info.id === this.socket.id) {
+        this.name = info.name;
+        if (this.scene && typeof this.scene.applyLocalName === "function") {
+          this.scene.applyLocalName(info.name);
+        }
+        return;
+      }
       const remote = this.remotePlayers.get(info.id);
       if (!remote) return;
       remote.setName(info.name);
@@ -187,6 +202,16 @@ export class NetworkManager {
     // Sunucu düşman + mermi snapshot'ı yollar: { t, enemies, projectiles }.
     this.on("enemiesUpdate", (payload) => {
       if (this.scene.applyEnemiesUpdate) this.scene.applyEnemiesUpdate(payload);
+    });
+
+    // Vahşi hayat karesi: { t, animals: [...] } (hayvanlar sunucuda yaşar).
+    this.on("animalsState", (payload) => {
+      if (this.scene.applyAnimalsUpdate) this.scene.applyAnimalsUpdate(payload);
+    });
+
+    // Av vuruşunun sunucu onayı: hasar/öldürme bilgisi.
+    this.on("animalHit", (payload) => {
+      if (this.scene.onAnimalHit) this.scene.onAnimalHit(payload);
     });
 
     this.on("objectRemoved", (data) => {
@@ -227,7 +252,7 @@ export class NetworkManager {
           this.scene.hud.setHealth(player.health, player.maxHealth);
         }
         if (this.scene.onLocalHealthChanged) {
-          this.scene.onLocalHealthChanged(player.health, player.maxHealth);
+          this.scene.onLocalHealthChanged(player.health, player.maxHealth, info.cause || null);
         }
       }
     });
@@ -431,6 +456,11 @@ export class NetworkManager {
   // Düşmana vurma isteği: mesafe/bekleme/hasar sunucuda doğrulanır.
   sendAttack(enemyId) {
     this.emit("playerAttack", { enemyId });
+  }
+
+  // Av vuruşu isteği: hayvanlar da sunucu yetkili (mesafe/bekleme/hasar).
+  sendAttackAnimal(targetId) {
+    this.emit("animalAttack", { targetId });
   }
 
   // Oyuncuya vurma isteği (PvP): hedef ölürse envanteri yarısı düşer.

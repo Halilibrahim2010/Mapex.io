@@ -1,6 +1,7 @@
 // "Nasıl Oynanır?" paneli: duraklatma menüsünden açılır, içerik
 // shared/gameplay.json (help) dosyasından gelir. Oyunu durdurur, ESC kapatır.
 import { UI_DEPTH } from './uiDepth.js';
+import { attachPressFeedback } from './ButtonFeedback.js';
 import { getHelpDefs } from '../core/ObjectDefs.js';
 
 const PANEL_W = 840;
@@ -89,12 +90,14 @@ export class HelpPanel {
     const btn = scene.add.rectangle(cx, top + h - 36, 170, 38, 0x333333)
       .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive();
     group.add(btn);
-    group.add(scene.add.text(cx, top + h - 36, 'Kapat (ESC)', {
+    const btnTxt = scene.add.text(cx, top + h - 36, 'Kapat (ESC)', {
       fontFamily: 'Monocraft', fontSize: '18px', fontStyle: 'bold', color: '#ffffff'
-    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+    group.add(btnTxt);
     btn.on('pointerover', () => btn.setFillStyle(0x4cd964));
     btn.on('pointerout', () => btn.setFillStyle(0x333333));
     btn.on('pointerup', () => this.close());
+    attachPressFeedback(scene, btn, { partners: [btnTxt] });
 
     this._escHandler = (event) => {
       if (!this.isOpen) return;

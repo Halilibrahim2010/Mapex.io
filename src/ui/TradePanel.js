@@ -4,6 +4,7 @@
 //    rehin alınan teklifler listelenir. Tüm işlemler sunucuya bildirilir;
 //    panel yalnızca sunucudan gelen tradeState durumunu çizer (sunucu yetkili).
 import { UI_DEPTH } from './uiDepth.js';
+import { attachPressFeedback } from './ButtonFeedback.js';
 import { getObjectDef } from '../core/ObjectDefs.js';
 
 const PANEL_W = 900;
@@ -227,6 +228,7 @@ export class TradePanel {
       const accepted = Boolean(side && side.accepted);
       if (this.scene.network) this.scene.network.sendTradeAccept(!accepted);
     });
+    attachPressFeedback(scene, this.acceptBg, { partners: [this.acceptLabel] });
 
     this._button(add, cx + 120, bottomY, 200, 40, 'Takası İptal Et', 0x7a2e2e,
       () => this._requestClose());
@@ -306,12 +308,13 @@ export class TradePanel {
     const scene = this.scene;
     const bg = add(scene.add.rectangle(x, y, width, height, color)
       .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive());
-    add(scene.add.text(x, y, label, {
+    const text = add(scene.add.text(x, y, label, {
       fontFamily: 'Monocraft', fontSize: '14px', fontStyle: 'bold', color: '#ffffff'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
     bg.on('pointerover', () => bg.setAlpha(0.85));
     bg.on('pointerout', () => bg.setAlpha(1));
     bg.on('pointerup', onPress);
+    attachPressFeedback(scene, bg, { partners: [text] });
     return bg;
   }
 

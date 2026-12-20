@@ -4,6 +4,8 @@ import { initMenu } from "./ui/Menu.js";
 import { ensureGameData } from "./core/ObjectDefs.js";
 import { ensureCraftingData } from "./core/Crafting.js";
 import { initAccount } from "./account/index.js";
+import { getSettings, onSettingsChange } from "./core/GameSettings.js";
+import { effectiveFpsLimit, applyFrameLimit } from "./core/FrameLimiter.js";
 import "./core/StartRequest.js";
 
 // Oyun verisi (shared/world.json) Phaser başlamadan önce yüklenir; böylece
@@ -58,8 +60,16 @@ async function boot() {
   );
   const GAME_SCALE = Math.max(integerScale, SCALE_FACTOR);
 
+  const initialFpsLimit = effectiveFpsLimit(getSettings());
   const config = {
     type: Phaser.AUTO,
+    // Kare sınırı V-Sync/FPS ayarından gelir. Sınır 0 iken Phaser her
+    // requestAnimationFrame'de çalışır (monitör tazeleme hızı, ör. 180 FPS).
+    fps: {
+      target: 60,
+      limit: initialFpsLimit,
+      smoothStep: true,
+    },
     width: window.innerWidth,
     height: window.innerHeight,
     parent: "game-container",
@@ -100,6 +110,9 @@ async function boot() {
 
   const game = new Phaser.Game(config);
   window.__mapexGame = game;
+  game._mapexAppliedFpsLimit = initialFpsLimit;
+  // Ayarlar panelinden V-Sync / FPS değişince canlı uygula.
+  onSettingsChange(() => applyFrameLimit(game, getSettings()));
 
   // Canvas render ölçeği: tüm dünyayı tek bir zoom ile büyüt.
   // Böylece 1 tile = 96px (32×3), tüm nesneler aynı ölçekte olur.

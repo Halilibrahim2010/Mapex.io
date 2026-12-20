@@ -132,11 +132,15 @@ export class Hud {
     );
     if (!this.healthBar) return;
     const ratio = this.currentHealth / this.maxHealth;
+    const visible = ratio > 0 && this._visible;
+    const cropW = ratio > 0 ? Math.max(1, Math.round(52 * ratio)) : 0;
+    const key = `${cropW}|${visible}`;
+    if (this._healthBarKey === key) return;
+    this._healthBarKey = key;
     if (ratio <= 0) {
       this.healthBar.setVisible(false);
     } else {
-      this.healthBar.setVisible(this._visible);
-      const cropW = Math.max(1, Math.round(52 * ratio));
+      this.healthBar.setVisible(visible);
       this.healthBar.setCrop(0, 0, cropW, 2);
     }
   }
@@ -150,11 +154,15 @@ export class Hud {
     );
     if (!this.energyBar) return;
     const ratio = this.currentEnergy / this.maxEnergy;
+    const visible = ratio > 0 && this._visible;
+    const cropW = ratio > 0 ? Math.max(1, Math.round(38 * ratio)) : 0;
+    const key = `${cropW}|${visible}`;
+    if (this._energyBarKey === key) return;
+    this._energyBarKey = key;
     if (ratio <= 0) {
       this.energyBar.setVisible(false);
     } else {
-      this.energyBar.setVisible(this._visible);
-      const cropW = Math.max(1, Math.round(38 * ratio));
+      this.energyBar.setVisible(visible);
       this.energyBar.setCrop(0, 0, cropW, 2);
     }
   }
@@ -235,6 +243,10 @@ export class Hud {
 
   setPosition(x, y) {
     if (!this._visible) return;
+    // Koordinat çoğu karede değişmez: aynı metni yeniden üretme.
+    if (this._lastTileX === x && this._lastTileY === y) return;
+    this._lastTileX = x;
+    this._lastTileY = y;
     if (this.xText) this.xText.setText("X: " + x);
     if (this.yText) this.yText.setText("Y: " + y);
   }

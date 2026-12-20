@@ -226,6 +226,11 @@ class InventoryStore {
     const drops = [];
     for (const loot of lootList || []) {
       if (!loot || !GameData.isDefinedItem(loot.itemId)) continue;
+      // Şans alanı (0..1): yoksa her zaman düşer; varsa zar atılır.
+      if (loot.chance !== undefined && loot.chance !== null) {
+        const chance = Number(loot.chance);
+        if (Number.isFinite(chance) && Math.random() > Math.max(0, Math.min(1, chance))) continue;
+      }
       const min = Math.max(1, Math.floor(Number(loot.count) || 1));
       const max = Math.max(min, Math.floor(Number(loot.countMax) || min));
       const count = min + Math.floor(Math.random() * (max - min + 1));
@@ -305,8 +310,15 @@ class InventoryStore {
     if (requires && !inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0)) {
       return null;
     }
-    const rareMultiplier = Number(context && context.rareMultiplier) > 0
+    const rareMultiplierBase = Number(context && context.rareMultiplier) > 0
       ? Number(context.rareMultiplier) : 1;
+    // Tüy Yem gibi yemler: nadir av şansını çarpar ve başarılı avda tüketilir.
+    const lureSlot = this._lureSlot(inv);
+    const lureDef = lureSlot ? GameData.def(lureSlot.itemId) : null;
+    const lureMultiplier = lureDef && lureDef.lure
+      ? Math.max(1, Number(lureDef.lure.rareMultiplier) || 1)
+      : 1;
+    const rareMultiplier = rareMultiplierBase * lureMultiplier;
     const rareIds = Array.isArray(cfg.rareItems) ? cfg.rareItems : [];
     const pool = (cfg.pool || [])
       .filter((entry) =>
@@ -329,7 +341,26 @@ class InventoryStore {
     const count = Math.max(1, Math.floor(Number(chosen.count) || 1));
     const added = GameData.addToInventory(inv, chosen.itemId, count);
     if (added.added <= 0) return null;
-    return { itemId: chosen.itemId, count: added.added, snapshot: this.snapshot(trackerId) };
+    let lureUsed = null;
+    if (lureSlot && lureMultiplier > 1) {
+      lureSlot.count -= 1;
+      if (lureSlot.count <= 0) inv.slots[inv.slots.indexOf(lureSlot)] = null;
+      lureUsed = lureSlot.itemId;
+    }
+    const result = { itemId: chosen.itemId, count: added.added, snapshot: this.snapshot(trackerId) };
+    if (lureUsed) result.lureUsed = lureUsed;
+    return result;
+  }
+
+  // Nadir av şansı veren yem yuvası (world.json -> "lure"): solda en son bulunur.
+  _lureSlot(inv) {
+    if (!inv || !Array.isArray(inv.slots)) return null;
+    for (const slot of inv.slots) {
+      if (!slot || !slot.itemId || !(slot.count > 0)) continue;
+      const def = GameData.def(slot.itemId);
+      if (def && def.lure && Number(def.lure.rareMultiplier) > 1) return slot;
+    }
+    return null;
   }
 
   // Envanterden belirtilen adette eşya çıkarır (dükkana satış vb.).

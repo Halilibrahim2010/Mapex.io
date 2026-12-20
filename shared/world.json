@@ -1455,7 +1455,7 @@
       },
       "sprite": {
         "originY": 0.86,
-        "scale": 2.2,
+        "scale": 3,
         "depth": 3000,
         "groundOffset": 0,
         "textures": [
@@ -1465,10 +1465,10 @@
           "assets/RuinedBuildings/spr_old_building_6.png"
         ],
         "box": {
-          "w": 220,
-          "h": 125,
-          "left": 5,
-          "top": 15
+          "w": 342,
+          "h": 150,
+          "left": -3,
+          "top": 27
         }
       },
       "shadow": {
@@ -1478,7 +1478,53 @@
         "height": 30,
         "offsetY": 0,
         "alpha": 0.34
-      }
+      },
+      "variants": [
+        {
+          "texture": "assets/RuinedBuildings/spr_old_building_1.png",
+          "sprite": {
+            "box": {
+              "w": 342,
+              "h": 150,
+              "left": -3,
+              "top": 27
+            }
+          }
+        },
+        {
+          "texture": "assets/RuinedBuildings/spr_old_building_4.png",
+          "sprite": {
+            "box": {
+              "w": 369,
+              "h": 138,
+              "left": -2,
+              "top": 33
+            }
+          }
+        },
+        {
+          "texture": "assets/RuinedBuildings/spr_old_building_5.png",
+          "sprite": {
+            "box": {
+              "w": 324,
+              "h": 117,
+              "left": 6,
+              "top": 15
+            }
+          }
+        },
+        {
+          "texture": "assets/RuinedBuildings/spr_old_building_6.png",
+          "sprite": {
+            "box": {
+              "w": 357,
+              "h": 141,
+              "left": -2,
+              "top": 30
+            }
+          }
+        }
+      ]
     },
     "ruin_tent": {
       "kind": "obstacle",
@@ -1493,7 +1539,7 @@
       },
       "sprite": {
         "originY": 0.84,
-        "scale": 1.9,
+        "scale": 3,
         "depth": 3000,
         "groundOffset": 14,
         "textures": [
@@ -1503,9 +1549,10 @@
           "assets/Objects/Tent/4.png"
         ],
         "box": {
-          "w": 58,
-          "h": 24,
-          "top": 0
+          "w": 189,
+          "h": 87,
+          "left": 0,
+          "top": 45
         }
       },
       "shadow": {
@@ -1515,7 +1562,53 @@
         "height": 18,
         "offsetY": 0,
         "alpha": 0.3
-      }
+      },
+      "variants": [
+        {
+          "texture": "assets/Objects/Tent/1.png",
+          "sprite": {
+            "box": {
+              "w": 189,
+              "h": 87,
+              "left": 0,
+              "top": 45
+            }
+          }
+        },
+        {
+          "texture": "assets/Objects/Tent/2.png",
+          "sprite": {
+            "box": {
+              "w": 192,
+              "h": 84,
+              "left": 0,
+              "top": 43
+            }
+          }
+        },
+        {
+          "texture": "assets/Objects/Tent/3.png",
+          "sprite": {
+            "box": {
+              "w": 195,
+              "h": 84,
+              "left": 0,
+              "top": 44
+            }
+          }
+        },
+        {
+          "texture": "assets/Objects/Tent/4.png",
+          "sprite": {
+            "box": {
+              "w": 192,
+              "h": 96,
+              "left": 0,
+              "top": 48
+            }
+          }
+        }
+      ]
     },
     "ruin_cache": {
       "kind": "harvestable",
@@ -1560,11 +1653,416 @@
           "assets/Objects/Box/5.png"
         ],
         "box": {
-          "w": 22,
-          "h": 14,
-          "top": -2
+          "w": 48,
+          "h": 30,
+          "left": 0,
+          "top": 3
         }
+      },
+      "variants": [
+        {
+          "texture": "assets/Objects/Box/4.png",
+          "sprite": {
+            "box": {
+              "w": 48,
+              "h": 30,
+              "left": 0,
+              "top": 3
+            }
+          }
+        },
+        {
+          "texture": "assets/Objects/Box/5.png",
+          "sprite": {
+            "box": {
+              "w": 54,
+              "h": 36,
+              "left": 0,
+              "top": 11
+            }
+          }
+        }
+      ]
+    },
+    "raw_meat": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Çiğ Et",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/RawMeat.png"
+        ]
+      },
+      "stackLabel": "Çiğ Et",
+      "consume": {
+        "health": 12,
+        "energy": 8,
+        "cooldownMs": 700
       }
+    },
+    "cooked_meat": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Pişmiş Et",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/CookedMeat.png"
+        ]
+      },
+      "stackLabel": "Pişmiş Et",
+      "consume": {
+        "health": 42,
+        "energy": 26,
+        "cooldownMs": 900
+      }
+    },
+    "hide": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Deri",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/Hide.png"
+        ]
+      },
+      "stackLabel": "Deri"
+    },
+    "feather": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Tüy",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/Feather.png"
+        ]
+      },
+      "stackLabel": "Tüy"
+    },
+    "bandage": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Deri Sargı",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/Bandage.png"
+        ]
+      },
+      "stackLabel": "Deri Sargı",
+      "consume": {
+        "health": 34,
+        "energy": 0,
+        "cooldownMs": 1500
+      }
+    },
+    "feather_lure": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Tüy Yem",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/FeatherLure.png"
+        ]
+      },
+      "stackLabel": "Tüy Yem",
+      "lure": {
+        "rareMultiplier": 1.6
+      }
+    },
+    "ruin_barrel": {
+      "kind": "harvestable",
+      "interaction": "hold",
+      "name": "Harabe Fıçısı",
+      "choppable": true,
+      "footprint": {
+        "w": 1,
+        "h": 1
+      },
+      "hold": {
+        "durationMs": 1200,
+        "label": "Fıçıyı Kır"
+      },
+      "drop": {
+        "itemId": "wood",
+        "count": 1,
+        "countMax": 2
+      },
+      "loot": [
+        {
+          "itemId": "stick",
+          "count": 1,
+          "countMax": 2,
+          "chance": 0.7
+        },
+        {
+          "itemId": "bandage",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.3
+        },
+        {
+          "itemId": "cooked_meat",
+          "count": 1,
+          "countMax": 2,
+          "chance": 0.35
+        },
+        {
+          "itemId": "feather_lure",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.22
+        },
+        {
+          "itemId": "speed_tonic",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.14
+        },
+        {
+          "itemId": "stone_skin",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.1
+        }
+      ],
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "originY": 0.85,
+        "scale": 3,
+        "depth": 3000,
+        "groundOffset": -4,
+        "textures": [
+          "assets/Objects/Box/1.png",
+          "assets/Objects/Box/2.png"
+        ],
+        "box": {
+          "w": 60,
+          "h": 33,
+          "left": 0,
+          "top": 6
+        }
+      },
+      "variants": [
+        {
+          "texture": "assets/Objects/Box/1.png",
+          "sprite": {
+            "box": {
+              "w": 60,
+              "h": 33,
+              "left": 0,
+              "top": 6
+            }
+          }
+        },
+        {
+          "texture": "assets/Objects/Box/2.png",
+          "sprite": {
+            "box": {
+              "w": 60,
+              "h": 33,
+              "left": 0,
+              "top": 6
+            }
+          }
+        }
+      ]
+    },
+    "ruin_chest": {
+      "kind": "harvestable",
+      "interaction": "hold",
+      "name": "Eski Sandık",
+      "choppable": true,
+      "footprint": {
+        "w": 1,
+        "h": 1
+      },
+      "hold": {
+        "durationMs": 1800,
+        "label": "Sandığı Kır"
+      },
+      "drop": {
+        "itemId": "wood",
+        "count": 2,
+        "countMax": 3
+      },
+      "loot": [
+        {
+          "itemId": "red_essence",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.55
+        },
+        {
+          "itemId": "shadow_dust",
+          "count": 1,
+          "countMax": 2,
+          "chance": 0.45
+        },
+        {
+          "itemId": "hero_brew",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.22
+        },
+        {
+          "itemId": "speed_tonic",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.25
+        },
+        {
+          "itemId": "stone_skin",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.2
+        },
+        {
+          "itemId": "rare_fish",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.25
+        },
+        {
+          "itemId": "feather_lure",
+          "count": 1,
+          "countMax": 2,
+          "chance": 0.4
+        },
+        {
+          "itemId": "bandage",
+          "count": 1,
+          "countMax": 2,
+          "chance": 0.35
+        },
+        {
+          "itemId": "cooked_meat",
+          "count": 1,
+          "countMax": 2,
+          "chance": 0.35
+        },
+        {
+          "itemId": "stone_axe",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.12
+        },
+        {
+          "itemId": "stone_sword",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.08
+        }
+      ],
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "originY": 0.85,
+        "scale": 3,
+        "depth": 3000,
+        "groundOffset": -4,
+        "textures": [
+          "assets/Objects/Box/3.png"
+        ],
+        "box": {
+          "w": 48,
+          "h": 33,
+          "left": 0,
+          "top": 5
+        }
+      },
+      "variants": [
+        {
+          "texture": "assets/Objects/Box/3.png",
+          "sprite": {
+            "box": {
+              "w": 48,
+              "h": 33,
+              "left": 0,
+              "top": 5
+            }
+          }
+        }
+      ]
     }
   },
   "render": {
@@ -1610,7 +2108,23 @@
       "n": 38
     },
     "lake": {
-      "chance": 0.12,
+      "chance": 0.07,
+      "spacing": 8,
+      "shape": {
+        "wobble": 0.34,
+        "frequencies": [
+          3,
+          5,
+          7,
+          11
+        ],
+        "weights": [
+          0.4,
+          0.3,
+          0.2,
+          0.1
+        ]
+      },
       "lobeMinRadius": 1,
       "lobeRadiusSpread": 3,
       "lobeSpread": 3,
@@ -1619,7 +2133,7 @@
       "radiusSpread": 3,
       "large": {
         "regionChunks": 6,
-        "chance": 0.32,
+        "chance": 0.75,
         "minRadius": 5,
         "radiusSpread": 8,
         "minLobes": 2,
@@ -1628,14 +2142,14 @@
         "lobeRadiusSpread": 4
       },
       "sea": {
-        "regionChunks": 32,
-        "chance": 0.18,
-        "minRadius": 90,
-        "radiusSpread": 90,
+        "regionChunks": 10,
+        "chance": 0.6,
+        "minRadius": 45,
+        "radiusSpread": 45,
         "minLobes": 1,
         "lobeSpread": 2,
-        "lobeMinRadius": 25,
-        "lobeRadiusSpread": 35
+        "lobeMinRadius": 12,
+        "lobeRadiusSpread": 20
       }
     },
     "water": {

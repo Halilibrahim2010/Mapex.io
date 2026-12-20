@@ -155,11 +155,11 @@ check('worldToTile: (0,0) negatif sifir uretmez',
   system.recordCraft('p6', 'hero_brew');
   check('kahraman iksiri üretimi simyacı başarımını açtı',
     unlocked.some((u) => u.socketId === 'p6' && u.id === 'alchemist'));
-  system.recordPosition('p6', 2300, 0);
-  check('kısa mesafe keşif başarımını açmaz',
+  system.recordPosition('p6', 15900, 0);
+  check('500 karodan kısa mesafe keşif başarımını açmaz',
     !unlocked.some((u) => u.socketId === 'p6' && u.id === 'deep_wanderer'));
-  system.recordPosition('p6', 2400, 0);
-  check('2400px uzağa gitmek keşif başarımını açtı',
+  system.recordPosition('p6', 16000, 0);
+  check('500 karo (16000px) uzağa gitmek keşif başarımını açtı',
     unlocked.some((u) => u.socketId === 'p6' && u.id === 'deep_wanderer'));
 }
 

@@ -1,7 +1,7 @@
 // Asset yükleme sahnesi: dosya listesi tamamen shared/world.json'dan
 // türetilir, bu yüzden yeni bir nesne eklemek için buraya dokunmak gerekmez.
 // Veri main.js'de Phaser başlamadan önce yüklenmiş olur (ensureGameData).
-import { spriteFileList, getCharacters, getInterface } from '../core/ObjectDefs.js';
+import { spriteFileList, getCharacters, getInterface, wildlifeSpriteList } from '../core/ObjectDefs.js';
 
 export class PreloadScene extends Phaser.Scene {
   constructor() {
@@ -18,6 +18,7 @@ export class PreloadScene extends Phaser.Scene {
     this.loadCharacters();
     this.loadUiAssets();
     this.loadDefinedSprites();
+    this.loadWildlife();
   }
 
   create() {
@@ -47,6 +48,18 @@ export class PreloadScene extends Phaser.Scene {
     for (const path of spriteFileList()) {
       if (this.textures.exists(path)) continue;
       this.load.image(path, path);
+    }
+  }
+
+  // Vahşi hayat saydaları (shared/wildlife.json): her sayfa 32x32 kareli
+  // spritesheet olarak, anahtarı dosya yolu olacak şekilde yüklenir.
+  loadWildlife() {
+    for (const entry of wildlifeSpriteList()) {
+      if (this.textures.exists(entry.key)) continue;
+      this.load.spritesheet(entry.key, entry.file, {
+        frameWidth: entry.frameWidth,
+        frameHeight: entry.frameHeight
+      });
     }
   }
 }

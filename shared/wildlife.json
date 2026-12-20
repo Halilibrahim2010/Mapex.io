@@ -1,0 +1,1368 @@
+{
+  "global": {
+    "tickRateMs": 60,
+    "spawn": {
+      "cellSize": 900,
+      "maxPerCell": 2,
+      "minSpacing": 190,
+      "minDistanceFromPlayer": 420,
+      "maxDistanceFromPlayer": 1100,
+      "attemptsPerTick": 6,
+      "maxAlive": 26
+    },
+    "despawn": {
+      "outsideViewportMs": 6000,
+      "unseenGraceMs": 15000
+    },
+    "render": {
+      "depthOffset": 40,
+      "healthBar": {
+        "width": 34,
+        "height": 4,
+        "offsetY": 26
+      },
+      "clickRadius": 40,
+      "clickRadiusY": 56
+    },
+    "sync": {
+      "interpolationSpeed": 14,
+      "maxExtrapolationMs": 220
+    },
+    "spriteSheet": {
+      "rows": 4,
+      "leftRow": 2,
+      "rightRow": 3,
+      "note": "Her animasyon sayfası 4 yön satırı içerir (aşağı/yukarı/sol/sağ); oyun yalnızca sol ve sağ satırları kullanır."
+    },
+    "steering": {
+      "probeNear": 34,
+      "probeFar": 76,
+      "avoidAngles": [
+        25,
+        50,
+        75,
+        105,
+        140,
+        175
+      ],
+      "unstuckMs": 420,
+      "detourMs": 750,
+      "note": "Hayvanlar su/nesne engellerini çok noktalı yoklar; doğrudan yol kapalıysa açıyı kademeli açarak dolaşır, takılırsa açık bir yana kırılır."
+    }
+  },
+  "animals": {
+    "Deer": {
+      "displayName": "Geyik",
+      "temperament": "prey",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Deer/Deer_Idle.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Deer/Deer_Walk.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Deer/Deer_Run.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Deer/Deer_Hurt.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Deer/Deer_Death.png": {
+          "frames": 7
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Deer/Deer_Idle.png",
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Deer/Deer_Walk.png",
+          "frameRate": 9,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Deer/Deer_Run.png",
+          "frameRate": 12,
+          "repeat": -1
+        },
+        "hurt": {
+          "sheet": "assets/animals/PNG/Without_shadow/Deer/Deer_Hurt.png",
+          "frameRate": 10,
+          "repeat": 0
+        },
+        "death": {
+          "sheet": "assets/animals/PNG/Without_shadow/Deer/Deer_Death.png",
+          "frameRate": 9,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains",
+          "forest"
+        ],
+        "weight": 3,
+        "maxAlive": 6,
+        "startTime": "05:30",
+        "endTime": "21:00"
+      },
+      "stats": {
+        "health": 70,
+        "speed": 58
+      },
+      "flee": {
+        "radius": 230,
+        "speedFactor": 2.4,
+        "panicMs": 3600
+      },
+      "herd": {
+        "separationRadius": 48,
+        "cohesionRadius": 190,
+        "cohesionWeight": 0.3
+      },
+      "behavior": {
+        "wanderRadius": 170,
+        "wanderMsMin": 2400,
+        "wanderMsMax": 5400,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1600,
+        "grazeMsMax": 3800,
+        "drinkChance": 0.2,
+        "drinkScanRadius": 300,
+        "drinkMs": 2200
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 2
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "countMax": 1
+        }
+      ],
+      "xp": 9,
+      "render": {
+        "scale": 3,
+        "feetOffset": 20
+      }
+    },
+    "Hare": {
+      "displayName": "Tavşan",
+      "temperament": "prey",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Hare/Hare_Idle.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Hare/Hare_Walk.png": {
+          "frames": 5
+        },
+        "assets/animals/PNG/Without_shadow/Hare/Hare_Run.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Hare/Hare_Hurt.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Hare/Hare_Death.png": {
+          "frames": 6
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Hare/Hare_Idle.png",
+          "frameRate": 6,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Hare/Hare_Walk.png",
+          "frameRate": 11,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Hare/Hare_Run.png",
+          "frameRate": 14,
+          "repeat": -1
+        },
+        "hurt": {
+          "sheet": "assets/animals/PNG/Without_shadow/Hare/Hare_Hurt.png",
+          "frameRate": 12,
+          "repeat": 0
+        },
+        "death": {
+          "sheet": "assets/animals/PNG/Without_shadow/Hare/Hare_Death.png",
+          "frameRate": 11,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains",
+          "forest"
+        ],
+        "weight": 4,
+        "startTime": "05:00",
+        "endTime": "20:30",
+        "maxAlive": 8
+      },
+      "stats": {
+        "health": 24,
+        "speed": 74
+      },
+      "flee": {
+        "radius": 170,
+        "speedFactor": 2.2,
+        "panicMs": 2300
+      },
+      "herd": {
+        "separationRadius": 30,
+        "cohesionRadius": 0,
+        "cohesionWeight": 0
+      },
+      "behavior": {
+        "wanderRadius": 130,
+        "wanderMsMin": 1800,
+        "wanderMsMax": 4200,
+        "grazeChance": 0.6,
+        "grazeMsMin": 1200,
+        "grazeMsMax": 2600,
+        "drinkChance": 0.12,
+        "drinkScanRadius": 240,
+        "drinkMs": 1600
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.35
+        }
+      ],
+      "xp": 4,
+      "render": {
+        "scale": 3,
+        "feetOffset": 12
+      }
+    },
+    "Fox": {
+      "displayName": "Tilki",
+      "temperament": "skittish",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Fox/Fox_Idle.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Fox/Fox_walk.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Fox/Fox_Run.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Fox/Fox_Hurt.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Fox/Fox_Death.png": {
+          "frames": 6
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Fox/Fox_Idle.png",
+          "frameRate": 6,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Fox/Fox_walk.png",
+          "frameRate": 10,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Fox/Fox_Run.png",
+          "frameRate": 13,
+          "repeat": -1,
+          "leftRow": 3,
+          "rightRow": 2
+        },
+        "hurt": {
+          "sheet": "assets/animals/PNG/Without_shadow/Fox/Fox_Hurt.png",
+          "frameRate": 12,
+          "repeat": 0
+        },
+        "death": {
+          "sheet": "assets/animals/PNG/Without_shadow/Fox/Fox_Death.png",
+          "frameRate": 10,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "forest"
+        ],
+        "weight": 2,
+        "startTime": "17:00",
+        "endTime": "05:00",
+        "maxAlive": 3
+      },
+      "stats": {
+        "health": 40,
+        "speed": 82
+      },
+      "flee": {
+        "radius": 200,
+        "speedFactor": 1.9,
+        "panicMs": 3000,
+        "stealChance": 0.25
+      },
+      "herd": {
+        "separationRadius": 34,
+        "cohesionRadius": 0,
+        "cohesionWeight": 0
+      },
+      "behavior": {
+        "wanderRadius": 220,
+        "wanderMsMin": 2000,
+        "wanderMsMax": 4000,
+        "grazeChance": 0,
+        "grazeMsMin": 0,
+        "grazeMsMax": 0,
+        "drinkChance": 0.1,
+        "drinkScanRadius": 260,
+        "drinkMs": 1500
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.6
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "chance": 0.9
+        }
+      ],
+      "xp": 7,
+      "render": {
+        "scale": 3,
+        "feetOffset": 14
+      }
+    },
+    "Boar": {
+      "displayName": "Yaban Domuzu",
+      "temperament": "aggressive",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Boar/Boar_Idle.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Boar/Boar_Walk.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Boar/Boar_Run.png": {
+          "frames": 5
+        },
+        "assets/animals/PNG/Without_shadow/Boar/Boar_Attack.png": {
+          "frames": 5
+        },
+        "assets/animals/PNG/Without_shadow/Boar/Boar_Hurt.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Boar/Boar_Death.png": {
+          "frames": 6
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Boar/Boar_Idle.png",
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Boar/Boar_Walk.png",
+          "frameRate": 9,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Boar/Boar_Run.png",
+          "frameRate": 12,
+          "repeat": -1
+        },
+        "attack": {
+          "sheet": "assets/animals/PNG/Without_shadow/Boar/Boar_Attack.png",
+          "frameRate": 10,
+          "repeat": 0
+        },
+        "hurt": {
+          "sheet": "assets/animals/PNG/Without_shadow/Boar/Boar_Hurt.png",
+          "frameRate": 10,
+          "repeat": 0
+        },
+        "death": {
+          "sheet": "assets/animals/PNG/Without_shadow/Boar/Boar_Death.png",
+          "frameRate": 9,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "forest",
+          "plains"
+        ],
+        "weight": 2,
+        "startTime": "00:00",
+        "endTime": "24:00",
+        "maxAlive": 4
+      },
+      "stats": {
+        "health": 130,
+        "speed": 66,
+        "damage": 22
+      },
+      "attack": {
+        "detectionRange": 210,
+        "range": 54,
+        "hitRange": 66,
+        "cooldownMs": 1900,
+        "animationDurationMs": 480,
+        "hitDelayMs": 200,
+        "nightRangeBonus": 1.3,
+        "moveSpeedFactorDuringAttack": 0
+      },
+      "flee": {
+        "radius": 0,
+        "speedFactor": 1.6,
+        "panicMs": 1800
+      },
+      "herd": {
+        "separationRadius": 52,
+        "cohesionRadius": 200,
+        "cohesionWeight": 0.25
+      },
+      "behavior": {
+        "wanderRadius": 200,
+        "wanderMsMin": 2600,
+        "wanderMsMax": 5600,
+        "grazeChance": 0.4,
+        "grazeMsMin": 1400,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.22,
+        "drinkScanRadius": 300,
+        "drinkMs": 2000
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 2,
+          "countMax": 3
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "countMax": 2
+        }
+      ],
+      "xp": 14,
+      "render": {
+        "scale": 3,
+        "feetOffset": 16
+      },
+      "territoryRadius": 190
+    },
+    "Black_grouse": {
+      "displayName": "Kara Tavuk",
+      "temperament": "prey",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Idle.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Walk.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Flight.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Hurt.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Death.png": {
+          "frames": 6
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Idle.png",
+          "frameRate": 7,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Walk.png",
+          "frameRate": 12,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Flight.png",
+          "frameRate": 15,
+          "repeat": -1
+        },
+        "hurt": {
+          "sheet": "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Hurt.png",
+          "frameRate": 12,
+          "repeat": 0
+        },
+        "death": {
+          "sheet": "assets/animals/PNG/Without_shadow/Black_grouse/Black_grouse_Death.png",
+          "frameRate": 11,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "forest",
+          "plains"
+        ],
+        "weight": 3,
+        "startTime": "06:00",
+        "endTime": "19:30",
+        "maxAlive": 8
+      },
+      "stats": {
+        "health": 18,
+        "speed": 66
+      },
+      "flee": {
+        "radius": 160,
+        "speedFactor": 2.2,
+        "panicMs": 2000
+      },
+      "herd": {
+        "separationRadius": 26,
+        "cohesionRadius": 150,
+        "cohesionWeight": 0.4
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 1600,
+        "wanderMsMax": 3600,
+        "grazeChance": 0.7,
+        "grazeMsMin": 1000,
+        "grazeMsMax": 2400,
+        "drinkChance": 0.14,
+        "drinkScanRadius": 220,
+        "drinkMs": 1400
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1
+        },
+        {
+          "itemId": "feather",
+          "count": 2,
+          "countMax": 4
+        }
+      ],
+      "xp": 3,
+      "render": {
+        "scale": 3,
+        "feetOffset": 12
+      }
+    },
+    "Bull": {
+      "displayName": "Boğa",
+      "temperament": "aggressive",
+      "frame": {
+        "width": 64,
+        "height": 64
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Bull_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Bull_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Bull_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Bull_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        },
+        "attack": {
+          "sheet": "assets/animals/PNG/Without_shadow/Bull_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 14,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains",
+          "forest"
+        ],
+        "weight": 1.2,
+        "maxAlive": 2,
+        "startTime": "06:00",
+        "endTime": "20:00"
+      },
+      "stats": {
+        "health": 240,
+        "speed": 78,
+        "damage": 28
+      },
+      "flee": {
+        "radius": 0,
+        "speedFactor": 1.6,
+        "panicMs": 1600
+      },
+      "herd": {
+        "separationRadius": 60,
+        "cohesionRadius": 0,
+        "cohesionWeight": 0
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 2,
+          "countMax": 4
+        },
+        {
+          "itemId": "hide",
+          "count": 2,
+          "countMax": 3
+        }
+      ],
+      "xp": 22,
+      "render": {
+        "scale": 3,
+        "feetOffset": 24,
+        "clickRadius": 72,
+        "clickRadiusY": 84
+      },
+      "territoryRadius": 240,
+      "attack": {
+        "detectionRange": 300,
+        "range": 54,
+        "hitRange": 68,
+        "cooldownMs": 1700,
+        "animationDurationMs": 480,
+        "hitDelayMs": 200,
+        "nightRangeBonus": 1.15
+      }
+    },
+    "Calf": {
+      "displayName": "Buzağı",
+      "temperament": "prey",
+      "frame": {
+        "width": 64,
+        "height": 64
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Calf_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Calf_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Calf_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Calf_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains",
+          "forest"
+        ],
+        "weight": 2,
+        "maxAlive": 3,
+        "startTime": "06:00",
+        "endTime": "20:00"
+      },
+      "stats": {
+        "health": 60,
+        "speed": 66
+      },
+      "flee": {
+        "radius": 190,
+        "speedFactor": 2.1,
+        "panicMs": 2600
+      },
+      "herd": {
+        "separationRadius": 34,
+        "cohesionRadius": 160,
+        "cohesionWeight": 0.25
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.5
+        }
+      ],
+      "xp": 7,
+      "render": {
+        "scale": 3,
+        "feetOffset": 24,
+        "clickRadius": 60,
+        "clickRadiusY": 72
+      }
+    },
+    "Chick": {
+      "displayName": "Civciv",
+      "temperament": "prey",
+      "frame": {
+        "width": 16,
+        "height": 16
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Chick_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Chick_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Chick_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Chick_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains",
+          "forest"
+        ],
+        "weight": 2,
+        "maxAlive": 6,
+        "startTime": "06:00",
+        "endTime": "19:30"
+      },
+      "stats": {
+        "health": 12,
+        "speed": 70
+      },
+      "flee": {
+        "radius": 130,
+        "speedFactor": 2.6,
+        "panicMs": 2200
+      },
+      "herd": {
+        "separationRadius": 34,
+        "cohesionRadius": 160,
+        "cohesionWeight": 0.25
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "feather",
+          "count": 1,
+          "countMax": 2
+        }
+      ],
+      "xp": 2,
+      "render": {
+        "scale": 3,
+        "feetOffset": 7,
+        "clickRadius": 24,
+        "clickRadiusY": 26
+      }
+    },
+    "Lamb": {
+      "displayName": "Kuzu",
+      "temperament": "prey",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Lamb_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Lamb_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Lamb_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Lamb_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains"
+        ],
+        "weight": 2.5,
+        "maxAlive": 4,
+        "startTime": "05:30",
+        "endTime": "20:30"
+      },
+      "stats": {
+        "health": 40,
+        "speed": 64
+      },
+      "flee": {
+        "radius": 170,
+        "speedFactor": 2.1,
+        "panicMs": 2400
+      },
+      "herd": {
+        "separationRadius": 34,
+        "cohesionRadius": 160,
+        "cohesionWeight": 0.25
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "countMax": 1
+        }
+      ],
+      "xp": 5,
+      "render": {
+        "scale": 3,
+        "feetOffset": 14
+      }
+    },
+    "Piglet": {
+      "displayName": "Domuz Yavrusu",
+      "temperament": "prey",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Piglet_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Piglet_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Piglet_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Piglet_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "forest",
+          "plains"
+        ],
+        "weight": 2,
+        "maxAlive": 4,
+        "startTime": "00:00",
+        "endTime": "24:00"
+      },
+      "stats": {
+        "health": 35,
+        "speed": 68
+      },
+      "flee": {
+        "radius": 170,
+        "speedFactor": 2.2,
+        "panicMs": 2400
+      },
+      "herd": {
+        "separationRadius": 34,
+        "cohesionRadius": 160,
+        "cohesionWeight": 0.25
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1
+        }
+      ],
+      "xp": 5,
+      "render": {
+        "scale": 3,
+        "feetOffset": 12
+      }
+    },
+    "Rooster": {
+      "displayName": "Horoz",
+      "temperament": "aggressive",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Rooster_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Rooster_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Rooster_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Rooster_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        },
+        "attack": {
+          "sheet": "assets/animals/PNG/Without_shadow/Rooster_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 14,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains",
+          "forest"
+        ],
+        "weight": 2,
+        "maxAlive": 4,
+        "startTime": "05:00",
+        "endTime": "20:00"
+      },
+      "stats": {
+        "health": 36,
+        "speed": 72,
+        "damage": 10
+      },
+      "flee": {
+        "radius": 0,
+        "speedFactor": 1.6,
+        "panicMs": 1600
+      },
+      "herd": {
+        "separationRadius": 34,
+        "cohesionRadius": 160,
+        "cohesionWeight": 0.25
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "feather",
+          "count": 2,
+          "countMax": 4
+        },
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1
+        }
+      ],
+      "xp": 4,
+      "render": {
+        "scale": 3,
+        "feetOffset": 12
+      },
+      "territoryRadius": 140,
+      "attack": {
+        "detectionRange": 200,
+        "range": 54,
+        "hitRange": 68,
+        "cooldownMs": 1700,
+        "animationDurationMs": 480,
+        "hitDelayMs": 200,
+        "nightRangeBonus": 1.15
+      }
+    },
+    "Sheep": {
+      "displayName": "Koyun",
+      "temperament": "prey",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Sheep_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Sheep_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Sheep_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Sheep_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "plains"
+        ],
+        "weight": 3,
+        "maxAlive": 5,
+        "startTime": "05:30",
+        "endTime": "20:30"
+      },
+      "stats": {
+        "health": 68,
+        "speed": 58
+      },
+      "flee": {
+        "radius": 190,
+        "speedFactor": 2.0,
+        "panicMs": 2800
+      },
+      "herd": {
+        "separationRadius": 40,
+        "cohesionRadius": 190,
+        "cohesionWeight": 0.35
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 2
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "countMax": 2
+        }
+      ],
+      "xp": 8,
+      "render": {
+        "scale": 3,
+        "feetOffset": 10
+      }
+    },
+    "Turkey": {
+      "displayName": "Hindi",
+      "temperament": "prey",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "frameColumns": 6,
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Turkey_animation_without_shadow.png": {
+          "frames": 48
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Turkey_animation_without_shadow.png",
+          "frames": 4,
+          "leftRow": 6,
+          "rightRow": 7,
+          "frameRate": 5,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Turkey_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 8,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Turkey_animation_without_shadow.png",
+          "frames": 6,
+          "leftRow": 2,
+          "rightRow": 3,
+          "frameRate": 13,
+          "repeat": -1
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "forest",
+          "plains"
+        ],
+        "weight": 2.5,
+        "maxAlive": 4,
+        "startTime": "05:30",
+        "endTime": "20:00"
+      },
+      "stats": {
+        "health": 42,
+        "speed": 66
+      },
+      "flee": {
+        "radius": 170,
+        "speedFactor": 2.2,
+        "panicMs": 2400
+      },
+      "herd": {
+        "separationRadius": 34,
+        "cohesionRadius": 160,
+        "cohesionWeight": 0.25
+      },
+      "behavior": {
+        "wanderRadius": 150,
+        "wanderMsMin": 2200,
+        "wanderMsMax": 4800,
+        "grazeChance": 0.55,
+        "grazeMsMin": 1300,
+        "grazeMsMax": 3000,
+        "drinkChance": 0.16,
+        "drinkScanRadius": 260,
+        "drinkMs": 1700
+      },
+      "loot": [
+        {
+          "itemId": "feather",
+          "count": 2,
+          "countMax": 3
+        },
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 1
+        }
+      ],
+      "xp": 5,
+      "render": {
+        "scale": 3,
+        "feetOffset": 12
+      }
+    }
+  }
+}

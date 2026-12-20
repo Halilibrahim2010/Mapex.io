@@ -163,7 +163,7 @@ const settingsCandidates = [
 ];
 const settingsPath = settingsCandidates.find((file) => fs.existsSync(file)) || settingsCandidates[0];
 
-let serverSettings = { port: 12090, corsOrigin: "*", enableEnemies: true };
+let serverSettings = { port: 12090, corsOrigin: "*", enableEnemies: true, enableWildlife: true };
 try {
   const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   serverSettings = {

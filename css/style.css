@@ -63,6 +63,17 @@ input {
 
 button {
   color: inherit;
+  transition:
+    transform 90ms ease,
+    filter 120ms ease,
+    box-shadow 90ms ease;
+}
+
+.account-submit:active,
+.account-tab:active,
+#account-signout:active {
+  transform: translateY(1px) scale(0.97);
+  filter: brightness(0.9);
 }
 
 #game-container {
@@ -268,7 +279,8 @@ button {
 }
 
 .mode-button:active {
-  transform: translateY(2px);
+  transform: translateY(2px) scale(0.98);
+  filter: brightness(0.92);
   box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.4);
 }
 

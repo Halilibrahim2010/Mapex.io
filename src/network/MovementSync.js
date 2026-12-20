@@ -2,6 +2,10 @@
 // değiştiğinde sunucuya bildirir. Pozisyon sabitken (durma, kesme) animasyon ve
 // progress değişebildiği için hepsi izlenir; aksi halde karşı taraf eski
 // animasyonda kalır ve kesme barı görünmez.
+// Konum paketleri ~30 Hz yeterlidir: uzak oyuncular zaten interpolasyonla
+// yumuşatılır. Animasyon/yön/kesme gibi durum değişimleri ise beklemeden gider.
+const SEND_INTERVAL_MS = 33;
+
 export class MovementSync {
   constructor(scene) {
     this.scene = scene;
@@ -13,6 +17,7 @@ export class MovementSync {
     this.lastHoldKey = null;
     this.lastHeldItem = null;
     this.lastEnergy = null;
+    this.lastSentAt = -Infinity;
   }
 
   reset() {
@@ -24,6 +29,7 @@ export class MovementSync {
     this.lastHoldKey = null;
     this.lastHeldItem = null;
     this.lastEnergy = null;
+    this.lastSentAt = -Infinity;
   }
 
   // InteractionSystem kesme durumu değiştikçe bunu çağırır.
@@ -47,16 +53,22 @@ export class MovementSync {
     const heldItem = player.heldItemId || null;
     const energy = Math.round((Number(player.energy) || 0) * 10) / 10;
 
-    const changed = x !== this.lastX || y !== this.lastY || anim !== this.lastAnim ||
-      facing !== this.lastFacing || holdKey !== this.lastHoldKey ||
-      heldItem !== this.lastHeldItem || energy !== this.lastEnergy;
-    if (changed) {
+    const stateChanged = anim !== this.lastAnim || facing !== this.lastFacing ||
+      holdKey !== this.lastHoldKey || heldItem !== this.lastHeldItem ||
+      energy !== this.lastEnergy;
+    const positionChanged = x !== this.lastX || y !== this.lastY;
+    const now = typeof performance !== "undefined" && performance.now
+      ? performance.now()
+      : Date.now();
+    const due = now - this.lastSentAt >= SEND_INTERVAL_MS;
+    if (stateChanged || (positionChanged && due)) {
       network.sendMove(x, y, facing, anim, {
         id: this.hold.id,
         progress: holdProgress,
         x: this.hold.x,
         y: this.hold.y
       }, heldItem, energy);
+      this.lastSentAt = now;
       this.lastX = x;
       this.lastY = y;
       this.lastAnim = anim;

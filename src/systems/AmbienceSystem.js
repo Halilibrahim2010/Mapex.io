@@ -18,6 +18,8 @@ export class AmbienceSystem {
     this._birdTimer = 2.5;
     this._cricketTimer = 1.0;
     this._waterGain = null;
+    this._waterTimer = 1000; // ilk su taraması hemen yapılsın
+    this._waterProx = 0;
     this._ambBus = null; // ortam sesleri ortak çıkışı (Ayarlar'daki seviye)
     this._fireflies = null;
     // Gündüz/gece prosedürel melodisi: sırayla nota çalar, periyot değişince
@@ -48,7 +50,7 @@ export class AmbienceSystem {
     const nightness = this.scene.dayNight ? this.scene.dayNight.nightness : 0;
     // Ortam sesi seviyesi her frame güncellenir: Ayarlar'daki kaydırıcı canlı çalışır.
     if (this._ambBus) this._ambBus.gain.value = getSettings().ambienceVolume;
-    this._updateAmbientLoops(ctx);
+    this._updateAmbientLoops(ctx, deltaMs);
     this._updateBirds(ctx, nightness, deltaMs);
     this._updateCrickets(ctx, nightness, deltaMs);
     this._updateMusic(ctx, nightness, deltaMs);
@@ -118,8 +120,14 @@ export class AmbienceSystem {
 
   // Sürekli döngüler: sadece su. Rüzgâr döngüsü kaldırıldı — heryerde hışırtı
   // hissi veriyordu; ambiyansı kuşlar ve cırcırlar taşır.
-  _updateAmbientLoops(ctx) {
-    const proximity = this._waterProximity();
+  _updateAmbientLoops(ctx, deltaMs) {
+    // Su yakınlığı 8 yönlü arazi taramasıdır: 250 ms'de bir yeterli.
+    this._waterTimer += Math.max(0, Number(deltaMs) || 16.7);
+    if (this._waterTimer >= 250) {
+      this._waterTimer = 0;
+      this._waterProx = this._waterProximity();
+    }
+    const proximity = this._waterProx;
     if (proximity <= 0) {
       if (this._waterGain) this._waterGain.gain.value = 0;
       return;

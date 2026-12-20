@@ -38659,6 +38659,7 @@ var require_GameData = __commonJS({
     var economy = readSharedJson("economy.json", { achievements: [], progression: {}, shop: {} });
     var gameplay = readSharedJson("gameplay.json", { crafting: {}, fishing: {}, events: {}, help: {} });
     var environment = readSharedJson("environment.json", { audio: {}, weather: {} });
+    var wildlife = readSharedJson("wildlife.json", { global: {}, animals: {} });
     var enemies = creatures.enemies || { global: {}, enemies: {} };
     var combat = creatures.combat || {
       player: { attack: {}, holdItem: {} },
@@ -38714,6 +38715,15 @@ var require_GameData = __commonJS({
     }
     function enemyNames() {
       return Object.keys(enemies.enemies || {});
+    }
+    function wildlifeGlobal() {
+      return wildlife.global || {};
+    }
+    function animalDef(name) {
+      return (wildlife.animals || {})[name] || null;
+    }
+    function animalNames() {
+      return Object.keys(wildlife.animals || {});
     }
     function combatDefs() {
       return combat;
@@ -38860,6 +38870,9 @@ var require_GameData = __commonJS({
       enemiesGlobal,
       enemyDef,
       enemyNames,
+      wildlifeGlobal,
+      animalDef,
+      animalNames,
       combatDefs,
       animationsDefs,
       eventsDefs,
@@ -38899,6 +38912,7 @@ var require_worldRules = __commonJS({
       const PICKUP_TARGET_RANGE = 72;
       const FEET_OFFSET = 34;
       const WATER_FEET_OFFSET = 30;
+      const WATER_COLLISION_MARGIN = 14;
       const PLAYER_RADIUS = 12;
       const RESPAWN_TILE_SIZE = 32;
       const RESPAWN_MIN = -100;
@@ -39167,37 +39181,102 @@ var require_worldRules = __commonJS({
       function groundTextureAtCell(biomeConfig, terrainGround, chunkSize, chunkX, chunkY, col, row) {
         return groundTileAtCell(biomeConfig, terrainGround, chunkSize, chunkX, chunkY, col, row).texture;
       }
-      function smallLakesAt(chunkSize, cfg, chunkX, chunkY) {
-        const rnd = randomAt(chunkX, chunkY, 3);
-        const lakes = [];
-        if (rnd() < (cfg.chance || 0)) {
-          const cx = 5 + Math.floor(rnd() * 6);
-          const cy = 5 + Math.floor(rnd() * 6);
-          const clampCircle = (ccx, ccy, r) => ({
-            cx: Math.max(r, Math.min(chunkSize - 1 - r, ccx)),
-            cy: Math.max(r, Math.min(chunkSize - 1 - r, ccy)),
-            r
-          });
-          const circles = [
-            clampCircle(cx, cy, (cfg.minRadius || 2) + Math.floor(rnd() * (cfg.radiusSpread || 0)))
-          ];
-          const lobes = (cfg.minLobes || 1) + Math.floor(rnd() * (cfg.lobeSpread || 0));
-          for (let i = 0; i < lobes; i++) {
-            const ox = cx + Math.floor(rnd() * 5) - 2;
-            const oy = cy + Math.floor(rnd() * 5) - 2;
-            circles.push(
-              clampCircle(
-                ox,
-                oy,
-                (cfg.lobeMinRadius || 1) + Math.floor(rnd() * (cfg.lobeRadiusSpread || 0))
-              )
-            );
-          }
-          lakes.push({ kind: "lake", circles });
+      const WATER_KIND_RANK = { lake: 1, large: 2, sea: 3 };
+      const DEFAULT_WATER_SHAPE = {
+        wobble: 0.34,
+        frequencies: [3, 5, 7, 11],
+        weights: [0.4, 0.3, 0.2, 0.1]
+      };
+      const WATER_REGION_OFFSET_RATIO = 0.35;
+      function resolveWaterShape(cfg) {
+        const raw = cfg && cfg.shape || {};
+        const wobbleValue = Number(raw.wobble);
+        const wobble = Number.isFinite(wobbleValue) ? Math.max(0, Math.min(0.5, wobbleValue)) : DEFAULT_WATER_SHAPE.wobble;
+        let frequencies = DEFAULT_WATER_SHAPE.frequencies.slice();
+        let weights = DEFAULT_WATER_SHAPE.weights.slice();
+        if (Array.isArray(raw.frequencies) && raw.frequencies.length === 4) {
+          frequencies = raw.frequencies.map((value) => Math.max(1, Math.floor(Number(value) || 1)));
         }
-        return lakes;
+        if (Array.isArray(raw.weights) && raw.weights.length === 4) {
+          weights = raw.weights.map((value) => Math.max(0, Number(value) || 0));
+          const total = weights.reduce((sum, value) => sum + value, 0);
+          if (total > 0) weights = weights.map((value) => value / total);
+          else weights = DEFAULT_WATER_SHAPE.weights.slice();
+        }
+        return { wobble, frequencies, weights };
       }
-      function regionWaterBody(chunkSize, spec, kind, salt, regionX, regionY) {
+      function assignCircleShape(circle, rnd, shape) {
+        if (!circle || !shape || !(shape.wobble > 0)) return circle;
+        circle.wobble = shape.wobble;
+        circle.frequencies = shape.frequencies.slice();
+        circle.weights = shape.weights.slice();
+        circle.phases = [
+          rnd() * Math.PI * 2,
+          rnd() * Math.PI * 2,
+          rnd() * Math.PI * 2,
+          rnd() * Math.PI * 2
+        ];
+        return circle;
+      }
+      function circleOuterRadius(circle) {
+        const r = Number(circle && circle.r) || 0;
+        if (!(r > 0)) return 0;
+        const wobble = Math.max(0, Math.min(0.5, Number(circle.wobble) || 0));
+        return r * (1 + wobble);
+      }
+      function circleRadiusAt(circle, col, row) {
+        const r = Number(circle && circle.r) || 0;
+        if (!(r > 0)) return 0;
+        const wobble = Number(circle.wobble) || 0;
+        if (!(wobble > 0)) return r;
+        const freqs = Array.isArray(circle.frequencies) && circle.frequencies.length ? circle.frequencies : DEFAULT_WATER_SHAPE.frequencies;
+        const weights = Array.isArray(circle.weights) && circle.weights.length ? circle.weights : DEFAULT_WATER_SHAPE.weights;
+        const phases = circle.phases || [];
+        const dx = col - circle.cx;
+        const dy = row - circle.cy;
+        const angle = Math.atan2(dy, dx);
+        let wave = 0;
+        for (let i = 0; i < freqs.length; i++) {
+          wave += Math.sin(angle * freqs[i] + (phases[i] || 0)) * weights[i];
+        }
+        wave = Math.max(-1, Math.min(1, wave));
+        return r * (1 + wobble * wave);
+      }
+      function smallWaterBody(chunkSize, cfg, chunkX, chunkY, shape) {
+        const rnd = randomAt(chunkX, chunkY, 3);
+        if (!(rnd() < (cfg.chance || 0))) return null;
+        const cx = 5 + Math.floor(rnd() * 6);
+        const cy = 5 + Math.floor(rnd() * 6);
+        const clampCircle = (ccx, ccy, r) => ({
+          cx: Math.max(r, Math.min(chunkSize - 1 - r, ccx)),
+          cy: Math.max(r, Math.min(chunkSize - 1 - r, ccy)),
+          r
+        });
+        const rawCircles = [
+          clampCircle(cx, cy, (cfg.minRadius || 2) + Math.floor(rnd() * (cfg.radiusSpread || 0)))
+        ];
+        const lobes = (cfg.minLobes || 1) + Math.floor(rnd() * (cfg.lobeSpread || 0));
+        for (let i = 0; i < lobes; i++) {
+          const ox = cx + Math.floor(rnd() * 5) - 2;
+          const oy = cy + Math.floor(rnd() * 5) - 2;
+          rawCircles.push(
+            clampCircle(
+              ox,
+              oy,
+              (cfg.lobeMinRadius || 1) + Math.floor(rnd() * (cfg.lobeRadiusSpread || 0))
+            )
+          );
+        }
+        const originX = chunkX * chunkSize;
+        const originY = chunkY * chunkSize;
+        const circles = rawCircles.map((circle) => assignCircleShape({
+          cx: originX + circle.cx,
+          cy: originY + circle.cy,
+          r: circle.r
+        }, rnd, shape));
+        return { kind: "lake", chunkX, chunkY, sortX: chunkX, sortY: chunkY, circles };
+      }
+      function regionWaterBody(chunkSize, spec, kind, salt, regionX, regionY, shape) {
         if (!spec || !(Number(spec.chance) > 0)) return null;
         const regionChunks = Math.max(1, Math.floor(Number(spec.regionChunks) || 6));
         const rnd = seededRandom(chunkSeed(regionX, regionY, salt));
@@ -39219,49 +39298,196 @@ var require_worldRules = __commonJS({
             r: (Number(spec.lobeMinRadius) || 2) + rnd() * (Number(spec.lobeRadiusSpread) || 0)
           });
         }
+        const shapeCfg = shape || resolveWaterShape(spec.shape);
+        for (const circle of circles) assignCircleShape(circle, rnd, shapeCfg);
         return { kind, circles };
+      }
+      function specMaxExtent(spec, shape) {
+        if (!spec) return 0;
+        const baseMax = (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0);
+        const lobeMax = (Number(spec.lobeMinRadius) || 2) + (Number(spec.lobeRadiusSpread) || 0);
+        const wobble = shape ? Number(shape.wobble) || 0 : 0;
+        const outerFactor = 1 + wobble;
+        return Math.max(baseMax * outerFactor, baseMax * 0.95 + lobeMax * outerFactor);
+      }
+      function smallMaxOuterRadius(cfg, shape) {
+        const baseMax = (Number(cfg.minRadius) || 2) + (Number(cfg.radiusSpread) || 0);
+        const lobeMax = (Number(cfg.lobeMinRadius) || 1) + (Number(cfg.lobeRadiusSpread) || 0);
+        const wobble = shape ? Number(shape.wobble) || 0 : 0;
+        return Math.max(baseMax, lobeMax) * (1 + wobble);
+      }
+      function waterBodiesConflict(a, b, spacing) {
+        const gap = Math.max(0, Number(spacing) || 0);
+        for (const circleA of a.circles || []) {
+          const ra = circleOuterRadius(circleA);
+          for (const circleB of b.circles || []) {
+            const rb = circleOuterRadius(circleB);
+            const reach = ra + rb + gap;
+            const dx = circleA.cx - circleB.cx;
+            const dy = circleA.cy - circleB.cy;
+            if (dx * dx + dy * dy <= reach * reach) return true;
+          }
+        }
+        return false;
+      }
+      function waterBodyIsHigher(a, b) {
+        const rankA = WATER_KIND_RANK[a.kind] || 0;
+        const rankB = WATER_KIND_RANK[b.kind] || 0;
+        if (rankA !== rankB) return rankA > rankB;
+        if (a.sortY !== b.sortY) return a.sortY < b.sortY;
+        return a.sortX < b.sortX;
+      }
+      function waterBodyTouchesBox(body, gx0, gy0, gx1, gy1) {
+        for (const circle of body.circles || []) {
+          const outer = circleOuterRadius(circle);
+          if (circle.cx + outer < gx0 || circle.cx - outer > gx1 || circle.cy + outer < gy0 || circle.cy - outer > gy1) continue;
+          return true;
+        }
+        return false;
       }
       function lakesAt(chunkSize, lakeCfg, chunkX, chunkY) {
         const cfg = lakeCfg || { chance: 0 };
-        const bodies = smallLakesAt(chunkSize, cfg, chunkX, chunkY);
         const cs = Math.max(1, Math.floor(Number(chunkSize) || 16));
         const gx0 = chunkX * cs;
         const gy0 = chunkY * cs;
         const gx1 = gx0 + cs - 1;
         const gy1 = gy0 + cs - 1;
-        const addRegionBodies = (spec, kind, salt) => {
+        const spacing = Math.max(0, Number(cfg.spacing) || 0);
+        const shape = resolveWaterShape(cfg);
+        const smallOuter = smallMaxOuterRadius(cfg, shape);
+        const smallExtent = Math.max(2, smallOuter + 2);
+        const regionKinds = [];
+        const pushRegionSpec = (spec, kind, salt) => {
           if (!spec || !(Number(spec.chance) > 0)) return;
           const regionChunks = Math.max(1, Math.floor(Number(spec.regionChunks) || 6));
           const regionTiles = regionChunks * cs;
-          const maxR = (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0) + (Number(spec.lobeMinRadius) || 0) + (Number(spec.lobeRadiusSpread) || 0) + (Number(spec.minRadius) || 5) + (Number(spec.radiusSpread) || 0);
-          const minRx = Math.floor((gx0 - maxR) / regionTiles);
-          const maxRx = Math.floor((gx1 + maxR) / regionTiles);
-          const minRy = Math.floor((gy0 - maxR) / regionTiles);
-          const maxRy = Math.floor((gy1 + maxR) / regionTiles);
+          const extent = specMaxExtent(spec, shape);
+          const offset = regionTiles * WATER_REGION_OFFSET_RATIO * Math.SQRT2;
+          regionKinds.push({
+            spec,
+            kind,
+            salt,
+            regionTiles,
+            extent,
+            offset,
+            scanMargin: 0
+          });
+        };
+        pushRegionSpec(cfg.large, "large", 71);
+        pushRegionSpec(cfg.sea, "sea", 83);
+        const kindInfo = {};
+        for (const info of regionKinds) kindInfo[info.kind] = info;
+        let maxOffset = 0;
+        let maxExtent = 0;
+        for (const info of regionKinds) {
+          maxOffset = Math.max(maxOffset, info.offset);
+          maxExtent = Math.max(maxExtent, info.extent);
+        }
+        for (const info of regionKinds) {
+          let margin = 3 * maxOffset + 3 * maxExtent + spacing;
+          margin = Math.max(margin, smallExtent + spacing + info.extent + info.offset);
+          info.scanMargin = margin;
+        }
+        const regionCandidates = { large: [], sea: [] };
+        for (const info of regionKinds) {
+          const { spec, kind, salt, regionTiles, scanMargin } = info;
+          const minRx = Math.floor((gx0 - scanMargin) / regionTiles);
+          const maxRx = Math.floor((gx1 + scanMargin) / regionTiles);
+          const minRy = Math.floor((gy0 - scanMargin) / regionTiles);
+          const maxRy = Math.floor((gy1 + scanMargin) / regionTiles);
           for (let ry = minRy; ry <= maxRy; ry++) {
             for (let rx = minRx; rx <= maxRx; rx++) {
-              const body = regionWaterBody(cs, spec, kind, salt, rx, ry);
+              const body = regionWaterBody(cs, spec, kind, salt, rx, ry, shape);
               if (!body) continue;
-              let touches = false;
-              for (const circle of body.circles) {
-                if (circle.cx + circle.r < gx0 || circle.cx - circle.r > gx1 || circle.cy + circle.r < gy0 || circle.cy - circle.r > gy1) continue;
-                touches = true;
-                break;
-              }
-              if (!touches) continue;
-              bodies.push({
-                kind,
-                circles: body.circles.map((circle) => ({
-                  cx: circle.cx - gx0,
-                  cy: circle.cy - gy0,
-                  r: circle.r
-                }))
-              });
+              body.sortX = rx;
+              body.sortY = ry;
+              regionCandidates[kind].push(body);
             }
           }
-        };
-        addRegionBodies(cfg.large, "large", 71);
-        addRegionBodies(cfg.sea, "sea", 83);
+        }
+        const bodies = [];
+        const smallScanChunks = Math.max(
+          1,
+          Math.ceil((smallOuter * 2 + spacing + 2) / cs)
+        );
+        const smallCandidates = [];
+        for (let sy = chunkY - smallScanChunks; sy <= chunkY + smallScanChunks; sy++) {
+          for (let sx = chunkX - smallScanChunks; sx <= chunkX + smallScanChunks; sx++) {
+            const body = smallWaterBody(cs, cfg, sx, sy, shape);
+            if (body) smallCandidates.push(body);
+          }
+        }
+        const regionAll = regionCandidates.large.concat(regionCandidates.sea);
+        for (const candidate of smallCandidates) {
+          if (!waterBodyTouchesBox(candidate, gx0, gy0, gx1, gy1)) continue;
+          let blocked = false;
+          for (const regionBody of regionAll) {
+            if (waterBodiesConflict(candidate, regionBody, spacing)) {
+              blocked = true;
+              break;
+            }
+          }
+          if (!blocked) {
+            for (const other of smallCandidates) {
+              if (other === candidate || !waterBodyIsHigher(other, candidate)) continue;
+              if (waterBodiesConflict(candidate, other, spacing)) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (blocked) continue;
+          bodies.push({
+            kind: candidate.kind,
+            circles: candidate.circles.map((circle) => ({
+              ...circle,
+              cx: circle.cx - gx0,
+              cy: circle.cy - gy0
+            }))
+          });
+        }
+        const regionTouchOrder = ["large", "sea"];
+        for (const kind of regionTouchOrder) {
+          const list = regionCandidates[kind] || [];
+          for (const candidate of list) {
+            if (!waterBodyTouchesBox(candidate, gx0, gy0, gx1, gy1)) continue;
+            let blocked = false;
+            if (kind === "sea") {
+              for (const other of regionCandidates.sea) {
+                if (other === candidate || !waterBodyIsHigher(other, candidate)) continue;
+                if (waterBodiesConflict(candidate, other, spacing)) {
+                  blocked = true;
+                  break;
+                }
+              }
+            } else {
+              for (const sea of regionCandidates.sea) {
+                if (waterBodiesConflict(candidate, sea, spacing)) {
+                  blocked = true;
+                  break;
+                }
+              }
+              if (!blocked) {
+                for (const other of regionCandidates.large) {
+                  if (other === candidate || !waterBodyIsHigher(other, candidate)) continue;
+                  if (waterBodiesConflict(candidate, other, spacing)) {
+                    blocked = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (blocked) continue;
+            bodies.push({
+              kind: candidate.kind,
+              circles: candidate.circles.map((circle) => ({
+                ...circle,
+                cx: circle.cx - gx0,
+                cy: circle.cy - gy0
+              }))
+            });
+          }
+        }
         return bodies;
       }
       function waterInfoAt(lakes, col, row) {
@@ -39272,8 +39498,11 @@ var require_worldRules = __commonJS({
             const dx = col - circle.cx;
             const dy = row - circle.cy;
             const dist = Math.sqrt(dx * dx + dy * dy);
-            if (dist <= circle.r) {
-              const depth = 1 - dist / circle.r;
+            const outer = circleOuterRadius(circle);
+            if (!(outer > 0) || dist > outer) continue;
+            const radius = circleRadiusAt(circle, col, row);
+            if (radius > 0 && dist <= radius) {
+              const depth = 1 - dist / radius;
               if (depth > bestDepth) {
                 bestDepth = depth;
                 bestKind = lake && lake.kind || "lake";
@@ -39285,6 +39514,34 @@ var require_worldRules = __commonJS({
       }
       function waterDepthAt(lakes, col, row) {
         return waterInfoAt(lakes, col, row).depth;
+      }
+      function isWaterAtPoint(worldX, worldY, tileSize, isTileWater, margin) {
+        const x = Number(worldX);
+        const y = Number(worldY);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || typeof isTileWater !== "function") {
+          return false;
+        }
+        const ts = Math.max(1, Number(tileSize) || RESPAWN_TILE_SIZE);
+        const extra = margin === void 0 ? WATER_COLLISION_MARGIN : Math.max(0, Number(margin) || 0);
+        const tx = Math.floor(x / ts);
+        const ty = Math.floor(y / ts);
+        if (isTileWater(tx, ty)) return true;
+        if (!(extra > 0)) return false;
+        const fx = x - tx * ts;
+        const fy = y - ty * ts;
+        const nearLeft = fx <= extra;
+        const nearRight = fx >= ts - extra;
+        const nearTop = fy <= extra;
+        const nearBottom = fy >= ts - extra;
+        if (nearLeft && isTileWater(tx - 1, ty)) return true;
+        if (nearRight && isTileWater(tx + 1, ty)) return true;
+        if (nearTop && isTileWater(tx, ty - 1)) return true;
+        if (nearBottom && isTileWater(tx, ty + 1)) return true;
+        if (nearLeft && nearTop && isTileWater(tx - 1, ty - 1)) return true;
+        if (nearRight && nearTop && isTileWater(tx + 1, ty - 1)) return true;
+        if (nearLeft && nearBottom && isTileWater(tx - 1, ty + 1)) return true;
+        if (nearRight && nearBottom && isTileWater(tx + 1, ty + 1)) return true;
+        return false;
       }
       function fishingRareMultiplier(fishingCfg, weatherDefs, waterKind, weatherType) {
         const tiers = fishingCfg && fishingCfg.tierRareMultipliers || {};
@@ -39355,32 +39612,81 @@ var require_worldRules = __commonJS({
         if (!textures.length) return def && def.id ? def.id : null;
         return textures[Math.min(textures.length - 1, Math.floor(rnd() * textures.length))];
       }
-      function claimFootprint(x, y, def, texture, taken, tileSize) {
+      function objectBounds(x, y, def, texture, tileSize) {
+        const ts = Math.max(1, Number(tileSize) || 32);
         const footprint = resolveFootprint(def, texture);
-        const w = footprint ? footprint.w : 1;
-        const h = footprint ? footprint.h : 1;
-        const left = Math.floor((x - w * tileSize / 2) / tileSize);
-        const right = Math.floor((x + w * tileSize / 2) / tileSize);
-        const top = Math.floor((y - h * tileSize / 2) / tileSize);
-        const bottom = Math.floor((y + h * tileSize / 2) / tileSize);
-        for (let ty = top; ty <= bottom; ty++) {
-          for (let tx = left; tx <= right; tx++) {
-            if (taken.has(`${tx},${ty}`)) return false;
+        const fw = Math.max(1, Number(footprint && footprint.w) || 1);
+        const fh = Math.max(1, Number(footprint && footprint.h) || 1);
+        let left = x - fw * ts / 2;
+        let right = x + fw * ts / 2;
+        let top = y - fh * ts / 2;
+        let bottom = y + fh * ts / 2;
+        const collider = resolveCollider(def, texture);
+        const box = collider && collider.box;
+        if (box) {
+          const w = Math.max(0, Number(box.w) || 0);
+          const h = Math.max(0, Number(box.h) || 0);
+          if (w > 0 && h > 0) {
+            const boxLeft = Number.isFinite(box.left) ? box.left : 0;
+            const boxTop = Number.isFinite(box.top) ? box.top : 0;
+            const offsetY = Number.isFinite(box.offsetY) ? box.offsetY : 0;
+            const groundY = y + resolveGroundOffset(def, texture);
+            const cx = x + boxLeft;
+            const cy = groundY + boxTop - h / 2 + offsetY;
+            const angle = Number.isFinite(box.angle) ? box.angle * Math.PI / 180 : 0;
+            const cos = Math.abs(Math.cos(angle));
+            const sin = Math.abs(Math.sin(angle));
+            const hw = w / 2 * cos + h / 2 * sin;
+            const hh = w / 2 * sin + h / 2 * cos;
+            left = Math.min(left, cx - hw);
+            right = Math.max(right, cx + hw);
+            top = Math.min(top, cy - hh);
+            bottom = Math.max(bottom, cy + hh);
           }
         }
+        return { left, right, top, bottom };
+      }
+      function objectInsideRect(x, y, def, texture, tileSize, minX, minY, maxX, maxY) {
+        const bounds = objectBounds(x, y, def, texture, tileSize);
+        return bounds.left >= minX && bounds.right <= maxX && bounds.top >= minY && bounds.bottom <= maxY;
+      }
+      function footprintCellKeys(x, y, def, texture, tileSize) {
+        const ts = Math.max(1, Number(tileSize) || 32);
+        const bounds = objectBounds(x, y, def, texture, ts);
+        const left = Math.floor(bounds.left / ts);
+        const right = Math.floor(bounds.right / ts);
+        const top = Math.floor(bounds.top / ts);
+        const bottom = Math.floor(bounds.bottom / ts);
+        const keys = [];
         for (let ty = top; ty <= bottom; ty++) {
-          for (let tx = left; tx <= right; tx++) {
-            taken.add(`${tx},${ty}`);
-          }
+          for (let tx = left; tx <= right; tx++) keys.push(`${tx},${ty}`);
         }
+        return keys;
+      }
+      function claimFootprint(x, y, def, texture, taken, tileSize) {
+        const keys = footprintCellKeys(x, y, def, texture, tileSize);
+        for (const key of keys) {
+          if (taken.has(key)) return false;
+        }
+        for (const key of keys) taken.add(key);
         return true;
       }
       function overlapsWater(x, y, def, texture, tileSize, isWaterAt) {
         if (typeof isWaterAt !== "function") return false;
-        const footprint = resolveFootprint(def, texture);
-        const halfW = (footprint ? footprint.w : 1) * tileSize * 0.5;
-        const halfH = (footprint ? footprint.h : 1) * tileSize * 0.5;
-        return isWaterAt(x - halfW, y - halfH) || isWaterAt(x + halfW, y - halfH) || isWaterAt(x - halfW, y + halfH) || isWaterAt(x + halfW, y + halfH) || isWaterAt(x, y);
+        const ts = Math.max(1, Number(tileSize) || 32);
+        const bounds = objectBounds(x, y, def, texture, ts);
+        const left = Math.floor(bounds.left / ts);
+        const right = Math.floor(bounds.right / ts);
+        const top = Math.floor(bounds.top / ts);
+        const bottom = Math.floor(bounds.bottom / ts);
+        for (let ty = top; ty <= bottom; ty++) {
+          for (let tx = left; tx <= right; tx++) {
+            if (isWaterAt((tx + 0.5) * ts, (ty + 0.5) * ts)) return true;
+          }
+        }
+        const midX = (bounds.left + bounds.right) / 2;
+        const midY = (bounds.top + bounds.bottom) / 2;
+        return isWaterAt(midX, midY) || isWaterAt(bounds.left, bounds.top) || isWaterAt(bounds.right, bounds.top) || isWaterAt(bounds.left, bounds.bottom) || isWaterAt(bounds.right, bounds.bottom);
       }
       function generateSpawn(options) {
         const {
@@ -39427,6 +39733,17 @@ var require_worldRules = __commonJS({
               const texture = pickTexture(def, rnd);
               if (disallowDesert && typeof isDesertAt === "function" && isDesertAt(x, y)) continue;
               if (overlapsWater(x, y, def, texture, tileSize, isWaterAt)) continue;
+              if (!objectInsideRect(
+                x,
+                y,
+                def,
+                texture,
+                tileSize,
+                chunkMinX,
+                chunkMinY,
+                chunkMaxX,
+                chunkMaxY
+              )) continue;
               if (!spawn.noClaim && !claimFootprint(x, y, def, texture, taken, tileSize)) continue;
               list.push({
                 itemId: id,
@@ -39445,16 +39762,20 @@ var require_worldRules = __commonJS({
         return list;
       }
       function generateRuinObjects(options) {
-        const { objects, ruinConfig, chunkSize, tileSize, chunkX, chunkY, isWaterAt } = options;
+        const { objects, ruinConfig, chunkSize, tileSize, chunkX, chunkY, isWaterAt, blockedCells } = options;
         const site = ruinAt(chunkSize, tileSize, ruinConfig, chunkX, chunkY);
         if (!site) return { site: null, list: [] };
         const rnd = randomAt(chunkX, chunkY, 61);
         const ts = Math.max(1, Number(tileSize) || 32);
         const list = [];
+        const takenCells = /* @__PURE__ */ new Set();
         const tryAdd = (type, x, y, texture) => {
           const def = objects && objects[type];
           if (!def) return null;
-          if (typeof isWaterAt === "function" && isWaterAt(x, y)) return null;
+          if (overlapsWater(x, y, def, texture, ts, isWaterAt)) return null;
+          const cells = footprintCellKeys(x, y, def, texture, ts);
+          if (blockedCells && cells.some((key) => blockedCells.has(key))) return null;
+          if (!claimFootprint(x, y, def, texture, takenCells, ts)) return null;
           const entry = {
             itemId: type,
             size: "big",
@@ -39476,19 +39797,37 @@ var require_worldRules = __commonJS({
         };
         const houseTex = pick("ruin_house");
         const tentTex = pick("ruin_tent");
-        const cacheTex = pick("ruin_cache");
+        const usedSpots = /* @__PURE__ */ new Set();
+        const addAt = (type, candidates, texture) => {
+          for (const [dx, dy] of candidates) {
+            const key = `${Math.round(dx)},${Math.round(dy)}`;
+            if (usedSpots.has(key)) continue;
+            const entry = tryAdd(type, site.x + dx, site.y + dy, texture);
+            if (!entry) continue;
+            usedSpots.add(key);
+            list.push(entry);
+            return entry;
+          }
+          return null;
+        };
+        const addBarrel = (candidates) => addAt("ruin_barrel", candidates, pick("ruin_barrel"));
+        const addChest = (candidates) => addAt("ruin_chest", candidates, pick("ruin_chest"));
         if (site.kind === "house") {
           const house = tryAdd("ruin_house", site.x, site.y, houseTex);
           if (house) list.push(house);
-          const cache = tryAdd("ruin_cache", site.x + 72, site.y + 42, cacheTex);
-          if (cache) list.push(cache);
+          addAt("ruin_cache", [[-130, 130], [130, 150], [0, 120], [-60, 170]], pick("ruin_cache"));
+          addBarrel([[-10, 138], [60, 165], [-70, 165], [200, 150]]);
+          addBarrel([[130, 130], [220, 155], [-130, 150], [-220, 150]]);
+          addChest([[224, 70], [-224, 70], [224, 115], [-224, 115]]);
         } else {
-          const tentA = tryAdd("ruin_tent", site.x - 46, site.y - 12, tentTex);
+          const tentA = tryAdd("ruin_tent", site.x - 130, site.y - 10, tentTex);
           if (tentA) list.push(tentA);
-          const tentB = tryAdd("ruin_tent", site.x + 58, site.y - 24, pick("ruin_tent"));
+          const tentB = tryAdd("ruin_tent", site.x + 130, site.y - 20, pick("ruin_tent"));
           if (tentB) list.push(tentB);
-          const cache = tryAdd("ruin_cache", site.x + 4, site.y + 46, cacheTex);
-          if (cache) list.push(cache);
+          addAt("ruin_cache", [[-140, 108], [140, 108], [-140, 160], [0, 195]], pick("ruin_cache"));
+          addBarrel([[-45, 126], [-45, 165], [0, 105], [-200, 70]]);
+          addChest([[55, 146], [55, 195], [-55, 175], [0, 175], [200, 160], [100, 60], [100, 175]]);
+          addBarrel([[150, 108], [150, 160], [200, 70], [-150, 108]]);
         }
         if (!list.length) return { site: null, list: [] };
         list.forEach((entry, index) => {
@@ -39513,6 +39852,40 @@ var require_worldRules = __commonJS({
         const safeTileSize = Math.max(1, Number(tileSize) || 32);
         const isDesertAt = typeof options.isDesertAt === "function" ? options.isDesertAt : biomeConfig ? (x, y) => tileIsDesertAtWorld(biomeConfig, chunkSize, safeTileSize, x, y) : null;
         if (options.ruinConfig) {
+          const ruinPriority = (rx, ry) => ry * 1000003 + rx;
+          const ownPriority = ruinPriority(chunkX, chunkY);
+          const higherBlocked = /* @__PURE__ */ new Set();
+          const neighborRuins = [];
+          const claimNeighborCells = (list, target) => {
+            for (const entry of list) {
+              const def = objects[entry.itemId];
+              if (!def) continue;
+              for (const key of footprintCellKeys(entry.x, entry.y, def, entry.texture, safeTileSize)) {
+                target.add(key);
+              }
+            }
+          };
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              const nx = chunkX + dx;
+              const ny = chunkY + dy;
+              const neighbor = generateRuinObjects({
+                objects,
+                ruinConfig: options.ruinConfig,
+                chunkSize,
+                tileSize,
+                chunkX: nx,
+                chunkY: ny,
+                isWaterAt
+              });
+              if (!neighbor.site) continue;
+              neighborRuins.push(neighbor);
+              if (ruinPriority(nx, ny) < ownPriority) {
+                claimNeighborCells(neighbor.list, higherBlocked);
+              }
+            }
+          }
           const ruin = generateRuinObjects({
             objects,
             ruinConfig: options.ruinConfig,
@@ -39520,7 +39893,8 @@ var require_worldRules = __commonJS({
             tileSize,
             chunkX,
             chunkY,
-            isWaterAt
+            isWaterAt,
+            blockedCells: higherBlocked
           });
           if (ruin.site) {
             const byType = {};
@@ -39534,6 +39908,7 @@ var require_worldRules = __commonJS({
             }
             for (const [type, entries] of Object.entries(byType)) result[type] = entries;
           }
+          for (const neighbor of neighborRuins) claimNeighborCells(neighbor.list, taken);
         }
         for (const [id, def] of Object.entries(objects || {})) {
           if (!def || !def.spawn || !(def.spawn.chance > 0)) continue;
@@ -39628,6 +40003,7 @@ var require_worldRules = __commonJS({
         PICKUP_TARGET_RANGE,
         FEET_OFFSET,
         WATER_FEET_OFFSET,
+        WATER_COLLISION_MARGIN,
         PLAYER_RADIUS,
         RESPAWN_TILE_SIZE,
         RESPAWN_MIN,
@@ -39655,6 +40031,7 @@ var require_worldRules = __commonJS({
         lakesAt,
         waterDepthAt,
         waterInfoAt,
+        isWaterAtPoint,
         fishingRareMultiplier,
         ruinAt,
         resolveVariant,
@@ -39663,6 +40040,7 @@ var require_worldRules = __commonJS({
         resolveGroundOffset,
         pickTexture,
         claimFootprint,
+        objectBounds,
         overlapsWater,
         generateSpawn,
         generateRuinObjects,
@@ -39766,8 +40144,18 @@ var require_WorldCollision = __commonJS({
         return Rules.waterInfoAt(this.lakesAt(chunkX, chunkY), col, row);
       }
       isWaterAt(worldX, worldY) {
-        const tx = Math.floor(worldX / this.tileSize);
-        const ty = Math.floor(worldY / this.tileSize);
+        const x = Number(worldX);
+        const y = Number(worldY);
+        if (typeof Rules.isWaterAtPoint === "function") {
+          const isTileWater = (tx2, ty2) => {
+            const chunkX2 = Math.floor(tx2 / this.chunkSize);
+            const chunkY2 = Math.floor(ty2 / this.chunkSize);
+            return this.waterDepthAt(chunkX2, chunkY2, tx2 - chunkX2 * this.chunkSize, ty2 - chunkY2 * this.chunkSize) >= 0;
+          };
+          return Rules.isWaterAtPoint(x, y, this.tileSize, isTileWater);
+        }
+        const tx = Math.floor(x / this.tileSize);
+        const ty = Math.floor(y / this.tileSize);
         const chunkX = Math.floor(tx / this.chunkSize);
         const chunkY = Math.floor(ty / this.chunkSize);
         return this.waterDepthAt(chunkX, chunkY, tx - chunkX * this.chunkSize, ty - chunkY * this.chunkSize) >= 0;
@@ -40219,6 +40607,7 @@ var require_EnemySystem = __commonJS({
         this.dirCache = { rays: 0, dirs: [] };
         this.ruinState = /* @__PURE__ */ new Map();
         this.ruinSiteCache = /* @__PURE__ */ new Map();
+        this.playerHistory = /* @__PURE__ */ new Map();
         this.worldCollision = new WorldCollision();
         this.onPlayerHealthChanged = null;
         this.onPlayerDied = null;
@@ -40344,8 +40733,10 @@ var require_EnemySystem = __commonJS({
       }
       // Harabeleri koruyan ekstra yaratıklar: oyuncu bir harabeye yaklaşınca
       // (diğer doğal doğumlardan bağımsız, gündüz/gece) harabenin çevresinde
-      // bekçiler belirir. Oyuncu uzaklaşınca sessizce dağılırlar; öldürülürlerse
-      // aynı harabede kısa bir yeniden doğuş bekleme süresi uygulanır.
+      // bekçiler belirir. Oyuncu uzaklaşınca hemen silinmezler: harabenin
+      // başında nöbette kalırlar (yapay zekâları yuvalarına bağlıdır) ve ancak
+      // uzun bir süre kimse yaklaşmazsa kaldırılırlar. Öldürülürlerse aynı
+      // harabede kısa bir yeniden doğuş bekleme süresi uygulanır.
       updateRuinGuardians(playersArr, now) {
         const collision = this.worldCollision;
         if (!collision || typeof collision.ruinsNear !== "function") return;
@@ -40358,6 +40749,8 @@ var require_EnemySystem = __commonJS({
         const spawnCfg = config.spawn || {};
         const guardianCount = Math.max(1, Math.floor(Number(spawnCfg.guardianCount) || 2));
         const detectRange = Math.max(300, Number(spawnCfg.guardianDetectRange) || 680);
+        const tetherRadius = Math.max(80, Number(spawnCfg.guardianLeashRadius) || 360);
+        const persistMs = Number.isFinite(Number(spawnCfg.guardianPersistMs)) ? Math.max(0, Number(spawnCfg.guardianPersistMs)) : 6e5;
         const worldSize = collision.worldSize || 512;
         const activeSites = /* @__PURE__ */ new Map();
         for (const player of playersArr) {
@@ -40382,27 +40775,22 @@ var require_EnemySystem = __commonJS({
         }
         for (const [siteId, state] of Array.from(this.ruinState.entries())) {
           if (activeSites.has(siteId)) continue;
+          const lastNearAt = Number(state.lastNearAt) || Number(state.lastSeenAt) || 0;
+          if (lastNearAt > 0 && now - lastNearAt <= persistMs) continue;
           const alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
-          if (alive.length) {
-            for (const enemy of alive) this.enemies.delete(enemy.id);
-          }
+          for (const enemy of alive) this.enemies.delete(enemy.id);
           this.ruinState.delete(siteId);
         }
         for (const [siteId, entry] of activeSites.entries()) {
           const { site, near } = entry;
-          let alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
+          const alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
           let state = this.ruinState.get(siteId);
           if (!state) {
-            state = { nextAt: 0, hadAlive: false };
+            state = { nextAt: 0, hadAlive: false, lastNearAt: 0 };
             this.ruinState.set(siteId, state);
           }
-          if (!near) {
-            if (alive.length) {
-              for (const enemy of alive) this.enemies.delete(enemy.id);
-            }
-            state.hadAlive = false;
-            continue;
-          }
+          if (near) state.lastNearAt = now;
+          if (!near) continue;
           if (alive.length) {
             state.hadAlive = true;
             continue;
@@ -40428,6 +40816,7 @@ var require_EnemySystem = __commonJS({
             enemy.ruinId = siteId;
             enemy.homeX = site.x;
             enemy.homeY = site.y;
+            enemy.tetherRadius = tetherRadius;
             this.enemies.set(enemy.id, enemy);
             alive.push(enemy);
           }
@@ -40723,6 +41112,7 @@ var require_EnemySystem = __commonJS({
         const dt = Math.max(0, Math.min(Number(dtMs) || 0, 250)) / 1e3;
         const playersArr = players2 && players2.all ? Object.values(players2.all()) : [];
         this.lastServerTime = now;
+        this.recordPlayerHistory(playersArr, now);
         if (playersArr.length === 0) {
           for (const [id, enemy] of Array.from(this.enemies)) {
             if (!enemy.manual) this.enemies.delete(id);
@@ -40767,6 +41157,51 @@ var require_EnemySystem = __commonJS({
         }
         this.emitState(io2, now);
       }
+      // Her tick'te oyuncuların son konumlarını saklar (en fazla ~1.2 sn).
+      recordPlayerHistory(playersArr, now) {
+        const seen = /* @__PURE__ */ new Set();
+        for (const player of playersArr) {
+          if (!player || !player.id) continue;
+          seen.add(player.id);
+          let history = this.playerHistory.get(player.id);
+          if (!history) {
+            history = [];
+            this.playerHistory.set(player.id, history);
+          }
+          const x = Number(player.x) || 0;
+          const y = Number(player.y) || 0;
+          const last = history[history.length - 1];
+          if (!last || last.x !== x || last.y !== y || now - last.at >= 50) {
+            history.push({ x, y, at: now });
+          }
+          while (history.length > 1 && now - history[0].at > 1200) history.shift();
+        }
+        for (const id of Array.from(this.playerHistory.keys())) {
+          if (!seen.has(id)) this.playerHistory.delete(id);
+        }
+      }
+      // Oyuncunun `atTime` anındaki (gecikmeli) konumunu döndürür.
+      playerPositionAt(player, atTime) {
+        const fallback = { x: Number(player && player.x) || 0, y: Number(player && player.y) || 0 };
+        const history = player && this.playerHistory.get(player.id);
+        if (!history || !history.length) return fallback;
+        if (atTime <= history[0].at) return { x: history[0].x, y: history[0].y };
+        const last = history[history.length - 1];
+        if (atTime >= last.at) return { x: last.x, y: last.y };
+        for (let i = 1; i < history.length; i++) {
+          const prev = history[i - 1];
+          const next = history[i];
+          if (next.at >= atTime) {
+            const span = next.at - prev.at;
+            const t = span > 0 ? (atTime - prev.at) / span : 1;
+            return {
+              x: prev.x + (next.x - prev.x) * t,
+              y: prev.y + (next.y - prev.y) * t
+            };
+          }
+        }
+        return { x: last.x, y: last.y };
+      }
       emitState(io2, now) {
         if (!io2 || typeof io2.emit !== "function") return;
         const snapshot = this.snapshot();
@@ -40809,6 +41244,32 @@ var require_EnemySystem = __commonJS({
         const neuralCfg = aiGlobal.neural || {};
         const rays = Math.max(4, Math.floor(Number(steeringGlobal.rays) || 16));
         const dirs = this.getDirections(rays);
+        const obstacleNear = Math.max(8, Number(steeringGlobal.obstacleProbeNear) || 44);
+        const obstacleFar = Math.max(obstacleNear + 8, Number(steeringGlobal.obstacleProbeFar) || 104);
+        const obstaclePenaltyNear = clamp(
+          Number.isFinite(Number(steeringGlobal.obstaclePenaltyNear)) ? Number(steeringGlobal.obstaclePenaltyNear) : 0.92,
+          0,
+          1
+        );
+        const obstaclePenaltyFar = clamp(
+          Number.isFinite(Number(steeringGlobal.obstaclePenaltyFar)) ? Number(steeringGlobal.obstaclePenaltyFar) : 0.45,
+          0,
+          1
+        );
+        const unstuckMs = Math.max(120, Number(steeringGlobal.unstuckMs) || 420);
+        const detourMs = Math.max(150, Number(steeringGlobal.detourMs) || 950);
+        const pickClearDir = (x, y, baseAngle) => {
+          const offsets = [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.4, -2.4, Math.PI];
+          for (const off of offsets) {
+            const angle = baseAngle + off;
+            const cx = Math.cos(angle);
+            const cy = Math.sin(angle);
+            if (!this.worldCollision.isBlockedAt(x + cx * obstacleNear, y + cy * obstacleNear) && !this.worldCollision.isBlockedAt(x + cx * obstacleFar, y + cy * obstacleFar)) {
+              return { x: cx, y: cy };
+            }
+          }
+          return { x: Math.cos(baseAngle), y: Math.sin(baseAngle) };
+        };
         const alivePlayers = playersArr.filter(
           (p) => p.health === void 0 || p.health > 0
         );
@@ -41122,7 +41583,17 @@ var require_EnemySystem = __commonJS({
           let bestScore = -Infinity;
           let bestIndex = 0;
           for (let i = 0; i < rays; i++) {
-            const mask = Math.max(0, 1 - danger[i] * dangerWeight);
+            const ray = dirs[i];
+            const nearBlocked = this.worldCollision.isBlockedAt(
+              enemy.x + ray.x * obstacleNear,
+              enemy.y + ray.y * obstacleNear
+            );
+            const farBlocked = !nearBlocked && this.worldCollision.isBlockedAt(
+              enemy.x + ray.x * obstacleFar,
+              enemy.y + ray.y * obstacleFar
+            );
+            const wallPenalty = nearBlocked ? obstaclePenaltyNear : farBlocked ? obstaclePenaltyFar : 0;
+            const mask = Math.max(0, 1 - danger[i] * dangerWeight) * Math.max(0, 1 - wallPenalty);
             const score = interest[i] * mask;
             if (score > bestScore) {
               bestScore = score;
@@ -41170,6 +41641,45 @@ var require_EnemySystem = __commonJS({
             enemy.steerY = chosenY;
             enemy.hasSteer = true;
           }
+          const tetherRadius = Number(enemy.tetherRadius) || 0;
+          if (tetherRadius > 0) {
+            const fromHomeX = enemy.x - enemy.homeX;
+            const fromHomeY = enemy.y - enemy.homeY;
+            const fromHome = Math.hypot(fromHomeX, fromHomeY);
+            if (fromHome >= tetherRadius) {
+              const backX = fromHome > 1e-3 ? -fromHomeX / fromHome : 0;
+              const backY = fromHome > 1e-3 ? -fromHomeY / fromHome : 0;
+              enemy.steerX = backX;
+              enemy.steerY = backY;
+              enemy.hasSteer = true;
+              if (nearest) {
+                const playerFromHome = Math.hypot(
+                  nearest.x - enemy.homeX,
+                  nearest.y - enemy.homeY
+                );
+                if (playerFromHome > tetherRadius + 100) {
+                  enemy.aggro = false;
+                  enemy.pendingAttack = null;
+                  enemy.attackUntil = 0;
+                  enemy.leashCooldownUntil = now + leashCooldownMs;
+                }
+              }
+            }
+          }
+          if (enemy.detourUntil && now < enemy.detourUntil) {
+            const detour = pickClearDir(enemy.x, enemy.y, Number(enemy.detourAngle) || 0);
+            enemy.steerX = detour.x;
+            enemy.steerY = detour.y;
+            enemy.hasSteer = true;
+          } else if (this.worldCollision.isBlockedAt(
+            enemy.x + enemy.steerX * obstacleNear,
+            enemy.y + enemy.steerY * obstacleNear
+          )) {
+            const picked = pickClearDir(enemy.x, enemy.y, Math.atan2(enemy.steerY, enemy.steerX));
+            enemy.steerX = picked.x;
+            enemy.steerY = picked.y;
+            enemy.hasSteer = true;
+          }
           let speedFactor = 1;
           if (enemy.leaving) {
             speedFactor = Number(despawnGlobal.leaveSpeedFactor) || 1.15;
@@ -41189,12 +41699,26 @@ var require_EnemySystem = __commonJS({
           enemy.x += enemy.vx * dt;
           enemy.y += enemy.vy * dt;
           this.worldCollision.resolveEntity(enemy, prevX, prevY);
+          const intended = Math.hypot(enemy.vx, enemy.vy) * dt;
+          const moved = Math.hypot(enemy.x - prevX, enemy.y - prevY);
+          if (intended > 0.5 && moved < intended * 0.3) {
+            enemy.stuckMs = (enemy.stuckMs || 0) + dt * 1e3;
+            if (enemy.stuckMs >= unstuckMs) {
+              enemy.stuckMs = 0;
+              const base = Math.atan2(enemy.steerY, enemy.steerX);
+              enemy.detourAngle = base + (enemy.seed < 0.5 ? 1 : -1) * (Math.PI / 2);
+              enemy.detourUntil = now + detourMs;
+              if (!inCombat && !enemy.groupId) enemy.nextWanderAt = 0;
+            }
+          } else {
+            enemy.stuckMs = Math.max(0, (enemy.stuckMs || 0) - dt * 1200);
+          }
           if (Math.abs(enemy.vx) > 4) {
             enemy.facingLeft = enemy.vx < 0;
           } else if (inCombat && nearest) {
             enemy.facingLeft = nearest.x < enemy.x;
           }
-          if (!enemy.leaving && inCombat && nearest && now >= enemy.nextAttackAt && !enemy.pendingAttack && now >= enemy.attackUntil) {
+          if (!enemy.leaving && inCombat && enemy.aggro && nearest && now >= enemy.nextAttackAt && !enemy.pendingAttack && now >= enemy.attackUntil) {
             const range = Number(attackCfg.range) || 48;
             if (minDist <= range) {
               this.startEnemyAttack(enemy, nearest, now);
@@ -41271,13 +41795,15 @@ var require_EnemySystem = __commonJS({
         if (pending.type === "ranged") {
           const projCfg = cfg.projectile || {};
           const speed = Math.max(1, Number(projCfg.speed) || 240);
-          const dx = target.x - enemy.x;
-          const dy = target.y - enemy.y;
+          const aimLagMs = Math.max(0, Number(projCfg.aimLagMs) || 0);
+          const aimPoint = aimLagMs > 0 ? this.playerPositionAt(target, now - aimLagMs) : { x: Number(target.x) || 0, y: Number(target.y) || 0 };
+          const dx = aimPoint.x - enemy.x;
+          const dy = aimPoint.y - enemy.y;
           const dist2 = Math.hypot(dx, dy) || 1;
           const travel = dist2 / speed;
           const leadFactor = projCfg.leadFactor === void 0 ? 0.5 : Number(projCfg.leadFactor);
-          const aimX = target.x + (Number(target.vx) || 0) * travel * leadFactor;
-          const aimY = target.y + (Number(target.vy) || 0) * travel * leadFactor;
+          const aimX = aimPoint.x + (Number(target.vx) || 0) * travel * leadFactor;
+          const aimY = aimPoint.y + (Number(target.vy) || 0) * travel * leadFactor;
           const dir = normalize(aimX - enemy.x, aimY - enemy.y);
           if (dir.len === 0) return;
           const originOffset = Number(projCfg.originOffset) || 20;
@@ -41307,7 +41833,7 @@ var require_EnemySystem = __commonJS({
           this.damagePlayer(io2, target, enemy.damage, enemy, now);
         }
       }
-      damagePlayer(io2, player, amount, sourceEnemy, now) {
+      damagePlayer(io2, player, amount, sourceEnemy, now, cause = null) {
         if (!player) return;
         if (player.invincible) return;
         let damage = Math.max(0, Number(amount) || 0);
@@ -41333,11 +41859,13 @@ var require_EnemySystem = __commonJS({
             );
           }
         }
+        const deathCause = cause || (sourceEnemy ? { kind: "enemy", name: sourceEnemy.name || null } : { kind: "unknown" });
         if (io2 && typeof io2.emit === "function") {
           io2.emit("playerHealthUpdate", {
             id: player.id,
             health: player.health,
-            maxHealth: player.maxHealth
+            maxHealth: player.maxHealth,
+            cause: player.health <= 0 ? deathCause : void 0
           });
         }
         if (typeof this.onPlayerHealthChanged === "function") {
@@ -41348,7 +41876,7 @@ var require_EnemySystem = __commonJS({
         }
         if (player.health <= 0 && typeof this.onPlayerDied === "function") {
           try {
-            this.onPlayerDied(player, sourceEnemy);
+            this.onPlayerDied(player, sourceEnemy, deathCause);
           } catch (error) {
           }
         }
@@ -41564,11 +42092,863 @@ var require_EnemySystem = __commonJS({
   }
 });
 
+// ../shared/creatureRules.js
+var require_creatureRules = __commonJS({
+  "../shared/creatureRules.js"(exports2, module2) {
+    (function(root, factory) {
+      const api = factory();
+      if (typeof module2 === "object" && module2.exports) module2.exports = api;
+      if (root) root.MapexCreatureRules = api;
+    })(typeof globalThis !== "undefined" ? globalThis : exports2, function() {
+      "use strict";
+      const DEFAULT_AVOID_ANGLES = [25, 50, 75, 105, 140, 175];
+      function number(value, fallback) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+      }
+      function avoidAngles(cfg) {
+        const raw = cfg && Array.isArray(cfg.avoidAngles) ? cfg.avoidAngles : null;
+        const list = raw ? raw.map(Number).filter((v) => Number.isFinite(v) && v > 0) : [];
+        return list.length ? list : DEFAULT_AVOID_ANGLES.slice();
+      }
+      function rayClear(x, y, angle, cfg, isBlocked, extraDistance) {
+        if (typeof isBlocked !== "function") return true;
+        const near = Math.max(8, number(cfg && cfg.probeNear, 34));
+        const far = Math.max(near + 8, number(cfg && cfg.probeFar, 76));
+        const distances = [near * 0.55, near, near + (far - near) * 0.5, far];
+        if (Number.isFinite(extraDistance) && extraDistance > far) {
+          distances.push(far + (extraDistance - far) * 0.5, extraDistance);
+        }
+        const cx = Math.cos(angle);
+        const cy = Math.sin(angle);
+        for (const d of distances) {
+          if (isBlocked(x + cx * d, y + cy * d)) return false;
+        }
+        return true;
+      }
+      function steerDirection(x, y, dirX, dirY, cfg = {}, isBlocked, options = {}) {
+        const len = Math.hypot(dirX, dirY);
+        if (len < 1e-3) return null;
+        const nx = dirX / len;
+        const ny = dirY / len;
+        const baseAngle = Math.atan2(ny, nx);
+        const extra = Number.isFinite(Number(options.maxDistance)) ? Number(options.maxDistance) : void 0;
+        if (rayClear(x, y, baseAngle, cfg, isBlocked, extra)) {
+          return { x: nx, y: ny, angle: baseAngle, detoured: false };
+        }
+        const sidePref = Number.isFinite(Number(options.sidePref)) && Number(options.sidePref) !== 0 ? Math.sign(Number(options.sidePref)) : number(options.seed, 0) < 0.5 ? 1 : -1;
+        for (const deg of avoidAngles(cfg)) {
+          const rad = deg * Math.PI / 180;
+          for (const side of [sidePref, -sidePref]) {
+            const angle = baseAngle + rad * side;
+            if (rayClear(x, y, angle, cfg, isBlocked, extra)) {
+              return {
+                x: Math.cos(angle),
+                y: Math.sin(angle),
+                angle,
+                detoured: true,
+                side,
+                offset: deg
+              };
+            }
+          }
+        }
+        return null;
+      }
+      function chooseFleeTarget(x, y, awayAngle, cfg, isBlocked, options = {}) {
+        const distance = Math.max(40, number(options.distance, 260));
+        const seed = number(options.seed, 0);
+        const pref = Number.isFinite(Number(options.sidePref)) && Number(options.sidePref) !== 0 ? Math.sign(Number(options.sidePref)) : seed < 0.5 ? 1 : -1;
+        const offsets = [0].concat(avoidAngles(cfg));
+        const ranges = [distance, distance * 0.65, distance * 0.4];
+        for (const reach of ranges) {
+          for (const deg of offsets) {
+            const rad = deg * Math.PI / 180;
+            const sides = deg === 0 ? [1] : [pref, -pref];
+            for (const side of sides) {
+              const angle = awayAngle + rad * side;
+              if (!rayClear(x, y, angle, cfg, isBlocked, reach)) continue;
+              const tx = x + Math.cos(angle) * reach;
+              const ty = y + Math.sin(angle) * reach;
+              if (typeof isBlocked === "function" && isBlocked(tx, ty)) continue;
+              return { x: tx, y: ty, angle, distance: reach };
+            }
+          }
+        }
+        return null;
+      }
+      function pickWanderTarget(animal, behavior, isBlocked, random = Math.random) {
+        const radius = Math.max(40, number(behavior && behavior.wanderRadius, 160));
+        const homeX = number(animal && animal.homeX, number(animal && animal.x, 0));
+        const homeY = number(animal && animal.homeY, number(animal && animal.y, 0));
+        const startX = number(animal && animal.x, homeX);
+        const startY = number(animal && animal.y, homeY);
+        for (let attempt = 0; attempt < 14; attempt++) {
+          const angle = random() * Math.PI * 2;
+          const dist = radius * (0.3 + random() * 0.7);
+          const tx = homeX + Math.cos(angle) * dist;
+          const ty = homeY + Math.sin(angle) * dist;
+          if (typeof isBlocked === "function" && isBlocked(tx, ty)) continue;
+          let clear = true;
+          for (const f of [0.25, 0.5, 0.75, 1]) {
+            const px = startX + (tx - startX) * f;
+            const py = startY + (ty - startY) * f;
+            if (typeof isBlocked === "function" && isBlocked(px, py)) {
+              clear = false;
+              break;
+            }
+          }
+          if (clear) return { x: tx, y: ty };
+        }
+        return null;
+      }
+      function findWaterEdge(x, y, seed, scanRadius, isBlocked, isWaterAt) {
+        if (typeof isWaterAt !== "function") return null;
+        const radius = Math.max(40, number(scanRadius, 260));
+        const steps = 8;
+        const directions = 12;
+        let best = null;
+        let bestDist = Infinity;
+        for (let dir = 0; dir < directions; dir++) {
+          const angle = dir / directions * Math.PI * 2 + number(seed, 0) * Math.PI;
+          const cx = Math.cos(angle);
+          const cy = Math.sin(angle);
+          let lastX = x;
+          let lastY = y;
+          let blocked = false;
+          for (let step = 1; step <= steps; step++) {
+            const distance = radius * step / steps;
+            const px = x + cx * distance;
+            const py = y + cy * distance;
+            if (isWaterAt(px, py)) {
+              if (blocked) break;
+              if (typeof isBlocked === "function" && isBlocked(lastX, lastY)) break;
+              const d = Math.hypot(lastX - x, lastY - y);
+              if (d < bestDist) {
+                bestDist = d;
+                best = { x: lastX, y: lastY };
+              }
+              break;
+            }
+            if (typeof isBlocked === "function" && isBlocked(px, py)) {
+              blocked = true;
+              break;
+            }
+            lastX = px;
+            lastY = py;
+          }
+        }
+        return best;
+      }
+      function chooseDetour(x, y, dirX, dirY, sidePref, cfg, isBlocked) {
+        const len = Math.hypot(dirX, dirY);
+        if (len < 1e-3) return null;
+        const baseAngle = Math.atan2(dirY / len, dirX / len);
+        const pref = sidePref < 0 ? -1 : 1;
+        for (const deg of [90, 135, 45, 180]) {
+          const rad = deg * Math.PI / 180;
+          for (const side of [pref, -pref]) {
+            const angle = baseAngle + rad * side;
+            if (rayClear(x, y, angle, cfg, isBlocked)) {
+              return { angle, x: Math.cos(angle), y: Math.sin(angle) };
+            }
+          }
+        }
+        return null;
+      }
+      function spawnAllowed(animals, x, y, cfg = {}) {
+        const cellSize = Math.max(100, number(cfg.cellSize, 900));
+        const maxPerCell = Math.max(1, Math.floor(number(cfg.maxPerCell, 3)));
+        const minSpacing = Math.max(0, number(cfg.minSpacing, 0));
+        const cellX = Math.floor(x / cellSize);
+        const cellY = Math.floor(y / cellSize);
+        let cellCount = 0;
+        for (const other of animals) {
+          if (!other || other.dead || other.state === "dead") continue;
+          const ox = number(other.x, NaN);
+          const oy = number(other.y, NaN);
+          if (!Number.isFinite(ox) || !Number.isFinite(oy)) continue;
+          if (Math.floor(ox / cellSize) === cellX && Math.floor(oy / cellSize) === cellY) {
+            cellCount++;
+            if (cellCount >= maxPerCell) return false;
+          }
+          if (minSpacing > 0) {
+            const dx = ox - x;
+            const dy = oy - y;
+            if (dx * dx + dy * dy < minSpacing * minSpacing) return false;
+          }
+        }
+        return true;
+      }
+      return {
+        DEFAULT_AVOID_ANGLES,
+        avoidAngles,
+        rayClear,
+        steerDirection,
+        chooseFleeTarget,
+        pickWanderTarget,
+        findWaterEdge,
+        chooseDetour,
+        spawnAllowed
+      };
+    });
+  }
+});
+
+// game/AnimalSystem.js
+var require_AnimalSystem = __commonJS({
+  "game/AnimalSystem.js"(exports2, module2) {
+    var GameData2 = require_GameData();
+    var { dayInfoAt, DEFAULT_DAY_LENGTH_MS } = require_timeRules();
+    var CreatureRules = require_creatureRules();
+    function clamp(value, min, max) {
+      return Math.min(max, Math.max(min, value));
+    }
+    function timeToMinutes(value) {
+      if (typeof value !== "string" || !value.includes(":")) return null;
+      const [hour, minute] = value.split(":").map((part) => Number(part));
+      if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+      return hour * 60 + minute;
+    }
+    function inWindow(minutes, start, end) {
+      if (start === null || end === null || start === end) return true;
+      if (start < end) return minutes >= start && minutes < end;
+      return minutes >= start || minutes < end;
+    }
+    var AnimalSystem = class {
+      constructor(worldCollision, options = {}) {
+        this.worldCollision = worldCollision;
+        this.clock = options.clock || null;
+        this.animals = /* @__PURE__ */ new Map();
+        this.animalSeq = 0;
+        this.spawnAcc = 0;
+        this.lastStateAt = 0;
+        this.attackCooldown = /* @__PURE__ */ new Map();
+        this.bloodMoon = false;
+        this.onKill = null;
+        this.onAttackPlayer = null;
+        this.windowActive = /* @__PURE__ */ new Map();
+      }
+      config() {
+        return GameData2.wildlifeGlobal() || {};
+      }
+      animalNames() {
+        return GameData2.animalNames();
+      }
+      countAlive(name) {
+        let count = 0;
+        for (const animal of this.animals.values()) {
+          if (animal.state === "dead") continue;
+          if (!name || animal.name === name) count++;
+        }
+        return count;
+      }
+      isNight() {
+        return Boolean(this.night);
+      }
+      refreshWindows() {
+        const timeString = this.clock && typeof this.clock.getTimeString === "function" ? this.clock.getTimeString() : "12:00";
+        const minutes = timeToMinutes(timeString);
+        if (this.clock && typeof this.clock.now === "function") {
+          this.night = Boolean(dayInfoAt(this.clock.now(), DEFAULT_DAY_LENGTH_MS).night);
+        }
+        const next = /* @__PURE__ */ new Map();
+        for (const name of this.animalNames()) {
+          const spawn = (GameData2.animalDef(name) || {}).spawn || {};
+          next.set(
+            name,
+            inWindow(minutes, timeToMinutes(spawn.startTime), timeToMinutes(spawn.endTime))
+          );
+        }
+        this.windowActive = next;
+      }
+      isActive(name) {
+        return this.windowActive.get(name) !== false;
+      }
+      // --- Ana döngü -----------------------------------------------------------
+      update(io2, playersArr, dtMs, now, clock2) {
+        if (clock2) this.clock = clock2;
+        this.refreshWindows();
+        const dt = clamp(Number(dtMs) || 0, 0, 250) / 1e3;
+        const players2 = (playersArr || []).filter(
+          (p) => p && (p.health === void 0 || p.health > 0)
+        );
+        if (!players2.length) return;
+        this.updateSpawning(players2, dt, now);
+        for (const animal of Array.from(this.animals.values())) {
+          if (!this.animals.has(animal.id)) continue;
+          this.updateAnimal(animal, players2, dt, now);
+        }
+        this.emitState(io2, now);
+      }
+      viewportOf(player) {
+        const vp = player && player.viewport || {};
+        return {
+          width: Number(vp.width) > 0 ? Number(vp.width) : 960,
+          height: Number(vp.height) > 0 ? Number(vp.height) : 540
+        };
+      }
+      isSeen(animal, playersArr) {
+        for (const player of playersArr) {
+          const vp = this.viewportOf(player);
+          if (Math.abs(animal.x - player.x) <= vp.width / 2 + 160 && Math.abs(animal.y - player.y) <= vp.height / 2 + 160) {
+            return true;
+          }
+        }
+        return false;
+      }
+      // --- Doğma ---------------------------------------------------------------
+      updateSpawning(playersArr, dtSec, now) {
+        const spawnCfg = this.config().spawn || {};
+        const maxAlive = Math.max(0, Number(spawnCfg.maxAlive) || 0);
+        if (maxAlive <= 0) return;
+        this.spawnAcc += dtSec;
+        if (this.spawnAcc < 1) return;
+        this.spawnAcc = 0;
+        if (this.countAlive() >= maxAlive) return;
+        const attempts = Math.max(1, Math.floor(Number(spawnCfg.attemptsPerTick) || 6));
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          const name = this.pickSpecies();
+          if (!name) return;
+          const player = playersArr[Math.floor(Math.random() * playersArr.length)];
+          if (!player) return;
+          if (this.spawnNearPlayer(name, player, now) !== null) return;
+        }
+      }
+      // Tür seçimi: spawn.weight ile ağırlıklı seçim, zaman penceresi dışında elenir.
+      pickSpecies() {
+        const names = this.animalNames().filter(
+          (name) => this.isActive(name) && this.countAlive(name) < this.maxFor(name)
+        );
+        if (!names.length) return null;
+        const weights = names.map((name) => {
+          const weight = Number((GameData2.animalDef(name) || {}).spawn?.weight);
+          return Number.isFinite(weight) && weight >= 0 ? weight : 1;
+        });
+        const total = weights.reduce((sum, weight) => sum + weight, 0);
+        if (total <= 0) return null;
+        let roll = Math.random() * total;
+        for (let i = 0; i < names.length; i++) {
+          roll -= weights[i];
+          if (roll <= 0) return names[i];
+        }
+        return names[names.length - 1];
+      }
+      maxFor(name) {
+        const spawn = (GameData2.animalDef(name) || {}).spawn || {};
+        return Math.max(1, Number(spawn.maxAlive) || 6);
+      }
+      spawnNearPlayer(name, player, now) {
+        if (!GameData2.animalDef(name)) return null;
+        const spawnCfg = this.config().spawn || {};
+        const minDistance = Number(spawnCfg.minDistanceFromPlayer) || 420;
+        const maxDistance = Math.max(
+          minDistance + 40,
+          Number(spawnCfg.maxDistanceFromPlayer) || 1100
+        );
+        const vp = this.viewportOf(player);
+        const halfW = vp.width / 2 + 110;
+        const halfH = vp.height / 2 + 110;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const side = Math.floor(Math.random() * 4);
+          const along = (span) => (Math.random() * 2 - 1) * span;
+          let x = Number(player.x);
+          let y = Number(player.y);
+          if (side === 0) x -= halfW;
+          else if (side === 1) x += halfW;
+          else if (side === 2) y -= halfH;
+          else y += halfH;
+          if (side <= 1) y += along(halfH);
+          else x += along(halfW);
+          const distance = Math.hypot(x - Number(player.x), y - Number(player.y));
+          if (distance < minDistance || distance > maxDistance) continue;
+          if (!CreatureRules.spawnAllowed(this.animals.values(), x, y, spawnCfg)) continue;
+          if (this.isSpawnableAt(name, x, y)) return this.createAnimal(name, x, y, now);
+        }
+        return null;
+      }
+      isSpawnableAt(name, x, y) {
+        if (this.blocksMove(x, y)) return false;
+        const biomes = (GameData2.animalDef(name) || {}).spawn?.biomes;
+        if (Array.isArray(biomes) && biomes.length) {
+          if (!biomes.includes(this.biomeAtWorld(x, y))) return false;
+        }
+        return true;
+      }
+      createAnimal(name, x, y, now) {
+        const def = GameData2.animalDef(name) || {};
+        const stats = def.stats || {};
+        const health = Math.max(1, Math.round(Number(stats.health) || 40));
+        const animal = {
+          id: `a${++this.animalSeq}_${Math.random().toString(36).slice(2, 7)}`,
+          name,
+          x,
+          y,
+          homeX: x,
+          homeY: y,
+          vx: 0,
+          vy: 0,
+          speed: Math.max(12, Number(stats.speed) || 60) * (0.92 + Math.random() * 0.16),
+          facingLeft: Math.random() < 0.5,
+          health,
+          maxHealth: health,
+          state: "idle",
+          anim: "idle",
+          targetX: x,
+          targetY: y,
+          nextStateAt: now + Math.random() * 1500,
+          panicUntil: 0,
+          angryUntil: 0,
+          attackUntil: 0,
+          nextAttackAt: 0,
+          pendingAttack: null,
+          hurtUntil: 0,
+          deadUntil: 0,
+          outsideSince: 0,
+          stuckMs: 0,
+          detourUntil: 0,
+          detourAngle: 0,
+          avoidSide: 0,
+          seed: Math.random()
+        };
+        animal.avoidSide = animal.seed < 0.5 ? 1 : -1;
+        this.animals.set(animal.id, animal);
+        return animal;
+      }
+      // --- Davranış ------------------------------------------------------------
+      range(min, max, fallback) {
+        const lo = Number(min) > 0 ? Number(min) : fallback * 0.6;
+        const hi = Number(max) > 0 ? Number(max) : fallback;
+        return lo + Math.random() * Math.max(200, hi - lo);
+      }
+      blocksMove(x, y) {
+        if (typeof this.worldCollision.isWaterAt === "function" && this.worldCollision.isWaterAt(x, y)) {
+          return true;
+        }
+        return this.worldCollision.isBlockedAt(x, y);
+      }
+      // Dünya noktasının biyomu (chunk bazlı, istemciyle aynı hesaplama).
+      biomeAtWorld(x, y) {
+        const worldSize = Number(this.worldCollision.worldSize) || 512;
+        return this.worldCollision.biomeAt(
+          Math.floor((Number(x) || 0) / worldSize),
+          Math.floor((Number(y) || 0) / worldSize)
+        );
+      }
+      assignWander(animal, behavior) {
+        const target = CreatureRules.pickWanderTarget(
+          animal,
+          behavior,
+          (x, y) => this.blocksMove(x, y),
+          Math.random
+        );
+        if (target) {
+          animal.targetX = target.x;
+          animal.targetY = target.y;
+        } else {
+          animal.targetX = animal.homeX;
+          animal.targetY = animal.homeY;
+        }
+      }
+      // Engelden kaçınma: düz yol kapalıysa (su, ağaç, taş, yapı) açıyı kademeli
+      // artırarak açık bir yön arar; böylece hayvan engelin etrafından dolaşır.
+      avoidObstacles(animal, dirX, dirY, cfg = {}) {
+        const steered = CreatureRules.steerDirection(
+          animal.x,
+          animal.y,
+          dirX,
+          dirY,
+          cfg,
+          (x, y) => this.blocksMove(x, y),
+          { seed: animal.seed, sidePref: animal.avoidSide }
+        );
+        return steered ? { x: steered.x, y: steered.y } : null;
+      }
+      // Su kıyısına içmeye gider: yönlere örnekleyip suyun hemen önündeki,
+      // yolu açık en yakın kara noktasını hedefler. Su yoksa null.
+      findWaterEdge(animal, scanRadius) {
+        if (typeof this.worldCollision.waterKindAt !== "function") return null;
+        return CreatureRules.findWaterEdge(
+          animal.x,
+          animal.y,
+          animal.seed,
+          scanRadius,
+          (x, y) => this.blocksMove(x, y),
+          (x, y) => Boolean(this.worldCollision.waterKindAt(x, y))
+        );
+      }
+      pickNextState(animal, now) {
+        const def = GameData2.animalDef(animal.name) || {};
+        const behavior = def.behavior || {};
+        if (now < animal.panicUntil) {
+          animal.state = "flee";
+          animal.nextStateAt = now + 700;
+          return;
+        }
+        if (Math.random() < (Number(behavior.grazeChance) || 0)) {
+          animal.state = "graze";
+          animal.nextStateAt = now + this.range(behavior.grazeMsMin, behavior.grazeMsMax, 2200);
+          return;
+        }
+        if (Math.random() < (Number(behavior.drinkChance) || 0)) {
+          const drink = this.findWaterEdge(animal, Number(behavior.drinkScanRadius) || 260);
+          if (drink) {
+            animal.state = "drink";
+            animal.targetX = drink.x;
+            animal.targetY = drink.y;
+            animal.nextStateAt = now + (Number(behavior.drinkMs) || 2e3);
+            return;
+          }
+        }
+        animal.state = "wander";
+        this.assignWander(animal, behavior);
+        animal.nextStateAt = now + this.range(behavior.wanderMsMin, behavior.wanderMsMax, 3400) + 1e3;
+      }
+      nearestPlayer(animal, playersArr) {
+        let nearest = null;
+        let minDist = Infinity;
+        for (const player of playersArr) {
+          const dist = Math.hypot(animal.x - player.x, animal.y - player.y);
+          if (dist < minDist) {
+            minDist = dist;
+            nearest = player;
+          }
+        }
+        return { nearest, minDist };
+      }
+      updateAnimal(animal, playersArr, dt, now) {
+        const def = GameData2.animalDef(animal.name) || {};
+        const behavior = def.behavior || {};
+        const flee = def.flee || {};
+        const attack = def.attack || {};
+        const despawn = this.config().despawn || {};
+        if (animal.state === "dead") {
+          if (now >= animal.deadUntil) this.animals.delete(animal.id);
+          return;
+        }
+        if (!this.isSeen(animal, playersArr)) {
+          animal.outsideSince = animal.outsideSince || now;
+          if (now - animal.outsideSince > (Number(despawn.outsideViewportMs) || 6e3)) {
+            this.animals.delete(animal.id);
+          }
+          return;
+        }
+        animal.outsideSince = 0;
+        const { nearest, minDist } = this.nearestPlayer(animal, playersArr);
+        const aggressive = def.temperament === "aggressive";
+        const steeringCfg = this.config().steering || {};
+        const panicRadius = (Number(flee.radius) || 0) * (this.bloodMoon ? 1.25 : 1);
+        if (!aggressive && panicRadius > 0 && nearest && minDist <= panicRadius) {
+          animal.panicUntil = now + (Number(flee.panicMs) || 3e3);
+          const away = Math.atan2(animal.y - nearest.y, animal.x - nearest.x);
+          const escape2 = CreatureRules.chooseFleeTarget(
+            animal.x,
+            animal.y,
+            away,
+            steeringCfg,
+            (x, y) => this.blocksMove(x, y),
+            { seed: animal.seed, sidePref: animal.avoidSide, distance: 260 }
+          );
+          if (escape2) {
+            animal.targetX = escape2.x;
+            animal.targetY = escape2.y;
+            if (Number.isFinite(escape2.angle)) animal.fleeAngle = escape2.angle;
+          } else {
+            animal.targetX = animal.x;
+            animal.targetY = animal.y;
+          }
+          animal.state = "flee";
+        }
+        let hunting = false;
+        if (aggressive && nearest) {
+          const nightBonus = this.isNight() ? Number(attack.nightRangeBonus) || 1 : 1;
+          const detection = (Number(attack.detectionRange) || 200) * nightBonus * (this.bloodMoon ? 1.4 : 1);
+          const territoryRadius = Number(def.territoryRadius) > 0 ? Number(def.territoryRadius) : detection;
+          const playerFromHome = Math.hypot(
+            nearest.x - animal.homeX,
+            nearest.y - animal.homeY
+          );
+          const inTerritory = playerFromHome <= territoryRadius;
+          const provoked = now < animal.angryUntil;
+          if ((inTerritory || provoked) && minDist <= detection) {
+            hunting = true;
+            animal.angryUntil = now + 4e3;
+            animal.targetX = nearest.x;
+            animal.targetY = nearest.y;
+            if (minDist <= (Number(attack.hitRange) || 66) && now >= animal.nextAttackAt && now >= animal.attackUntil && !animal.pendingAttack) {
+              this.startAttack(animal, now);
+            }
+          }
+        }
+        if (!hunting && aggressive && animal.state === "hunt") {
+          animal.state = "wander";
+          animal.targetX = animal.homeX;
+          animal.targetY = animal.homeY;
+          animal.nextStateAt = now + 700;
+        }
+        if (!hunting && now >= animal.nextStateAt) this.pickNextState(animal, now);
+        if (animal.pendingAttack && now >= animal.pendingAttack.deliverAt) {
+          this.resolveAttack(animal, playersArr, now);
+        }
+        const herd = def.herd || {};
+        const separation = Number(herd.separationRadius) || 0;
+        const cohesionRadius = Number(herd.cohesionRadius) || 0;
+        const cohesionWeight = Number(herd.cohesionWeight) || 0;
+        let sepX = 0;
+        let sepY = 0;
+        let herdX = 0;
+        let herdY = 0;
+        let herdCount = 0;
+        for (const other of this.animals.values()) {
+          if (other === animal || other.name !== animal.name || other.state === "dead") continue;
+          const dx = animal.x - other.x;
+          const dy = animal.y - other.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 1e-3) continue;
+          if (separation && dist < separation) {
+            sepX += dx / dist * (1 - dist / separation);
+            sepY += dy / dist * (1 - dist / separation);
+          }
+          if (cohesionRadius && dist < cohesionRadius) {
+            herdX += other.x;
+            herdY += other.y;
+            herdCount++;
+          }
+        }
+        let dirX = animal.targetX - animal.x;
+        let dirY = animal.targetY - animal.y;
+        const toTarget = Math.hypot(dirX, dirY);
+        if (toTarget > 8) {
+          dirX /= toTarget;
+          dirY /= toTarget;
+        } else {
+          dirX = 0;
+          dirY = 0;
+        }
+        if (herdCount >= 1 && cohesionWeight > 0) {
+          const cx = herdX / herdCount - animal.x;
+          const cy = herdY / herdCount - animal.y;
+          const cd = Math.hypot(cx, cy);
+          if (cd > 6) {
+            dirX += cx / cd * cohesionWeight;
+            dirY += cy / cd * cohesionWeight;
+          }
+        }
+        dirX += sepX * 1.4;
+        dirY += sepY * 1.4;
+        const steer = Math.hypot(dirX, dirY);
+        if (steer > 1e-3) {
+          dirX /= steer;
+          dirY /= steer;
+        }
+        const panicking = now < animal.panicUntil;
+        let speedFactor = panicking || hunting ? Number(flee.speedFactor) || 2.2 : 1;
+        let moving = true;
+        if (animal.state === "graze") {
+          speedFactor = 0;
+          moving = false;
+        } else if (animal.state === "drink" && now < animal.nextStateAt) {
+          speedFactor = 0.5;
+        }
+        if (now < animal.attackUntil) speedFactor = 0;
+        if (speedFactor > 0) {
+          if (animal.detourUntil && now < animal.detourUntil) {
+            dirX = Math.cos(animal.detourAngle || 0);
+            dirY = Math.sin(animal.detourAngle || 0);
+          }
+          const steered = this.avoidObstacles(animal, dirX, dirY, steeringCfg);
+          if (steered) {
+            dirX = steered.x;
+            dirY = steered.y;
+          } else {
+            const detour = CreatureRules.chooseDetour(
+              animal.x,
+              animal.y,
+              dirX,
+              dirY,
+              animal.avoidSide || (animal.seed < 0.5 ? 1 : -1),
+              steeringCfg,
+              (x, y) => this.blocksMove(x, y)
+            );
+            if (detour) {
+              dirX = detour.x;
+              dirY = detour.y;
+              animal.detourAngle = detour.angle;
+            } else {
+              dirX = 0;
+              dirY = 0;
+            }
+          }
+        }
+        const prevX = animal.x;
+        const prevY = animal.y;
+        animal.vx = dirX * animal.speed * speedFactor;
+        animal.vy = dirY * animal.speed * speedFactor;
+        animal.x += animal.vx * dt;
+        animal.y += animal.vy * dt;
+        this.worldCollision.resolveEntity(animal, prevX, prevY);
+        const intended = Math.hypot(animal.vx, animal.vy) * dt;
+        const moved = Math.hypot(animal.x - prevX, animal.y - prevY);
+        if (intended > 0.4 && moved < intended * 0.35) {
+          animal.stuckMs = (animal.stuckMs || 0) + dt * 1e3;
+          const unstuckMs = Math.max(120, Number(steeringCfg.unstuckMs) || 420);
+          if (animal.stuckMs >= unstuckMs) {
+            animal.stuckMs = 0;
+            animal.avoidSide = -(animal.avoidSide || (animal.seed < 0.5 ? 1 : -1));
+            const detour = CreatureRules.chooseDetour(
+              animal.x,
+              animal.y,
+              dirX,
+              dirY,
+              animal.avoidSide,
+              steeringCfg,
+              (x, y) => this.blocksMove(x, y)
+            );
+            animal.detourAngle = detour ? detour.angle : Math.atan2(dirY, dirX) + animal.avoidSide * (Math.PI / 2);
+            animal.detourUntil = now + (Number(steeringCfg.detourMs) || 750);
+            if (!hunting && !panicking) {
+              this.assignWander(animal, behavior);
+              animal.state = "wander";
+              animal.nextStateAt = now + 1200;
+            }
+          }
+        } else {
+          animal.stuckMs = Math.max(0, (animal.stuckMs || 0) - dt * 1200);
+        }
+        if (Math.abs(animal.vx) > 3) animal.facingLeft = animal.vx < 0;
+        else if (hunting && nearest) animal.facingLeft = nearest.x < animal.x;
+        else if (panicking && nearest) animal.facingLeft = nearest.x > animal.x;
+        if (moving && toTarget > 8) {
+          const remaining = Math.hypot(animal.targetX - animal.x, animal.targetY - animal.y);
+          if (remaining < 14) animal.nextStateAt = Math.min(animal.nextStateAt, now + 400);
+        }
+        if (now < animal.attackUntil) animal.anim = "attack";
+        else if (now < animal.hurtUntil) animal.anim = "hurt";
+        else if (Math.hypot(animal.vx, animal.vy) > 6) {
+          animal.anim = panicking || hunting ? "run" : "walk";
+        } else {
+          animal.anim = "idle";
+        }
+      }
+      startAttack(animal, now) {
+        const def = GameData2.animalDef(animal.name) || {};
+        const attack = def.attack || {};
+        animal.attackUntil = now + (Number(attack.animationDurationMs) || 480);
+        animal.nextAttackAt = now + (Number(attack.cooldownMs) || 1800);
+        animal.pendingAttack = {
+          deliverAt: now + (Number(attack.hitDelayMs) || 200),
+          damage: Math.max(1, Math.round(Number((def.stats || {}).damage) || 10))
+        };
+        animal.anim = "attack";
+      }
+      resolveAttack(animal, playersArr, now) {
+        const attack = (GameData2.animalDef(animal.name) || {}).attack || {};
+        const hitRange = Number(attack.hitRange) || 66;
+        const pending = animal.pendingAttack;
+        animal.pendingAttack = null;
+        if (!pending || typeof this.onAttackPlayer !== "function") return;
+        for (const player of playersArr) {
+          if (player.health !== void 0 && player.health <= 0) continue;
+          if (Math.hypot(animal.x - player.x, animal.y - player.y) > hitRange) continue;
+          this.onAttackPlayer(player, pending.damage, now, animal);
+          return;
+        }
+      }
+      // --- Hasar ve av ---------------------------------------------------------
+      // İstemciden gelen vuruş: mesafe/bekleme süresi/hasar sunucuda doğrulanır.
+      handlePlayerAttack(players2, socketId, data, now = Date.now()) {
+        if (!players2 || !data) return null;
+        const player = players2.get ? players2.get(socketId) : null;
+        if (!player || player.health !== void 0 && player.health <= 0) return null;
+        const animal = this.animals.get(data.targetId || data.id);
+        if (!animal || animal.state === "dead") return null;
+        if (Math.hypot(animal.x - player.x, animal.y - player.y) > 140) return null;
+        const combat = GameData2.combatDefs() || {};
+        const playerAttack = combat.player && combat.player.attack || {};
+        const cooldown = Number(playerAttack.cooldownMs) || 420;
+        const readyAt = this.attackCooldown.get(socketId) || 0;
+        if (now < readyAt) return null;
+        this.attackCooldown.set(socketId, now + cooldown);
+        const heldDef = player.heldItem ? GameData2.def(player.heldItem) : null;
+        const weaponBonus = heldDef && heldDef.weapon && !player.heldBroken ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0) : 0;
+        const damage = (Number(playerAttack.damage) || 25) + weaponBonus;
+        return this.applyDamage(animal, damage, socketId, now);
+      }
+      applyDamage(animal, damage, socketId, now) {
+        const def = GameData2.animalDef(animal.name) || {};
+        animal.health = Math.max(0, animal.health - clamp(Number(damage) || 0, 0, 400));
+        animal.hurtUntil = now + 260;
+        if (def.temperament !== "aggressive") {
+          animal.panicUntil = now + Math.max(1600, Number((def.flee || {}).panicMs) || 2600);
+        } else {
+          animal.angryUntil = now + 5e3;
+        }
+        const result = {
+          targetId: animal.id,
+          kind: "animal",
+          damage: Math.round(damage),
+          health: Math.round(animal.health),
+          killed: animal.health <= 0
+        };
+        if (animal.health <= 0) {
+          animal.state = "dead";
+          animal.anim = "death";
+          animal.vx = 0;
+          animal.vy = 0;
+          animal.deadUntil = now + 2200;
+          if (typeof this.onKill === "function") {
+            try {
+              this.onKill(animal, socketId);
+            } catch (error) {
+            }
+          }
+        }
+        return result;
+      }
+      // --- Yayın ---------------------------------------------------------------
+      serialize(animal) {
+        return {
+          id: animal.id,
+          name: animal.name,
+          x: Math.round(animal.x),
+          y: Math.round(animal.y),
+          vx: Math.round(animal.vx),
+          vy: Math.round(animal.vy),
+          facingLeft: Boolean(animal.facingLeft),
+          health: Math.round(animal.health),
+          maxHealth: Math.round(animal.maxHealth),
+          anim: animal.anim,
+          dead: animal.state === "dead"
+        };
+      }
+      emitState(io2, now) {
+        if (!io2 || typeof io2.emit !== "function") return;
+        if (now - this.lastStateAt < (Number(this.config().tickRateMs) || 60)) return;
+        this.lastStateAt = now;
+        io2.emit("animalsState", {
+          t: Date.now(),
+          animals: this.snapshot()
+        });
+      }
+      snapshot() {
+        return Array.from(this.animals.values()).map((animal) => this.serialize(animal));
+      }
+      clear() {
+        this.animals.clear();
+        this.spawnAcc = 0;
+        this.attackCooldown.clear();
+      }
+    };
+    module2.exports = { AnimalSystem };
+  }
+});
+
 // game/GameWorld.js
 var require_GameWorld = __commonJS({
   "game/GameWorld.js"(exports2, module2) {
     var GameData2 = require_GameData();
     var { EnemySystem } = require_EnemySystem();
+    var { AnimalSystem } = require_AnimalSystem();
     var GameWorld2 = class {
       constructor() {
         this.removed = /* @__PURE__ */ new Map();
@@ -41577,8 +42957,10 @@ var require_GameWorld = __commonJS({
         this.placed = [];
         this.placedSeq = 0;
         this.enemySystem = new EnemySystem();
+        this.animalSystem = new AnimalSystem(this.enemySystem.worldCollision);
         this.lastUpdate = 0;
         this._disabledBroadcast = false;
+        this._wildlifeOffBroadcast = false;
       }
       isRemovable(kind) {
         return this.removableKinds.indexOf(kind) !== -1;
@@ -41666,10 +43048,31 @@ var require_GameWorld = __commonJS({
             this.enemySystem.emitState(io2, now);
             this._disabledBroadcast = true;
           }
+        } else {
+          this._disabledBroadcast = false;
+          this.enemySystem.update(io2, clock2, players2, dt, now, settings || {});
+        }
+        this.updateWildlife(io2, clock2, players2, dt, now, settings);
+      }
+      // Vahşi hayat ayrı bir anahtarla kapatılabilir (admin ayarı), varsayılan açık.
+      updateWildlife(io2, clock2, players2, dt, now, settings) {
+        if (settings && settings.enableWildlife === false) {
+          if (!this._wildlifeOffBroadcast) {
+            this.animalSystem.clear();
+            this.animalSystem.emitState(io2, now);
+            this._wildlifeOffBroadcast = true;
+          }
           return;
         }
-        this._disabledBroadcast = false;
-        this.enemySystem.update(io2, clock2, players2, dt, now, settings || {});
+        this._wildlifeOffBroadcast = false;
+        const clockState = clock2 && typeof clock2.state === "function" ? clock2.state() : null;
+        this.animalSystem.bloodMoon = Boolean(clockState && clockState.bloodMoon);
+        const playersArr = players2 && players2.all ? Object.values(players2.all()) : [];
+        this.animalSystem.update(io2, playersArr, dt, now, clock2);
+      }
+      // İstemciden gelen av vuruşu: mesafe/bekleme/hasar sunucuda doğrulanır.
+      playerAttackAnimal(players2, socketId, data) {
+        return this.animalSystem.handlePlayerAttack(players2, socketId, data);
       }
       // İstemciden gelen oyuncu saldırısı: sunucu mesafe/bekleme süresini doğrular.
       playerAttack(io2, players2, socketId, data) {
@@ -42252,6 +43655,10 @@ var require_InventoryStore = __commonJS({
         const drops = [];
         for (const loot of lootList || []) {
           if (!loot || !GameData2.isDefinedItem(loot.itemId)) continue;
+          if (loot.chance !== void 0 && loot.chance !== null) {
+            const chance = Number(loot.chance);
+            if (Number.isFinite(chance) && Math.random() > Math.max(0, Math.min(1, chance))) continue;
+          }
           const min = Math.max(1, Math.floor(Number(loot.count) || 1));
           const max = Math.max(min, Math.floor(Number(loot.countMax) || min));
           const count = min + Math.floor(Math.random() * (max - min + 1));
@@ -42326,7 +43733,11 @@ var require_InventoryStore = __commonJS({
         if (requires && !inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0)) {
           return null;
         }
-        const rareMultiplier = Number(context && context.rareMultiplier) > 0 ? Number(context.rareMultiplier) : 1;
+        const rareMultiplierBase = Number(context && context.rareMultiplier) > 0 ? Number(context.rareMultiplier) : 1;
+        const lureSlot = this._lureSlot(inv);
+        const lureDef = lureSlot ? GameData2.def(lureSlot.itemId) : null;
+        const lureMultiplier = lureDef && lureDef.lure ? Math.max(1, Number(lureDef.lure.rareMultiplier) || 1) : 1;
+        const rareMultiplier = rareMultiplierBase * lureMultiplier;
         const rareIds = Array.isArray(cfg.rareItems) ? cfg.rareItems : [];
         const pool = (cfg.pool || []).filter((entry) => entry && entry.itemId && GameData2.isDefinedItem(entry.itemId) && Number(entry.weight) > 0).map((entry) => {
           const rare = Boolean(entry.rare) || rareIds.includes(entry.itemId);
@@ -42349,7 +43760,25 @@ var require_InventoryStore = __commonJS({
         const count = Math.max(1, Math.floor(Number(chosen.count) || 1));
         const added = GameData2.addToInventory(inv, chosen.itemId, count);
         if (added.added <= 0) return null;
-        return { itemId: chosen.itemId, count: added.added, snapshot: this.snapshot(trackerId) };
+        let lureUsed = null;
+        if (lureSlot && lureMultiplier > 1) {
+          lureSlot.count -= 1;
+          if (lureSlot.count <= 0) inv.slots[inv.slots.indexOf(lureSlot)] = null;
+          lureUsed = lureSlot.itemId;
+        }
+        const result = { itemId: chosen.itemId, count: added.added, snapshot: this.snapshot(trackerId) };
+        if (lureUsed) result.lureUsed = lureUsed;
+        return result;
+      }
+      // Nadir av şansı veren yem yuvası (world.json -> "lure"): solda en son bulunur.
+      _lureSlot(inv) {
+        if (!inv || !Array.isArray(inv.slots)) return null;
+        for (const slot of inv.slots) {
+          if (!slot || !slot.itemId || !(slot.count > 0)) continue;
+          const def = GameData2.def(slot.itemId);
+          if (def && def.lure && Number(def.lure.rareMultiplier) > 1) return slot;
+        }
+        return null;
       }
       // Envanterden belirtilen adette eşya çıkarır (dükkana satış vb.).
       // Yığınlar sırayla eksiltilir; yetersizse hiçbir şey değiştirilmez.
@@ -43711,6 +45140,70 @@ var require_SessionFactory = __commonJS({
   }
 });
 
+// game/GuestNameAllocator.js
+var require_GuestNameAllocator = __commonJS({
+  "game/GuestNameAllocator.js"(exports2, module2) {
+    var GuestNameAllocator = class {
+      constructor({ rng = Math.random } = {}) {
+        this.rng = typeof rng === "function" ? rng : Math.random;
+        this.bySocket = /* @__PURE__ */ new Map();
+        this.digits = /* @__PURE__ */ new Set();
+      }
+      isUnnamed(value) {
+        const trimmed = String(value || "").trim().toLocaleLowerCase("tr-TR");
+        return !trimmed || trimmed === "oyuncu" || trimmed === "misafir";
+      }
+      isDigitsTaken(digits, activeNames = []) {
+        if (this.digits.has(digits)) return true;
+        for (const raw of activeNames) {
+          if (typeof raw !== "string") continue;
+          const key = raw.trim().toLocaleLowerCase("tr-TR");
+          if (key === "oyuncu" + digits) return true;
+        }
+        return false;
+      }
+      allocate(socketId, activeNames = []) {
+        if (!socketId) return null;
+        if (this.bySocket.has(socketId)) return this.bySocket.get(socketId);
+        const pick = () => String(Math.floor(this.rng() * 1e4) % 1e4).padStart(4, "0");
+        let digits = null;
+        for (let i = 0; i < 400; i++) {
+          const candidate = pick();
+          if (!this.isDigitsTaken(candidate, activeNames)) {
+            digits = candidate;
+            break;
+          }
+        }
+        if (digits === null) {
+          for (let n = 0; n < 1e4; n++) {
+            const candidate = String(n).padStart(4, "0");
+            if (!this.isDigitsTaken(candidate, activeNames)) {
+              digits = candidate;
+              break;
+            }
+          }
+        }
+        if (digits === null) return null;
+        const name = "Oyuncu" + digits;
+        this.bySocket.set(socketId, name);
+        this.digits.add(digits);
+        return name;
+      }
+      nameOf(socketId) {
+        return this.bySocket.get(socketId) || null;
+      }
+      release(socketId) {
+        const name = this.bySocket.get(socketId);
+        if (!name) return null;
+        this.bySocket.delete(socketId);
+        this.digits.delete(name.slice("Oyuncu".length));
+        return name;
+      }
+    };
+    module2.exports = { GuestNameAllocator };
+  }
+});
+
 // game/AchievementSystem.js
 var require_AchievementSystem = __commonJS({
   "game/AchievementSystem.js"(exports2, module2) {
@@ -43747,6 +45240,7 @@ var require_AchievementSystem = __commonJS({
         const state = {
           unlocked: new Set(Array.isArray(unlockedIds) ? unlockedIds : []),
           killsByName: {},
+          animalKillsByName: {},
           trees: 0,
           crafts: 0,
           days: 0,
@@ -43841,6 +45335,30 @@ var require_AchievementSystem = __commonJS({
             }
           }
         }
+        return unlocked;
+      }
+      // Vahşi hayvan avı: toplam sayaç (kill_animal) ve tür bazlı sayaç
+      // (kill_animal_type + "animal") başarımları için kullanılır.
+      recordKillAnimal(socketId, animal, clock2) {
+        const state = this._state(socketId);
+        if (!state || !animal || !animal.name) return null;
+        if (!state.animalKillsByName) state.animalKillsByName = {};
+        const name = animal.name;
+        state.animalKillsByName[name] = (state.animalKillsByName[name] || 0) + 1;
+        const total = Object.values(state.animalKillsByName).reduce((a, b) => a + b, 0);
+        let unlocked = null;
+        for (const def of this.defs) {
+          if (state.unlocked.has(def.id)) continue;
+          if (def.trigger === "kill_animal") {
+            if (total >= (Number(def.count) || 1)) unlocked = this._unlock(socketId, state, def) || unlocked;
+          } else if (def.trigger === "kill_animal_type") {
+            if (def.animal && def.animal !== name) continue;
+            if ((state.animalKillsByName[name] || 0) >= (Number(def.count) || 1)) {
+              unlocked = this._unlock(socketId, state, def) || unlocked;
+            }
+          }
+        }
+        void clock2;
         return unlocked;
       }
       recordCraft(socketId, itemId) {
@@ -44277,6 +45795,7 @@ var require_SocketHandlers = __commonJS({
     var DebugCommands = require_DebugCommands();
     var { SessionFactory } = require_SessionFactory();
     var { AdminStore: AdminStore2 } = require_AdminStore();
+    var { GuestNameAllocator } = require_GuestNameAllocator();
     var { AchievementSystem } = require_AchievementSystem();
     var { pickRespawnPoint } = require_Respawn();
     var { TradeStore } = require_TradeStore();
@@ -44289,6 +45808,11 @@ var require_SocketHandlers = __commonJS({
       const sessions = authLayer2 && authLayer2.sessions || new SessionFactory({ auth: null, repository: null }).useDefaults();
       const sessionOf = /* @__PURE__ */ new Map();
       const knownKeys = /* @__PURE__ */ new Set();
+      const guestNames = new GuestNameAllocator();
+      function activePlayerNames() {
+        const all = players2.all ? players2.all() : {};
+        return Object.values(all || {}).map((p) => p && p.name).filter(Boolean);
+      }
       const achievements = new AchievementSystem();
       const deadPlayers = /* @__PURE__ */ new Set();
       const trades = new TradeStore();
@@ -44343,12 +45867,12 @@ var require_SocketHandlers = __commonJS({
           achievements: Array.isArray(session.achievements) ? session.achievements.slice() : []
         });
       }
-      async function grantXp(socketId, reasonKey) {
+      async function grantXp(socketId, reasonKey, amountOverride) {
         const session = socketOf(socketId);
         if (!session || typeof session.addXp !== "function") return;
         const progression = GameData2.progressionDefs() || {};
         const table = progression.xp || {};
-        const amount = Number(table[reasonKey]);
+        const amount = Number.isFinite(Number(amountOverride)) && Number(amountOverride) > 0 ? Number(amountOverride) : Number(table[reasonKey]);
         if (!Number.isFinite(amount) || amount <= 0) return;
         const perLevel = Number(progression.xpPerLevel) > 0 ? Number(progression.xpPerLevel) : 100;
         try {
@@ -44474,11 +45998,15 @@ var require_SocketHandlers = __commonJS({
       achievements.onUnlock = (socketId, def) => {
         void grantAchievement(socketId, def);
       };
-      function handlePlayerDeath(socketId, player, killerId) {
+      function handlePlayerDeath(socketId, player, killerId, cause) {
         if (!socketId || deadPlayers.has(socketId)) return;
         deadPlayers.add(socketId);
         cancelTradeForExternal(socketId, "death");
         achievements.recordDeath(socketId, clock2);
+        const killer = killerId && killerId !== socketId ? players2.get(killerId) : null;
+        const deathCause = killerId && killerId !== socketId ? { kind: "player", name: killer && killer.name || null } : cause && typeof cause === "object" && cause.kind ? cause : { kind: "unknown" };
+        const deathSock = io2 && io2.sockets && io2.sockets.sockets && io2.sockets.sockets.get ? io2.sockets.sockets.get(socketId) : null;
+        if (deathSock) deathSock.emit("playerDied", { cause: deathCause });
         const px = player ? Number(player.x) || 0 : 0;
         const py = player ? Number(player.y) || 0 : 0;
         if (store2.cancelCursor) store2.cancelCursor(socketId);
@@ -44595,10 +46123,11 @@ var require_SocketHandlers = __commonJS({
         world2.enemySystem.onPlayerHealthChanged = (player) => {
           if (player && player.id) persistPlayerStateNow(player.id, player);
         };
-        world2.enemySystem.onPlayerDied = (player) => {
+        world2.enemySystem.onPlayerDied = (player, sourceEnemy, cause) => {
           if (!player || !player.id) return;
           persistPlayerStateNow(player.id, player);
-          handlePlayerDeath(player.id, player, null);
+          const deathCause = cause || (sourceEnemy ? { kind: "enemy", name: sourceEnemy.name || null } : null);
+          handlePlayerDeath(player.id, player, null, deathCause);
         };
         world2.enemySystem.onEnemyKilled = (enemy, byId) => {
           if (!enemy || !byId) return;
@@ -44622,6 +46151,27 @@ var require_SocketHandlers = __commonJS({
               void persistWorldNow();
             }
           }
+        };
+      }
+      if (world2 && world2.animalSystem) {
+        world2.animalSystem.onKill = (animal, byId) => {
+          if (!animal || !byId) return;
+          const def = GameData2.animalDef(animal.name) || {};
+          achievements.recordKillAnimal(byId, { name: animal.name }, clock2);
+          void grantXp(byId, "killAnimal", Number(def.xp) || 0);
+          const loot = Array.isArray(def.loot) ? def.loot : [];
+          if (loot.length && typeof store2.dropLoot === "function") {
+            const drops = store2.dropLoot(Number(animal.x) || 0, Number(animal.y) || 0, loot);
+            if (drops.length) {
+              if (io2 && typeof io2.emit === "function") io2.emit("dropsSpawned", { drops });
+              void persistWorldNow();
+            }
+          }
+        };
+        world2.animalSystem.onAttackPlayer = (player, damage, now, animal) => {
+          if (!world2.enemySystem || !player) return;
+          const cause = animal ? { kind: "animal", name: animal.name || null } : null;
+          world2.enemySystem.damagePlayer(io2, player, damage, null, now, cause);
         };
       }
       function handlePlayerAttackPlayer(socketId, targetId) {
@@ -44668,7 +46218,8 @@ var require_SocketHandlers = __commonJS({
           io2.emit("playerHealthUpdate", {
             id: targetId,
             health: target.health,
-            maxHealth
+            maxHealth,
+            cause: target.health <= 0 ? { kind: "player", name: attacker.name || null } : void 0
           });
         }
         persistPlayerStateNow(targetId, target);
@@ -44682,7 +46233,7 @@ var require_SocketHandlers = __commonJS({
           }
         }
         if (target.health <= 0) {
-          handlePlayerDeath(targetId, target, socketId);
+          handlePlayerDeath(targetId, target, socketId, { kind: "player", name: attacker.name || null });
         }
         return true;
       }
@@ -44726,7 +46277,7 @@ var require_SocketHandlers = __commonJS({
         });
         socket.broadcast.emit("playerJoined", players2.get(socket.id));
         socket.on("hello", (data) => {
-          const player = players2.setName(socket.id, data) || players2.get(socket.id);
+          let player = players2.setName(socket.id, data) || players2.get(socket.id);
           players2.setChar(socket.id, data && data.char);
           if (sessionOf.has(socket.id)) {
             socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
@@ -44748,6 +46299,17 @@ var require_SocketHandlers = __commonJS({
           });
           return resolved.then((session) => {
             sessionOf.set(socket.id, session);
+            if (session.isGuest && guestNames.isUnnamed(player && player.name)) {
+              const assigned = guestNames.allocate(
+                socket.id,
+                activePlayerNames().filter((name) => name !== (player && player.name))
+              );
+              if (assigned) {
+                const renamed = players2.setName(socket.id, { name: assigned });
+                if (renamed) player = renamed;
+                session.displayName = assigned;
+              }
+            }
             const storageKey = storageKeyOf(socket);
             const joinedPlayer = players2.get(socket.id);
             if (joinedPlayer && typeof session.snapshot === "function") {
@@ -44794,9 +46356,20 @@ var require_SocketHandlers = __commonJS({
           });
         });
         socket.on("setName", (data) => {
-          const player = players2.setName(socket.id, data);
+          let payload = data;
+          if (guestNames.nameOf(socket.id)) {
+            const requested = typeof data === "string" ? data : data && data.name;
+            if (guestNames.isUnnamed(requested)) {
+              payload = { ...data && typeof data === "object" ? data : {}, name: guestNames.nameOf(socket.id) };
+            } else {
+              guestNames.release(socket.id);
+            }
+          }
+          const player = players2.setName(socket.id, payload);
           if (!player) return;
-          players2.setChar(socket.id, data && data.char);
+          players2.setChar(socket.id, payload && payload.char);
+          const session = sessionOf.get(socket.id);
+          if (session && session.isGuest) session.displayName = player.name;
           socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
           emitAdminState(socket, player);
         });
@@ -44819,20 +46392,32 @@ var require_SocketHandlers = __commonJS({
         socket.on("viewport", (data) => {
           players2.setViewport(socket.id, data);
         });
+        function wearHeldTool(socketId) {
+          const player = players2.get(socketId);
+          if (!player || !player.heldItem) return;
+          const def = GameData2.def(player.heldItem);
+          if (!def || !def.weapon || !def.durability) return;
+          if (!store2.hasUsableTool(socketId, player.heldItem)) return;
+          const worn = store2.wearTool(socketId, player.heldItem, 1);
+          if (!worn || !worn.snapshot) return;
+          socket.emit("inventoryState", worn.snapshot);
+          void persistInventory(socketId, worn.snapshot);
+          refreshHeldToolState(socketId, player);
+        }
         socket.on("playerAttack", (data) => {
           const player = players2.get(socket.id);
           if (player) refreshHeldToolState(socket.id, player);
           const hit = world2.playerAttack(io2, players2, socket.id, data);
-          if (!hit || !player || !player.heldItem) return;
-          const def = GameData2.def(player.heldItem);
-          if (def && def.weapon && def.durability && store2.hasUsableTool(socket.id, player.heldItem)) {
-            const worn = store2.wearTool(socket.id, player.heldItem, 1);
-            if (worn && worn.snapshot) {
-              socket.emit("inventoryState", worn.snapshot);
-              void persistInventory(socket.id, worn.snapshot);
-              refreshHeldToolState(socket.id, player);
-            }
-          }
+          if (!hit) return;
+          wearHeldTool(socket.id);
+        });
+        socket.on("animalAttack", (data) => {
+          const player = players2.get(socket.id);
+          if (player) refreshHeldToolState(socket.id, player);
+          const hit = world2.playerAttackAnimal(players2, socket.id, data);
+          if (!hit) return;
+          socket.emit("animalHit", hit);
+          wearHeldTool(socket.id);
         });
         socket.on("playerAttackPlayer", (data) => {
           handlePlayerAttackPlayer(socket.id, data && (data.targetId || data.id));
@@ -44848,7 +46433,7 @@ var require_SocketHandlers = __commonJS({
           });
           if (player.health <= 0) {
             persistPlayerStateNow(socket.id, player);
-            handlePlayerDeath(socket.id, player, null);
+            handlePlayerDeath(socket.id, player, null, data.cause);
             return;
           }
           const wasDead = deadPlayers.has(socket.id);
@@ -44863,7 +46448,7 @@ var require_SocketHandlers = __commonJS({
           if (!player) return;
           if (data && Number.isFinite(Number(data.x))) player.x = Number(data.x);
           if (data && Number.isFinite(Number(data.y))) player.y = Number(data.y);
-          handlePlayerDeath(socket.id, player, null);
+          handlePlayerDeath(socket.id, player, null, data && data.cause);
         });
         socket.on("objectRemoved", (data) => {
           if (!data || !store2.stats.idOf(socket.id)) return;
@@ -45548,6 +47133,7 @@ var require_SocketHandlers = __commonJS({
           lastConsumeAt.delete(socket.id);
           lastFishAt.delete(socket.id);
           sessionOf.delete(socket.id);
+          guestNames.release(socket.id);
           achievements.unregister(socket.id);
           deadPlayers.delete(socket.id);
           io2.emit("playerLeft", socket.id);
@@ -47096,7 +48682,7 @@ var settingsCandidates = [
   path.join(CLIENT_ROOT, "shared", "settings.json")
 ];
 var settingsPath = settingsCandidates.find((file) => fs.existsSync(file)) || settingsCandidates[0];
-var serverSettings = { port: 12090, corsOrigin: "*", enableEnemies: true };
+var serverSettings = { port: 12090, corsOrigin: "*", enableEnemies: true, enableWildlife: true };
 try {
   const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
   serverSettings = {

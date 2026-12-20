@@ -39,12 +39,16 @@ export class DayNightCycle {
     this._lastDrawKey = null;
     this._lastDrawAt = -Infinity;
     this._lastClockText = '';
+    this._lastClockAt = -Infinity;
+    this._bloodMoonCheckedAt = -Infinity;
   }
 
   // Zaman hızlandırma tuşu Ayarlar'dan gelir; atama değişince yeniden bağlanır.
   _bindTimeSkipKey() {
-    if (this.fastForwardKey) this.scene.input.keyboard.removeKey(this.fastForwardKey);
     const name = getSettings().keys.timeSkip;
+    if (this._boundTimeSkipName === name && this.fastForwardKey) return;
+    this._boundTimeSkipName = name;
+    if (this.fastForwardKey) this.scene.input.keyboard.removeKey(this.fastForwardKey);
     const keyCodes = Phaser.Input.Keyboard.KeyCodes;
     const isQuote = name === '"' || name === "'" || name === 'QUOTES' || name === 'QUOTE';
     const code = isQuote
@@ -63,6 +67,8 @@ export class DayNightCycle {
       bloodMoon: state.bloodMoon === undefined ? undefined : Boolean(state.bloodMoon),
       recvAt: performance.now()
     };
+    // Yeni sunucu saati geldi: kanlı ay durumu bir sonraki karede hemen hesaplansın.
+    this._bloodMoonCheckedAt = -Infinity;
   }
 
   // Aktif gün uzunluğu: sunucuya bağlıysa sunucudan, değilse yerel sabit.
@@ -153,11 +159,21 @@ export class DayNightCycle {
   }
 
   _updateBloodMoon() {
+    const edge = this.bloodMoonEdge;
+    // Kenar parlaması her karede yumuşak kalsın; pahalı gün hesabı ise
+    // saniyede dört kez yeterli (kanlı ay geçişleri anlık değildir).
+    if (edge && this.bloodMoon && typeof edge.setAlpha === 'function') {
+      edge.setAlpha(0.55 + 0.25 * Math.sin(performance.now() / 420));
+    }
+    const nowPerf = performance.now();
+    if (nowPerf - this._bloodMoonCheckedAt < 250) return;
+    this._bloodMoonCheckedAt = nowPerf;
+
     let active = false;
     let dayNumber = 0;
     if (this.syncedTime) {
       const s = this.syncedTime;
-      const absolute = s.serverNow + (performance.now() - s.recvAt);
+      const absolute = s.serverNow + (nowPerf - s.recvAt);
       const info = dayInfoAt(absolute, s.dayLength);
       // Sunucu durumu kanlı ay bayrağını açıkça taşıyorsa ona da güven;
       // aksi halde sunucu saatinden türet (istemci saati kullanılmaz).
@@ -166,11 +182,10 @@ export class DayNightCycle {
     }
     const was = this.bloodMoon;
     this.bloodMoon = active;
-    const edge = this.bloodMoonEdge;
     if (edge) {
       if (typeof edge.setVisible === 'function') edge.setVisible(active);
       if (active && typeof edge.setAlpha === 'function') {
-        edge.setAlpha(0.55 + 0.25 * Math.sin(performance.now() / 420));
+        edge.setAlpha(0.55 + 0.25 * Math.sin(nowPerf / 420));
       }
     }
     if (active) {
@@ -208,6 +223,10 @@ export class DayNightCycle {
   }
 
   _setClockText() {
+    // Saat metni en fazla 5 kez/sn yenilenir; oyun içi dakika bundan yavaştır.
+    const now = performance.now();
+    if (now - this._lastClockAt < 200) return;
+    this._lastClockAt = now;
     const text = `Gün ${Math.max(1, Number(this.dayNumber) || 1)} • ${this.formatClock()}`;
     if (text === this._lastClockText) return;
     this._lastClockText = text;
@@ -285,6 +304,12 @@ export class DayNightCycle {
     // Aynı görüntü için gereksiz yeniden çizimi atla ve ~30 fps'e sınırla.
     const playerScreenX = player ? Math.round(player.x - cam.scrollX) : 0;
     const playerScreenY = player ? Math.round(player.y - cam.scrollY) : 0;
+    const nowPerf = performance.now();
+    // Önce zaman aralığını kontrol et: 180 FPS'te gereksiz anahtar üretme.
+    if (nowPerf - this._lastDrawAt < NIGHT_DRAW_INTERVAL_MS) {
+      this._setClockText();
+      return;
+    }
     const drawKey = [
       Math.round(nightness * 500),
       Math.round(cam.scrollX),
@@ -292,11 +317,9 @@ export class DayNightCycle {
       playerScreenX,
       playerScreenY
     ].join('|');
-    const nowPerf = performance.now();
-    if (
-      drawKey === this._lastDrawKey ||
-      nowPerf - this._lastDrawAt < NIGHT_DRAW_INTERVAL_MS
-    ) {
+    if (drawKey === this._lastDrawKey) {
+      // Görüntü değişmedi: bir sonraki kontrolü 33 ms sonraya taşı.
+      this._lastDrawAt = nowPerf;
       this._setClockText();
       return;
     }

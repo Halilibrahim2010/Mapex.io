@@ -4,7 +4,9 @@
 import { UI_DEPTH } from "../ui/uiDepth.js";
 import { getEnemyDefs } from "../core/ObjectDefs.js";
 
-export const DEBUG_DEPTH = UI_DEPTH + 50;
+// Debug çizimleri (hitbox/karo ızgarası/ışın/AI) dünya katmanında kalır;
+// GUI panellerinin (UI_DEPTH ve üstü) ARKASINDA çizilmelidir.
+export const DEBUG_DEPTH = UI_DEPTH - 50;
 
 const RAY_COUNT = 8;
 const DEFAULT_RAY_RANGE = 260;

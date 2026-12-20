@@ -16,6 +16,7 @@ const { ChatStore } = require('./ChatStore');
 const DebugCommands = require('./DebugCommands');
 const { SessionFactory } = require('../auth/SessionFactory');
 const { AdminStore } = require('./AdminStore');
+const { GuestNameAllocator } = require('./GuestNameAllocator');
 const { AchievementSystem } = require('./AchievementSystem');
 const { pickRespawnPoint } = require('./Respawn');
 const { TradeStore } = require('./TradeStore');
@@ -37,6 +38,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   // Bu sunucu çalışmasında görülen envanter anahtarları: kontrolleri anlatan
   // ilk giriş etkinliği yalnızca ilk bağlantıda gösterilir.
   const knownKeys = new Set();
+  // Misafir adları: seçilmemiş isimler için aktif oyuncular arasında benzersiz
+  // "Oyuncu####" üretilir; bağlantı kopunca numara serbest bırakılır.
+  const guestNames = new GuestNameAllocator();
+  function activePlayerNames() {
+    const all = players.all ? players.all() : {};
+    return Object.values(all || {}).map((p) => p && p.name).filter(Boolean);
+  }
   // Başarım takibi (sunucu yetkili) ve ölüm tekrarını önleyen küme.
   const achievements = new AchievementSystem();
   const deadPlayers = new Set();
@@ -111,12 +119,14 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   }
 
   // Deneyim puanı: seviye atlanırsa istemciye levelUp + oturum güncellemesi.
-  async function grantXp(socketId, reasonKey) {
+  async function grantXp(socketId, reasonKey, amountOverride) {
     const session = socketOf(socketId);
     if (!session || typeof session.addXp !== 'function') return;
     const progression = GameData.progressionDefs() || {};
     const table = progression.xp || {};
-    const amount = Number(table[reasonKey]);
+    const amount = Number.isFinite(Number(amountOverride)) && Number(amountOverride) > 0
+      ? Number(amountOverride)
+      : Number(table[reasonKey]);
     if (!Number.isFinite(amount) || amount <= 0) return;
     const perLevel = Number(progression.xpPerLevel) > 0 ? Number(progression.xpPerLevel) : 100;
     try {
@@ -252,11 +262,19 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   };
 
   // Oyuncu ölümü: envanterin yarısını yere düşür, başarım ilerlemesini sıfırla.
-  function handlePlayerDeath(socketId, player, killerId) {
+  function handlePlayerDeath(socketId, player, killerId, cause) {
     if (!socketId || deadPlayers.has(socketId)) return;
     deadPlayers.add(socketId);
     cancelTradeForExternal(socketId, 'death');
     achievements.recordDeath(socketId, clock);
+    const killer = killerId && killerId !== socketId ? players.get(killerId) : null;
+    const deathCause = killerId && killerId !== socketId
+      ? { kind: 'player', name: (killer && killer.name) || null }
+      : (cause && typeof cause === 'object' && cause.kind ? cause : { kind: 'unknown' });
+    const deathSock = io && io.sockets && io.sockets.sockets && io.sockets.sockets.get
+      ? io.sockets.sockets.get(socketId)
+      : null;
+    if (deathSock) deathSock.emit('playerDied', { cause: deathCause });
     const px = player ? Number(player.x) || 0 : 0;
     const py = player ? Number(player.y) || 0 : 0;
     // Taşıma kipindeki eşya da ölümden nasibini alsın: önce envantere geri
@@ -414,10 +432,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     world.enemySystem.onPlayerHealthChanged = (player) => {
       if (player && player.id) persistPlayerStateNow(player.id, player);
     };
-    world.enemySystem.onPlayerDied = (player) => {
+    world.enemySystem.onPlayerDied = (player, sourceEnemy, cause) => {
       if (!player || !player.id) return;
       persistPlayerStateNow(player.id, player);
-      handlePlayerDeath(player.id, player, null);
+      const deathCause = cause || (sourceEnemy
+        ? { kind: 'enemy', name: sourceEnemy.name || null }
+        : null);
+      handlePlayerDeath(player.id, player, null, deathCause);
     };
     world.enemySystem.onEnemyKilled = (enemy, byId) => {
       if (!enemy || !byId) return;
@@ -442,6 +463,31 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
           void persistWorldNow();
         }
       }
+    };
+  }
+
+  // Vahşi hayat: avlanan hayvanın ganimeti yere serilir, XP ve başarım
+  // ilerlemesi verilir; saldırgan hayvanların hasarı düşman hasarıyla aynı hattan akar.
+  if (world && world.animalSystem) {
+    world.animalSystem.onKill = (animal, byId) => {
+      if (!animal || !byId) return;
+      const def = GameData.animalDef(animal.name) || {};
+      achievements.recordKillAnimal(byId, { name: animal.name }, clock);
+      void grantXp(byId, 'killAnimal', Number(def.xp) || 0);
+      const loot = Array.isArray(def.loot) ? def.loot : [];
+      if (loot.length && typeof store.dropLoot === 'function') {
+        const drops = store.dropLoot(Number(animal.x) || 0, Number(animal.y) || 0, loot);
+        if (drops.length) {
+          if (io && typeof io.emit === 'function') io.emit('dropsSpawned', { drops });
+          void persistWorldNow();
+        }
+      }
+    };
+    world.animalSystem.onAttackPlayer = (player, damage, now, animal) => {
+      if (!world.enemySystem || !player) return;
+      // Zırh iksiri ve ölüm kontrolü dahil: hasar hattı düşmanlarla birebir aynı.
+      const cause = animal ? { kind: 'animal', name: animal.name || null } : null;
+      world.enemySystem.damagePlayer(io, player, damage, null, now, cause);
     };
   }
 
@@ -497,7 +543,10 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       io.emit('playerHealthUpdate', {
         id: targetId,
         health: target.health,
-        maxHealth
+        maxHealth,
+        cause: target.health <= 0
+          ? { kind: 'player', name: attacker.name || null }
+          : undefined
       });
     }
     persistPlayerStateNow(targetId, target);
@@ -511,7 +560,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       }
     }
     if (target.health <= 0) {
-      handlePlayerDeath(targetId, target, socketId);
+      handlePlayerDeath(targetId, target, socketId, { kind: 'player', name: attacker.name || null });
     }
     return true;
   }
@@ -565,7 +614,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     socket.broadcast.emit('playerJoined', players.get(socket.id));
 
     socket.on('hello', (data) => {
-      const player = players.setName(socket.id, data) || players.get(socket.id);
+      let player = players.setName(socket.id, data) || players.get(socket.id);
       players.setChar(socket.id, data && data.char);
 
       // Oturum bir bağlantıda BİR KEZ çözülür. Aynı soket tekrar hello
@@ -595,6 +644,18 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       });
       return resolved.then((session) => {
         sessionOf.set(socket.id, session);
+        // Seçilmemiş isimle giren misafire benzersiz Oyuncu#### verilir.
+        if (session.isGuest && guestNames.isUnnamed(player && player.name)) {
+          const assigned = guestNames.allocate(
+            socket.id,
+            activePlayerNames().filter((name) => name !== (player && player.name))
+          );
+          if (assigned) {
+            const renamed = players.setName(socket.id, { name: assigned });
+            if (renamed) player = renamed;
+            session.displayName = assigned;
+          }
+        }
         const storageKey = storageKeyOf(socket);
         const joinedPlayer = players.get(socket.id);
         if (joinedPlayer && typeof session.snapshot === 'function') {
@@ -649,9 +710,20 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     });
 
     socket.on('setName', (data) => {
-      const player = players.setName(socket.id, data);
+      let payload = data;
+      if (guestNames.nameOf(socket.id)) {
+        const requested = typeof data === 'string' ? data : (data && data.name);
+        if (guestNames.isUnnamed(requested)) {
+          payload = { ...(data && typeof data === 'object' ? data : {}), name: guestNames.nameOf(socket.id) };
+        } else {
+          guestNames.release(socket.id);
+        }
+      }
+      const player = players.setName(socket.id, payload);
       if (!player) return;
-      players.setChar(socket.id, data && data.char);
+      players.setChar(socket.id, payload && payload.char);
+      const session = sessionOf.get(socket.id);
+      if (session && session.isGuest) session.displayName = player.name;
       socket.broadcast.emit('playerNameSet', { id: socket.id, name: player.name, char: player.char });
       emitAdminState(socket, player);
     });
@@ -683,21 +755,39 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       players.setViewport(socket.id, data);
     });
 
+    // Vuruş sonrası elde tutulan silahın dayanıklılığını düşür (düşman ve av
+    // aynı kuralı kullanır; körelen silah vuramaz hâle gelir).
+    function wearHeldTool(socketId) {
+      const player = players.get(socketId);
+      if (!player || !player.heldItem) return;
+      const def = GameData.def(player.heldItem);
+      if (!def || !def.weapon || !def.durability) return;
+      if (!store.hasUsableTool(socketId, player.heldItem)) return;
+      const worn = store.wearTool(socketId, player.heldItem, 1);
+      if (!worn || !worn.snapshot) return;
+      socket.emit('inventoryState', worn.snapshot);
+      void persistInventory(socketId, worn.snapshot);
+      refreshHeldToolState(socketId, player);
+    }
+
     // Oyuncunun düşmana vurma isteği: mesafe/bekleme sunucuda doğrulanır.
     socket.on('playerAttack', (data) => {
       const player = players.get(socket.id);
       if (player) refreshHeldToolState(socket.id, player);
       const hit = world.playerAttack(io, players, socket.id, data);
-      if (!hit || !player || !player.heldItem) return;
-      const def = GameData.def(player.heldItem);
-      if (def && def.weapon && def.durability && store.hasUsableTool(socket.id, player.heldItem)) {
-        const worn = store.wearTool(socket.id, player.heldItem, 1);
-        if (worn && worn.snapshot) {
-          socket.emit('inventoryState', worn.snapshot);
-          void persistInventory(socket.id, worn.snapshot);
-          refreshHeldToolState(socket.id, player);
-        }
-      }
+      if (!hit) return;
+      wearHeldTool(socket.id);
+    });
+
+    // Av vuruşu: hayvana giden hasar ve mesafe sunucuda doğrulanır;
+    // ganimet/XP/başarım AnimalSystem.onKill kancasında verilir.
+    socket.on('animalAttack', (data) => {
+      const player = players.get(socket.id);
+      if (player) refreshHeldToolState(socket.id, player);
+      const hit = world.playerAttackAnimal(players, socket.id, data);
+      if (!hit) return;
+      socket.emit('animalHit', hit);
+      wearHeldTool(socket.id);
     });
 
     // Oyuncuya yumruk (PvP): hedef ölürse envanteri yarısı yere düşer.
@@ -716,7 +806,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       });
       if (player.health <= 0) {
         persistPlayerStateNow(socket.id, player);
-        handlePlayerDeath(socket.id, player, null);
+        handlePlayerDeath(socket.id, player, null, data.cause);
         return;
       }
       const wasDead = deadPlayers.has(socket.id);
@@ -733,7 +823,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (!player) return;
       if (data && Number.isFinite(Number(data.x))) player.x = Number(data.x);
       if (data && Number.isFinite(Number(data.y))) player.y = Number(data.y);
-      handlePlayerDeath(socket.id, player, null);
+      handlePlayerDeath(socket.id, player, null, data && data.cause);
     });
 
     // İstemci yerel olarak kaldırılan nesneyi bildirir (kesme tamamlanmadan
@@ -1484,6 +1574,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       lastConsumeAt.delete(socket.id);
       lastFishAt.delete(socket.id);
       sessionOf.delete(socket.id);
+      guestNames.release(socket.id);
       achievements.unregister(socket.id);
       deadPlayers.delete(socket.id);
       io.emit('playerLeft', socket.id);

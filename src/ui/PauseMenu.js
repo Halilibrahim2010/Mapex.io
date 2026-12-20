@@ -1,6 +1,7 @@
 // ESC pause menu, extracted from MainScene.
 // callbacks: { onOpenInventory, onClose }
 import { UI_DEPTH } from './uiDepth.js';
+import { attachPressFeedback } from './ButtonFeedback.js';
 
 export class PauseMenu {
   constructor(scene, callbacks = {}) {
@@ -137,6 +138,7 @@ export class PauseMenu {
       bg.on('pointerup', () => {
         if (self.open) it.action();
       });
+      attachPressFeedback(self.scene, bg, { partners: [label] });
     });
   }
 }

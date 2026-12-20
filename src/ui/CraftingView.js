@@ -25,6 +25,7 @@ export class CraftingView {
     this.slotCells = [];
     this.recipeRows = [];
     this.recipePage = 0;
+    this.recipeScroll = 0;
     this.recipeNav = null;
     this.searchText = '';
     this.searchFocused = false;
@@ -64,6 +65,7 @@ export class CraftingView {
     this.slots = [null, null, null, null];
     this.selectedRecipeId = null;
     this.recipePage = 0;
+    this.recipeScroll = 0;
     this.searchText = '';
     this.searchFocused = false;
     try {
@@ -192,6 +194,10 @@ export class CraftingView {
     const maxRows = Math.max(1, Math.floor((upperH - listTopGap - 8) / rowH));
     const pageCount = Math.max(1, Math.ceil(this.recipeList.length / maxRows));
     this.recipePage = Math.max(0, Math.min(pageCount - 1, this.recipePage || 0));
+    this.recipeScroll = Math.max(
+      0,
+      Math.min(Math.max(0, this.recipeList.length - maxRows), this.recipeScroll || 0)
+    );
     this.recipePageMaxRows = maxRows;
 
     // Tarif arama kutusu: başlığın ("Tarifler") HEMEN SAĞINDA, sayfa
@@ -265,15 +271,14 @@ export class CraftingView {
     next.on('pointerdown', () => this._changeRecipePage(1));
     this._recipeNav = { prev, next, pageText, pageCount, maxRows };
 
-    // Fare tekerleği ile de sayfa değiştirilebilir.
+    // Fare tekerleği listeyi tek satır kaydırır (dört satırlık sayfa atlamaz).
     this._onWheel = (pointer, gameObjects, deltaX, deltaY) => {
-      if (!this.open) return;
+      if (!this.open || !(Number(deltaY) !== 0)) return;
       if (pointer && pointer.x !== undefined) {
-        const cam = this.scene.cameras.main;
         const insideX = pointer.x >= cx - panelW / 2 && pointer.x <= cx + panelW / 2;
         const top = panelTop;
         const insideY = pointer.y >= top && pointer.y <= top + upperH;
-        if (insideX && insideY) this._changeRecipePage(deltaY > 0 ? 1 : -1);
+        if (insideX && insideY) this._scrollRecipeRows(deltaY > 0 ? 1 : -1);
       }
     };
     this.scene.input.on('wheel', this._onWheel);
@@ -334,6 +339,7 @@ export class CraftingView {
   setSearchText(text) {
     this.searchText = String(text === undefined || text === null ? '' : text).slice(0, 40);
     this.recipePage = 0;
+    this.recipeScroll = 0;
     this._updateSearchDisplay();
     if (this.open && this._recipeLayout) this._renderRecipeRows();
   }
@@ -368,9 +374,29 @@ export class CraftingView {
   _changeRecipePage(step) {
     const nav = this._recipeNav;
     if (!nav || nav.pageCount <= 1) return;
-    const nextPage = Math.max(0, Math.min(nav.pageCount - 1, this.recipePage + step));
-    if (nextPage === this.recipePage) return;
+    const maxRows = nav.maxRows;
+    const filtered = this._filteredRecipes();
+    const maxScroll = Math.max(0, filtered.length - maxRows);
+    const currentPage = Math.floor((this.recipeScroll || 0) / maxRows);
+    const nextPage = Math.max(0, Math.min(nav.pageCount - 1, currentPage + step));
+    const nextScroll = Math.min(maxScroll, nextPage * maxRows);
+    if (nextScroll === this.recipeScroll) return;
     this.recipePage = nextPage;
+    this.recipeScroll = nextScroll;
+    this._renderRecipeRows();
+  }
+
+  // Tekerlek ile satır satır kaydırma: görünür pencere 4 satır kalır.
+  _scrollRecipeRows(step) {
+    const nav = this._recipeNav;
+    if (!nav) return;
+    const maxRows = nav.maxRows;
+    const filtered = this._filteredRecipes();
+    const maxScroll = Math.max(0, filtered.length - maxRows);
+    const nextScroll = Math.max(0, Math.min(maxScroll, (this.recipeScroll || 0) + (Number(step) || 0)));
+    if (nextScroll === (this.recipeScroll || 0)) return;
+    this.recipeScroll = nextScroll;
+    this.recipePage = Math.max(0, Math.floor(nextScroll / maxRows));
     this._renderRecipeRows();
   }
 
@@ -407,15 +433,18 @@ export class CraftingView {
     const maxRows = this._recipeNav ? this._recipeNav.maxRows : 4;
     const filtered = this._filteredRecipes();
     const pageCount = Math.max(1, Math.ceil(filtered.length / maxRows));
-    this.recipePage = Math.max(0, Math.min(pageCount - 1, this.recipePage || 0));
+    const maxScroll = Math.max(0, filtered.length - maxRows);
+    this.recipeScroll = Math.max(0, Math.min(maxScroll, this.recipeScroll || 0));
+    this.recipePage = Math.max(0, Math.min(pageCount - 1, Math.floor(this.recipeScroll / maxRows)));
     if (this._recipeNav) {
       this._recipeNav.pageCount = pageCount;
+      this._recipeNav.maxScroll = maxScroll;
       this._recipeNav.pageText.setText(`${this.recipePage + 1}/${pageCount}`);
-      this._recipeNav.prev.setAlpha(this.recipePage > 0 ? 1 : 0.3);
-      this._recipeNav.next.setAlpha(this.recipePage < pageCount - 1 ? 1 : 0.3);
+      this._recipeNav.prev.setAlpha(this.recipeScroll > 0 ? 1 : 0.3);
+      this._recipeNav.next.setAlpha(this.recipeScroll < maxScroll ? 1 : 0.3);
     }
 
-    const start = this.recipePage * maxRows;
+    const start = this.recipeScroll;
     const rows = filtered.slice(start, start + maxRows);
     if (!rows.length) {
       const empty = this.scene.add
@@ -789,6 +818,7 @@ export class CraftingView {
     this.recipeRows = [];
     this._recipeRowObjects = [];
     this._recipeNav = null;
+    this.recipeScroll = 0;
     if (this._onWheel) {
       this.scene.input.off('wheel', this._onWheel);
       this._onWheel = null;

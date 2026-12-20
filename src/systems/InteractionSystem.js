@@ -14,6 +14,7 @@ export class InteractionSystem {
     this.hoverText = null;
     this.hoverRecord = null;
     this.hoverSource = null;
+    this._hoverAccum = 0;
   }
 
   // Tek hover metni: toplanabilir nesne veya yerdeki eşya (aynı görsel dil).
@@ -80,7 +81,14 @@ export class InteractionSystem {
   // --- Hover metni (yakındaki eşyanın adı) ---
 
   // Etkileşimli en yakın öğe: yerdeki eşya mı yoksa dünyadaki nesne mi?
-  updateHover(drops) {
+  updateHover(drops, deltaMs) {
+    // Yakınlık/hover taraması her karede gerekmez; ~10 Hz yeterli ve
+    // envanter/katman taramalarını büyük ölçüde azaltır.
+    if (deltaMs !== undefined) {
+      this._hoverAccum += Math.max(0, Number(deltaMs) || 0);
+      if (this._hoverAccum < 90) return;
+      this._hoverAccum = 0;
+    }
     const staged = drops ? drops.stagedNearest() : null;
     if (staged) {
       this.showHover('drop', staged.record, staged.label);
@@ -338,12 +346,15 @@ export class InteractionSystem {
       // Dünya → yerel (kutu merkezinde, -angle kadar döndür).
       const lx = dx * cos + dy * sin;
       const ly = -dx * sin + dy * cos;
+      // Uzak kutuları karekökten önce ele: çarpışma taraması her karede döner.
+      if (Math.abs(lx) > hw + PLAYER_RADIUS || Math.abs(ly) > hh + PLAYER_RADIUS) return;
       const closestX = Math.max(-hw, Math.min(lx, hw));
       const closestY = Math.max(-hh, Math.min(ly, hh));
       const ddx = lx - closestX;
       const ddy = ly - closestY;
-      const distance = Math.hypot(ddx, ddy);
-      if (distance >= PLAYER_RADIUS) return;
+      const distanceSq = ddx * ddx + ddy * ddy;
+      if (distanceSq >= PLAYER_RADIUS * PLAYER_RADIUS) return;
+      const distance = Math.sqrt(distanceSq);
 
       let newLx;
       let newLy;
@@ -371,13 +382,20 @@ export class InteractionSystem {
       return;
     }
 
+    // AABB erken eleme: çoğu collider oyuncudan uzaktır.
+    if (
+      feetX < rect.x - PLAYER_RADIUS || feetX > rect.x + rect.w + PLAYER_RADIUS ||
+      feetY < rect.y - PLAYER_RADIUS || feetY > rect.y + rect.h + PLAYER_RADIUS
+    ) return;
+
     const closestX = Math.max(rect.x, Math.min(feetX, rect.x + rect.w));
     const closestY = Math.max(rect.y, Math.min(feetY, rect.y + rect.h));
     const dx = feetX - closestX;
     const dy = feetY - closestY;
-    const distance = Math.hypot(dx, dy);
+    const distanceSq = dx * dx + dy * dy;
 
-    if (distance >= PLAYER_RADIUS) return;
+    if (distanceSq >= PLAYER_RADIUS * PLAYER_RADIUS) return;
+    const distance = Math.sqrt(distanceSq);
 
     if (distance > 0.001) {
       const push = (PLAYER_RADIUS - distance) / distance;
@@ -408,9 +426,10 @@ export class InteractionSystem {
     const feetY = player.y + FEET_OFFSET;
     const dx = feetX - cx;
     const dy = feetY - cy;
-    const distance = Math.hypot(dx, dy);
     const minDistance = (radius || 12) + 13;
-    if (distance >= minDistance) return;
+    const distanceSq = dx * dx + dy * dy;
+    if (distanceSq >= minDistance * minDistance) return;
+    const distance = Math.sqrt(distanceSq);
     const factor = distance > 0.001 ? (minDistance - distance) / distance : 0;
     const nx = distance > 0.001 ? dx * factor : 0;
     const ny = distance > 0.001 ? dy * factor : -minDistance;

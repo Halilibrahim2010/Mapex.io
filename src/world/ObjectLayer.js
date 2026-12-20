@@ -4,6 +4,7 @@
 import { eachChunkInWindow } from '../world/WindowHelper.js';
 import { getObjectDef, getGameData, resolveCollider, resolveGroundOffset } from '../core/ObjectDefs.js';
 import { tileIsDesertAtWorld } from '../core/SharedRules.js';
+import { depthOffsetForScroll, sortedDepth } from './Depth.js';
 
 const SHADOW_DEPTH = 1;
 
@@ -14,11 +15,13 @@ export class ObjectLayer {
     this.terrain = terrain;
     this.removed = removed; // kind → Set(id)
     this.records = new Map(); // id → kayıt (görsel + veri)
+    this._ySorted = new Set(); // y-sort kullanan kayıt id'leri
     this.colliders = new Map(); // id → { x, y, w, h } (sadece obstacle türleri)
     this.lights = new Map(); // id → { x, y, radius, strength } (gece ışığı yayanlar)
     this.stumps = []; // kesilen ağaçlardan kalan gövdeler
     this._lastX = null;
     this._lastY = null;
+    this._lastDepthOffset = null;
     this.types = getGameData().defs;
   }
 
@@ -49,7 +52,7 @@ export class ObjectLayer {
   _build(id, type, data) {
     const def = getObjectDef(type);
     if (!def) return;
-    const { sprite, shadow, groundY } = this._createSprite(def, data);
+    const { sprite, shadow, groundY, ySort, depth } = this._createSprite(def, data);
     const record = {
       id,
       type,
@@ -58,12 +61,15 @@ export class ObjectLayer {
       sprite,
       shadow,
       groundY,
+      ySort: Boolean(ySort && sprite),
+      _lastDepth: depth,
       progress: 0,
       interruptible: def.kind !== 'decor',
       harvestable: def.choppable,
       pickupable: def.pickable
     };
     this.records.set(id, record);
+    if (record.ySort) this._ySorted.add(id);
 
     // Çarpışma kutusu nesnenin AYAK İZİDİR: yere basan noktaya göre
     // ortalanır, genişliği/derinliği box.w/box.h ile verilir.
@@ -98,9 +104,9 @@ export class ObjectLayer {
     }
   }
 
-    _createSprite(def, data) {
+  _createSprite(def, data) {
     const texture = data.texture || def.textures[0];
-    if (!texture) return { sprite: null, shadow: null };
+    if (!texture) return { sprite: null, shadow: null, groundY: 0, ySort: false, depth: 0 };
     const sprite = this.scene.add.image(data.x, data.y, texture);
     const origin = def.sprite.origin;
     sprite.setOrigin(origin === undefined ? 0.5 : origin,
@@ -111,11 +117,12 @@ export class ObjectLayer {
     // Varyant (PNG) başına farklı olabilir — Log1–Log4 gibi.
     const groundOffset = resolveGroundOffset(def, data.texture);
     const groundY = data.y + groundOffset;
+    const ySort = !!(def && def.sprite && Number.isFinite(def.sprite.depth) && def.sprite.depth >= 3000);
     const depth = this._resolveDepth(def, groundY);
     sprite.setDepth(depth);
     const shadow = this._createShadow(def, data.x, groundY);
     if (shadow) shadow.setDepth(SHADOW_DEPTH);
-    return { sprite, shadow, groundY };
+    return { sprite, shadow, groundY, ySort, depth };
   }
 
   _resolveDepth(def, groundY) {
@@ -154,26 +161,24 @@ export class ObjectLayer {
 
   // Y-sort: nesne ayağı kameraya göre derinlik alır (ağaçlar oyuncunun önünde/arkasında).
   _sortDepth(feetY) {
-    return 3000 + Math.round(feetY - this.scene.cameras.main.scrollY);
+    return sortedDepth(feetY, this.scene.cameras.main.scrollY);
   }
 
   refreshDepths() {
-    // Derinlik yalnızca dikey kamera kaydırmasına bağlı: değişmediyse boşuna
-    // tüm nesnelerin depth'ini güncellemeyiz.
+    // Tüm y-sort derinlikleri ortak kova ofsetini kullanır. Kamera aynı 512px
+    // kovasında kaldıkça sıralama değişmez; bu yüzden her karede nesne
+    // depth'lerini yeniden yazmayız, yalnızca kova sınırı geçilince bir kez.
     const scrollY = this.scene.cameras.main.scrollY;
-    if (this._lastDepthScrollY === scrollY) return;
-    this._lastDepthScrollY = scrollY;
-    for (const record of this.records.values()) {
+    const offset = depthOffsetForScroll(scrollY);
+    if (this._lastDepthOffset === offset) return;
+    this._lastDepthOffset = offset;
+    for (const id of this._ySorted) {
+      const record = this.records.get(id);
       if (!record || !record.sprite) continue;
-      const depth = this._resolveDepth(record.def, record.groundY);
+      const depth = 3000 + Math.round(record.groundY) - offset;
       if (record._lastDepth !== depth) {
         record._lastDepth = depth;
         record.sprite.setDepth(depth);
-      }
-      // Gölge her zaman genel gölge katmanında kalmalı; hiçbir gölge başka bir nesneyi kapatmasın.
-      if (record.shadow && record._shadowDepth !== SHADOW_DEPTH) {
-        record._shadowDepth = SHADOW_DEPTH;
-        record.shadow.setDepth(SHADOW_DEPTH);
       }
     }
   }
@@ -227,6 +232,7 @@ export class ObjectLayer {
     if (record.sprite) record.sprite.destroy();
     if (record.shadow) record.shadow.destroy();
     this.records.delete(id);
+    this._ySorted.delete(id);
     this.colliders.delete(id);
     this.lights.delete(id);
   }
@@ -240,8 +246,10 @@ export class ObjectLayer {
       if (stump.shadow) stump.shadow.destroy();
     }
     this.stumps = [];
+    this._ySorted.clear();
     this._lastX = null;
     this._lastY = null;
+    this._lastDepthOffset = null;
   }
 
   get(id) {

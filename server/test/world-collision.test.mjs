@@ -205,6 +205,30 @@ if (edge) {
   check('su kısıtı oyuncuyla aynı (30px ayak ofseti)', !waterMismatch, waterMismatch);
 }
 
+// --- 5b. Su collider'ı kıyıya doğru genişlemiş (oyuncu kenara sürtünemez) ---
+{
+  const margin = Number(worldRules.WATER_COLLISION_MARGIN);
+  check('su collider payı tanımlı ve yarım karodan küçük', margin > 0 && margin <= tileSize / 2, margin);
+  const isTileWater = (tx, ty) => tx === 0 && ty === 0;
+  const point = (x, y) => worldRules.isWaterAtPoint(x, y, tileSize, isTileWater);
+  check('su karosunun kenarına yakın kara noktası su sayılır',
+    point(tileSize - margin + 1, tileSize / 2) === true, tileSize - margin + 1);
+  check('kara karosunun merkezi hâlâ güvenli kara sayılır',
+    point(tileSize * 1.5, tileSize / 2) === false, tileSize * 1.5);
+  check('pay dışındaki kara noktası su sayılmaz',
+    point(tileSize + margin + 1, tileSize / 2) === false, tileSize + margin + 1);
+  // Gerçek dünyada istemci/sunucu su kenarı aynı genişletilmiş kuralı kullanır.
+  let expandedMismatch = null;
+  for (let i = 0; i < 600 && !expandedMismatch; i++) {
+    const wx = Math.round((Math.sin(i * 1.7) * 1400) / 2) * 2;
+    const wy = Math.round((Math.cos(i * 2.3) * 1400) / 2) * 2;
+    if (terrain.isWaterAt(wx, wy) !== server.isWaterAt(wx, wy)) {
+      expandedMismatch = { wx, wy, client: terrain.isWaterAt(wx, wy), server: server.isWaterAt(wx, wy) };
+    }
+  }
+  check('genişletilmiş su colliderı istemci ve sunucuda aynı', !expandedMismatch, expandedMismatch);
+}
+
 // --- 6. Biyom eşdeğerliği (plains / forest / desert) -----------------------
 let biomeMismatch = null;
 const seenBiomes = new Set();

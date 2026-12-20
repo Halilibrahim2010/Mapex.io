@@ -11,12 +11,14 @@ import { PlacedSystem } from '../systems/PlacedSystem.js';
 import { AmbienceSystem } from '../systems/AmbienceSystem.js';
 import { WeatherSystem } from '../systems/WeatherSystem.js';
 import { EnemySystem } from '../systems/EnemySystem.js';
+import { AnimalSystem } from '../systems/AnimalSystem.js';
 import { MenuBackdrop, clockTextToMinutes } from '../systems/MenuBackdrop.js';
 import { NetworkManager } from '../network/NetworkManager.js';
 import { MovementSync } from '../network/MovementSync.js';
 import { GroundLayer, GROUND_KIND } from '../world/GroundLayer.js';
 import { InventoryUi } from '../ui/InventoryUi.js';
 import { ObjectLayer } from '../world/ObjectLayer.js';
+import { sortedDepth } from '../world/Depth.js';
 import { DayNightCycle } from '../world/DayNightCycle.js';
 import { Player } from '../entities/Player.js';
 import { SoundFX } from '../core/SoundFX.js';
@@ -41,7 +43,7 @@ import { TradePanel } from '../ui/TradePanel.js';
 import { Minimap } from '../ui/Minimap.js';
 import { DebugOverlay } from '../debug/DebugOverlay.js';
 import { applySessionState } from '../account/index.js';
-import { hasSeenTutorial, markTutorialSeen } from '../core/TutorialStorage.js';
+import { hasSeenTutorial, markTutorialSeen, hasSeenHint, markHintSeen } from '../core/TutorialStorage.js';
 
 const CURSOR_TIP_OFFSET_X = -6;
 const CURSOR_TIP_OFFSET_Y = -10;
@@ -105,6 +107,7 @@ export class MainScene extends Phaser.Scene {
     this.placed = new PlacedSystem(this);
     this.interactions = new InteractionSystem(this, this.layer);
     this.enemySystem = new EnemySystem(this);
+    this.animals = new AnimalSystem(this);
     this.inventory = new Inventory();
     this.inventoryView = new InventoryView(this);
     this.inventoryView.createHotbar(5);
@@ -444,6 +447,14 @@ export class MainScene extends Phaser.Scene {
       this._attackRemotePlayer(remote);
       return;
     }
+    // Vahşi hayvana tıklandıysa avla: düşmanla aynı menzil/bekleme/enerji kuralları.
+    const animal = this.animals ? this.animals.pickAt(point.x, point.y) : null;
+    if (animal) {
+      if (this.interactions.holdTarget) this.interactions.cancel();
+      this.spawnClickEffect(cursorX, cursorY);
+      this._attackAnimal(animal);
+      return;
+    }
     this.spawnClickEffect(cursorX, cursorY);
     this.interactions.pointerDown(cursorX, cursorY);
     // Rastgele bir yere tıklanınca (kesilecek nesne yoksa) düşmana saldırır
@@ -544,12 +555,34 @@ export class MainScene extends Phaser.Scene {
     return true;
   }
 
+  // Av vuruşu: düşmanla aynı menzil/bekleme/enerji kuralları, istek sunucuya
+  // "animalAttack" olarak gider (hasarı sunucu hesaplar).
+  _attackAnimal(animal) {
+    if (!animal || !this.player) return false;
+    const attack = (getCombatDefs().player || {}).attack || {};
+    const range = Number(attack.range) || 95;
+    const now = this.time.now;
+    this.player.faceToward(animal.x);
+    const distance = Math.hypot(animal.x - this.player.x, animal.y - this.player.y);
+    if (distance > range) return false;
+    if (now - this.lastAttackAt < this._punchCooldownMs()) return false;
+    const cost = this._punchEnergyCost();
+    if (!this.player.canSpendEnergy(cost)) return false;
+    if (!this.player.spendEnergy(cost)) return false;
+    this.lastAttackAt = now;
+    this.player.triggerAttack(attack.animationDurationMs);
+    if (this.network && this.network.sendAttackAnimal) {
+      this.network.sendAttackAnimal(animal.id);
+    }
+    return true;
+  }
+
   // Yerel oyuncunun canı değiştiğinde (sunucu hasarı veya yerel güncelleme):
   // can sıfıra düşerse ölüm ekranını açar.
-  onLocalHealthChanged(health) {
+  onLocalHealthChanged(health, maxHealth, cause) {
     if (!this.isStarted) return;
     if (Number(health) <= 0) {
-      this._triggerDeath();
+      this._triggerDeath(cause);
       return;
     }
     // Sunucu canı yeniden yükselttiyse (örn. debug komutu) ölüm ekranını kapat.
@@ -563,9 +596,10 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  _triggerDeath() {
+  _triggerDeath(cause = null) {
     if (this.dead) return;
     this.dead = true;
+    this.lastDeathCause = cause && typeof cause === 'object' ? cause : { kind: 'unknown' };
     if (this.player) {
       this.player.chopAnim = false;
       if (this.player.playDeath) this.player.playDeath();
@@ -616,7 +650,25 @@ export class MainScene extends Phaser.Scene {
         onRespawn: () => this.respawnPlayer()
       });
     }
-    this.deathScreen.show();
+    this.deathScreen.show(this.lastDeathCause);
+  }
+
+  // Sunucudan ölüm nedeni sonradan gelirse (örn. kendi ölümünü bildiren
+  // istemci) açık ölüm ekranının alt başlığını günceller.
+  onPlayerDied(info) {
+    const cause = info && info.cause;
+    if (!cause) return;
+    this.lastDeathCause = cause;
+    if (this.deathScreen && this.deathScreen.isOpen) this.deathScreen.setCause(cause);
+  }
+
+  // Sunucunun atadığı görünen adı (örn. Oyuncu4685) tüm arayüze yansıtır.
+  applyLocalName(name) {
+    if (!name) return;
+    this.playerName = name;
+    if (this.network) this.network.name = name;
+    if (this.playerNameText) this.playerNameText.setText(name);
+    if (this.chat) this.chat.setPlayerName(name);
   }
 
   // Ölüm ekranındaki "Tekrar Doğma": canı doldur, sunucuya bildir, ekranı kapat.
@@ -960,6 +1012,9 @@ export class MainScene extends Phaser.Scene {
   _updateBuffDisplay() {
     if (!this.hud || !this.hud.setBuffs || !this.player) return;
     const now = this.time && Number.isFinite(this.time.now) ? this.time.now : Date.now();
+    // Süreler saniye cinsinden gösterilir: her karede metin/dizi üretme.
+    if (now - (this._lastBuffUiAt || -Infinity) < 200) return;
+    this._lastBuffUiAt = now;
     const effects = [];
     if (this.player.speedBoostUntil > now) {
       const sec = Math.ceil((this.player.speedBoostUntil - now) / 1000);
@@ -996,6 +1051,7 @@ export class MainScene extends Phaser.Scene {
     if (this.drops) this.drops.applyState([]);
     if (this.placed) this.placed.clear();
     if (this.enemySystem) this.enemySystem.clear();
+    if (this.animals) this.animals.clear();
     if (this.minimap) this.minimap.redraw();
     const defs = getEventsDefs() || {};
     const resetDef = defs.worldReset || {
@@ -1040,7 +1096,7 @@ export class MainScene extends Phaser.Scene {
     applySessionState(state);
     if (this.session) {
       this.session.applyState(state);
-      if (state.displayName) this.playerName = state.displayName;
+      if (state.displayName) this.applyLocalName(state.displayName);
     }
     if (Array.isArray(state.achievements)) {
       this.unlockedAchievements = new Set(state.achievements);
@@ -1134,15 +1190,23 @@ export class MainScene extends Phaser.Scene {
   // Tuş event adları Phaser'da 'keydown-<KeyCodes adı>' biçimindedir.
   _attachAllKeys() {
     this._attached = {};
+    const settings = getSettings();
     for (const [action, handler] of Object.entries(this._keyHandlers)) {
-      const name = getSettings().keys[action];
+      const name = settings.keys[action];
       const eventName = 'keydown-' + name;
       this.input.keyboard.on(eventName, handler);
       this._attached[action] = { eventName, handler };
     }
+    this._boundKeysKey = Object.keys(settings.keys)
+      .map((action) => `${action}:${settings.keys[action]}`).join('|');
   }
 
   _rebindKeys() {
+    const settings = getSettings();
+    const nextKey = Object.keys(settings.keys)
+      .map((action) => `${action}:${settings.keys[action]}`).join('|');
+    // Ses/görüntü ayarı değiştiğinde tuş dinleyicilerini boşuna yeniden bağlama.
+    if (nextKey === this._boundKeysKey) return;
     for (const { eventName, handler } of Object.values(this._attached || {})) {
       this.input.keyboard.removeListener(eventName, handler);
     }
@@ -1496,6 +1560,27 @@ export class MainScene extends Phaser.Scene {
     if (this.enemySystem) this.enemySystem.sync(payload || { enemies: [] });
   }
 
+  // Vahşi hayat karesi (sunucu veya offline moddan).
+  applyAnimalsUpdate(payload) {
+    if (this.animals) this.animals.sync(payload || { animals: [] });
+  }
+
+  // İlk av: tek seferlik pişirme/takas ipucu (localStorage ile kalıcı).
+  onAnimalHit(payload) {
+    if (!payload || !payload.killed) return;
+    if (hasSeenHint('hunt', this.session, this.playerName)) return;
+    markHintSeen('hunt', this.session, this.playerName);
+    const hint = (getEventsDefs() || {}).firstHuntHint;
+    if (!hint || !this.eventBanner) return;
+    this.eventBanner.push({
+      id: hint.id || 'firstHuntHint',
+      kind: hint.kind || 'notice',
+      title: hint.title || '',
+      text: hint.text || '',
+      durationMs: hint.durationMs
+    });
+  }
+
   refreshUi() {
     this.inventoryUi.refresh();
   }
@@ -1539,8 +1624,9 @@ export class MainScene extends Phaser.Scene {
       this.network.socket.tick(delta);
     }
     if (this.enemySystem) this.enemySystem.update(delta);
-    this.interactions.updateHover(this.drops);
-    this.updateClickEffects();
+    if (this.animals) this.animals.update(delta);
+    this.interactions.updateHover(this.drops, delta);
+    this.updateClickEffects(delta);
     this._updateWaterRipples(delta);
     this.ground.updateWater(time);
     this.dayNight.update(delta);
@@ -1552,7 +1638,6 @@ export class MainScene extends Phaser.Scene {
     this.ambience.update(delta);
     if (this.weather) this.weather.update(delta);
     if (this.minimap && this.isStarted) this.minimap.update(delta);
-    if (this.inventoryView.isOpen) this.refreshUi();
     if (this.eventBanner) this.eventBanner.update();
     this._updateChat();
     if (this.deathScreen) this.deathScreen.update(delta);
@@ -1589,13 +1674,16 @@ export class MainScene extends Phaser.Scene {
 
   _updateDepth() {
     const feetDepth = this._sortDepth(this.player.y + 34);
-    this.player.setDepth(feetDepth);
-    if (this.playerNameText) this.playerNameText.setDepth(feetDepth);
+    if (this._lastPlayerDepth !== feetDepth) {
+      this._lastPlayerDepth = feetDepth;
+      this.player.setDepth(feetDepth);
+      if (this.playerNameText) this.playerNameText.setDepth(feetDepth);
+    }
     this.layer.refreshDepths();
   }
 
   _sortDepth(feetY) {
-    return 3000 + Math.round(feetY - this.cameras.main.scrollY);
+    return sortedDepth(feetY, this.cameras.main.scrollY);
   }
 
   closeMenu() {
@@ -1618,9 +1706,10 @@ export class MainScene extends Phaser.Scene {
     this.clickEffects.push({ t: 0, dur: 0.32, g: graphics, wx: worldX, wy: worldY, s: 4.5 });
   }
 
-  updateClickEffects() {
+  updateClickEffects(deltaMs) {
     if (!this.clickEffects.length) return;
-    const dt = 1 / 60;
+    // Gerçek kare süresi: düşük FPS'te de efekt aynı hızda bitsin.
+    const dt = Math.max(0, Math.min(0.1, (Number(deltaMs) || 16.7) / 1000));
     const diagonal = 0.7071;
     for (let i = this.clickEffects.length - 1; i >= 0; i--) {
       const effect = this.clickEffects[i];

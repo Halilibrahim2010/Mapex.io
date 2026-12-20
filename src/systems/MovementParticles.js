@@ -25,12 +25,14 @@ export class MovementParticles {
     this.particles = [];
     this._emitTimer = 0;
     this._mode = null;
+    this._drawn = false;
   }
 
   reset() {
     this.particles.length = 0;
     this._emitTimer = 0;
     this._mode = null;
+    this._drawn = false;
     if (this.graphics && this.graphics.clear) this.graphics.clear();
   }
 
@@ -84,7 +86,10 @@ export class MovementParticles {
   _updateParticles(dt) {
     const g = this.graphics;
     const seconds = dt / 1000;
+    // Boş grafik nesnesini her karede temizlemek gereksiz GPU/komut yüküdür.
+    if (!this.particles.length && !this._drawn) return;
     g.clear();
+    this._drawn = false;
     if (this.player && Number.isFinite(this.player.depth)) {
       g.setDepth(this.player.depth - 1);
     }
@@ -104,5 +109,6 @@ export class MovementParticles {
       g.fillStyle(p.tint, p.alpha * ratio);
       g.fillCircle(Math.round(p.x), Math.round(p.y), p.scale);
     }
+    this._drawn = true;
   }
 }

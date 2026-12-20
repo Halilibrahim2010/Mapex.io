@@ -84,6 +84,57 @@
         }
       },
       {
+        "id": "cooked_meat",
+        "inputs": [
+          {
+            "itemId": "raw_meat",
+            "count": 1
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "cooked_meat",
+          "count": 1
+        }
+      },
+      {
+        "id": "bandage",
+        "inputs": [
+          {
+            "itemId": "hide",
+            "count": 1
+          },
+          {
+            "itemId": "berry",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "bandage",
+          "count": 1
+        }
+      },
+      {
+        "id": "feather_lure",
+        "inputs": [
+          {
+            "itemId": "feather",
+            "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "feather_lure",
+          "count": 1
+        }
+      },
+      {
         "id": "torch",
         "inputs": [
           {
@@ -577,6 +628,68 @@
       "title": "Altın Kazandın!",
       "text": "+{amount} altın (Dükkandan harcayabilirsin)",
       "durationMs": 2400
+    },
+    "firstHuntHint": {
+      "id": "firstHuntHint",
+      "kind": "notice",
+      "text": "Av ettin! Çiğ eti pişir (1 Çiğ Et + 1 Çubuk), deriyi Deri Sargıya, tüyü Tüy Yeme çevir.",
+      "durationMs": 9000
+    },
+    "deathMessages": {
+      "default": [
+        "Karanlık seni yuttu…",
+        "Burası senin sonun oldu…",
+        "Zifiri karanlık seni çağırdı…"
+      ],
+      "enemy": {
+        "Ateş Canavarı": [
+          "Ateş her şeyi yakar…",
+          "Alevler seni kül etti…",
+          "Sıcak seni yenmeye yetti…"
+        ],
+        "Harabe Bekçisi": [
+          "Harabenin bekçileri izin vermedi…",
+          "Eski taşların gölgesinde kaldın…",
+          "Harabe sırrını korudu…"
+        ],
+        "default": [
+          "Ormanın karanlığı seni fethetti…",
+          "Gece avını buldu…",
+          "Canavarlar bu gece doydu…"
+        ]
+      },
+      "animal": {
+        "Boar": [
+          "Yaban domuzunun alanına girdin…",
+          "Dişler senin için keskindi…",
+          "Domuz kendini savundu…"
+        ],
+        "Bull": [
+          "Boğanın önünde durmak cesaretti, yeterli değildi…",
+          "Boynuzlar seni karşıladı…",
+          "Boğa bölgesini korudu…"
+        ],
+        "Rooster": [
+          "Horozun alanına girdin, gagası hesabını sordu…",
+          "Küçük ama azılıydı…",
+          "Horoz sabahı göremedi ama seni de gördü…"
+        ],
+        "default": [
+          "Vahşi doğa seni avladı…",
+          "Hayvanlar bu sefer kazandı…",
+          "Doğanın kanunu acımasız…"
+        ]
+      },
+      "player": [
+        "Bir başka gezgin seni alt etti…",
+        "Kendi türün en tehlikelisiydi…",
+        "Başka bir el sonunu getirdi…"
+      ],
+      "unknown": [
+        "Karanlık seni yuttu…",
+        "Nefesin tükendi…",
+        "Sonun geldi, kimse görmedi…"
+      ]
     }
   },
   "help": {
@@ -623,7 +736,18 @@
           "Takas sırasında eşyalar sunucuda rehin kalır; uzaklaşırsan veya koparsan geri alınır.",
           "Harabeleri bekçiler korur; hasarlı aletlerle girmeyin, sandıklardan nadir ganimet çıkar.",
           "Kanlı ay gecesi ilerledikçe canavar baskısı artar; şafak rahatlatır.",
-          "Büyük göllerde ve deniz kenarında nadir balık tutma şansı daha yüksektir."
+          "Büyük göllerde ve deniz kenarında nadir balık tutma şansı daha yüksektir.",
+          "Harabelerin çevresindeki fıçı ve eski sandıkları kırarak nadir malzeme bulabilirsin."
+        ]
+      },
+      {
+        "heading": "Vahşi Hayat",
+        "lines": [
+          "Geyik, tavşan ve kara tavuk yaklaşanı görünce kaçar; okçuluk değil kovalamaca işi.",
+          "Yaban domuzu saldırgandır: yaklaşanı kovalar, gece daha da cesaretlenir.",
+          "Avladığın hayvan yere Çiğ Et ve Deri/Tüy düşürür; çiğ eti pişir (1 Çiğ Et + 1 Çubuk).",
+          "Deri + çilek = Deri Sargı (can), 2 tüy + çubuk = Tüy Yem (nadir balık şansını artırır).",
+          "Hayvanlar su kıyısına içmeye iner — su başında beklemek iyi bir av pususudur."
         ]
       }
     ]

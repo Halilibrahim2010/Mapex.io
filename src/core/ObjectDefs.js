@@ -102,6 +102,7 @@ let progressionData = null;
 let helpData = null;
 let fishingData = null;
 let shopData = null;
+let wildlifeData = {};
 
 function buildGameData(source) {
   const stats = source.stats || [];
@@ -152,13 +153,14 @@ async function fetchSharedJson(file) {
 export async function ensureGameData() {
   if (gameData) return gameData;
   const fallback = Promise.resolve({});
-  const [objectSource, creatures, economy, gameplay, environment, admin] = await Promise.all([
+  const [objectSource, creatures, economy, gameplay, environment, admin, wildlife] = await Promise.all([
     fetchSharedJson('world.json'),
     fetchSharedJson('creatures.json').catch(() => fallback),
     fetchSharedJson('economy.json').catch(() => fallback),
     fetchSharedJson('gameplay.json').catch(() => fallback),
     fetchSharedJson('environment.json').catch(() => fallback),
-    fetchSharedJson('adminSettings.json').catch(() => ({ admins: [], blocked: [] }))
+    fetchSharedJson('adminSettings.json').catch(() => ({ admins: [], blocked: [] })),
+    fetchSharedJson('wildlife.json').catch(() => fallback)
   ]);
   gameData = buildGameData(objectSource);
   animationsData = (creatures && creatures.animations) || {};
@@ -173,6 +175,7 @@ export async function ensureGameData() {
   helpData = (gameplay && gameplay.help) || {};
   fishingData = (gameplay && gameplay.fishing) || {};
   shopData = (economy && economy.shop) || { items: [] };
+  wildlifeData = wildlife || { global: {}, animals: {} };
   return gameData;
 }
 
@@ -411,6 +414,32 @@ export function getEnemiesGlobal() {
 
 export function getEnemyDefs() {
   return getEnemiesDefs().enemies || {};
+}
+
+// Vahşi hayat tanımları (shared/wildlife.json). Tür listesi, davranış ve
+// spritesheet sayfaları burada; kod içine tür adı/sayfa yolu yazılmaz.
+export function getWildlifeDefs() {
+  return wildlifeData.animals || {};
+}
+
+export function getWildlifeGlobal() {
+  return wildlifeData.global || {};
+}
+
+// PreloadScene'in spritesheet olarak yükleyeceği sayfalar: anahtar = dosya yolu.
+export function wildlifeSpriteList() {
+  const list = [];
+  const seen = new Set();
+  for (const def of Object.values(getWildlifeDefs())) {
+    const frameWidth = Number(def.frame && def.frame.width) || 32;
+    const frameHeight = Number(def.frame && def.frame.height) || 32;
+    for (const [file, sprite] of Object.entries(def.sprites || {})) {
+      if (!file || seen.has(file)) continue;
+      seen.add(file);
+      list.push({ key: file, file, frameWidth, frameHeight, frames: Number(sprite.frames) || 1 });
+    }
+  }
+  return list;
 }
 
 export function getGameData() {

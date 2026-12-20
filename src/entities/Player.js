@@ -81,7 +81,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
   }
 
-  setHealth(current, max = this.maxHealth) {
+  setHealth(current, max = this.maxHealth, cause = null) {
     this.maxHealth = max > 0 ? max : 100;
     this.health = Math.max(0, Math.min(this.maxHealth, current));
     if (this.scene && this.scene.hud) {
@@ -91,7 +91,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       this.scene.network.sendHealth(this.health, this.maxHealth);
     }
     if (this.scene && this.scene.onLocalHealthChanged) {
-      this.scene.onLocalHealthChanged(this.health, this.maxHealth);
+      this.scene.onLocalHealthChanged(this.health, this.maxHealth, cause);
     }
   }
 

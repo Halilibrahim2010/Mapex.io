@@ -107,8 +107,20 @@ class WorldCollision {
   }
 
   isWaterAt(worldX, worldY) {
-    const tx = Math.floor(worldX / this.tileSize);
-    const ty = Math.floor(worldY / this.tileSize);
+    const x = Number(worldX);
+    const y = Number(worldY);
+    if (typeof Rules.isWaterAtPoint === 'function') {
+      const isTileWater = (tx, ty) => {
+        const chunkX = Math.floor(tx / this.chunkSize);
+        const chunkY = Math.floor(ty / this.chunkSize);
+        return (
+          this.waterDepthAt(chunkX, chunkY, tx - chunkX * this.chunkSize, ty - chunkY * this.chunkSize) >= 0
+        );
+      };
+      return Rules.isWaterAtPoint(x, y, this.tileSize, isTileWater);
+    }
+    const tx = Math.floor(x / this.tileSize);
+    const ty = Math.floor(y / this.tileSize);
     const chunkX = Math.floor(tx / this.chunkSize);
     const chunkY = Math.floor(ty / this.chunkSize);
     return (

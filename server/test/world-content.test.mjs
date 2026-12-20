@@ -70,21 +70,22 @@ const server = new WorldCollision();
   check('haritada küçük göl kademesi bulunuyor', kinds.has('lake'), [...kinds]);
   check('haritada büyük göl kademesi bulunuyor', kinds.has('large'), [...kinds]);
   check('haritada deniz kademesi bulunuyor', kinds.has('sea'), [...kinds]);
-  check('büyük su gövdeleri nadir (küçük göller kadar sık değil)', (() => {
-    let small = 0;
-    let large = 0;
-    for (let cy = -32; cy <= 32; cy++) {
-      for (let cx = -32; cx <= 32; cx++) {
-        const info = Rules.waterInfoAt(
-          Rules.lakesAt(chunkSize, objectSource.terrain.lake, cx, cy),
-          chunkSize / 2, chunkSize / 2
-        );
-        if (info.kind === 'lake') small++;
-        if (info.kind === 'large' || info.kind === 'sea') large++;
-      }
-    }
-    return large > 0 && large < small * 3;
-  })(), 'kısmi');
+  check('su gövdesi oranı hedefe yakın (~10 küçük : 3 büyük : 1 deniz)', (() => {
+    // Küçük göl: chunk başına olasılık; büyük göl/deniz: bölge başına olasılık
+    // (regionChunks x regionChunks chunk'lık alan). Chunk² başına beklenen sayı:
+    const lake = objectSource.terrain.lake;
+    const smallPerChunk = Number(lake.chance) || 0;
+    const largePerChunk = (Number(lake.large?.chance) || 0) /
+      (Math.max(1, Number(lake.large?.regionChunks) || 6) ** 2);
+    const seaPerChunk = (Number(lake.sea?.chance) || 0) /
+      (Math.max(1, Number(lake.sea?.regionChunks) || 10) ** 2);
+    const smallRatio = smallPerChunk / seaPerChunk;
+    const largeRatio = largePerChunk / seaPerChunk;
+    check('küçük göller korunuyor (olasılık > 0)', smallPerChunk > 0, smallPerChunk);
+    return smallRatio >= 8 && smallRatio <= 12
+      && largeRatio >= 2.2 && largeRatio <= 3.8
+      && smallPerChunk > largePerChunk && largePerChunk > seaPerChunk;
+  })());
 }
 
 // --- 2. Balıkçılık kademe çarpanları -----------------------------------------
@@ -118,7 +119,7 @@ const server = new WorldCollision();
   for (const { cx, cy } of ruinChunks) {
     const clientObjects = clientGen.generateObjects(cx, cy);
     const serverObjects = server.generateObjects(cx, cy);
-    const flatten = (objects) => ['ruin_house', 'ruin_tent', 'ruin_cache']
+    const flatten = (objects) => ['ruin_house', 'ruin_tent', 'ruin_cache', 'ruin_barrel', 'ruin_chest']
       .flatMap((type) => (objects[type] || []).map((entry) => `${type}@${Math.round(entry.x)},${Math.round(entry.y)}`))
       .sort()
       .join('|');
@@ -133,6 +134,27 @@ const server = new WorldCollision();
     return Boolean((objects.ruin_house || []).length || (objects.ruin_tent || []).length);
   });
   check('her harabe noktasında en az bir yapı var', hasBuildings);
+  const containers = ruinChunks.map(({ cx, cy }) => server.generateObjects(cx, cy));
+  check('her harabede sandık var',
+    containers.every((objects) => (objects.ruin_chest || []).length >= 1),
+    containers.map((objects) => (objects.ruin_chest || []).length));
+  check('harabelerin çevresinde fıçılar var',
+    containers.every((objects) => (objects.ruin_barrel || []).length >= 1)
+      && containers.some((objects) => (objects.ruin_barrel || []).length >= 2),
+    containers.map((objects) => (objects.ruin_barrel || []).length));
+  const chestDef = objectSource.objects.ruin_chest;
+  const barrelDef = objectSource.objects.ruin_barrel;
+  check('harabe sandığı/fıçısı kırılabilir kap (hold + ganimet)',
+    chestDef && barrelDef
+      && chestDef.interaction === 'hold' && barrelDef.interaction === 'hold'
+      && (chestDef.loot || []).length >= 5 && (barrelDef.loot || []).length >= 3
+      && [...chestDef.loot, ...barrelDef.loot].every((entry) => objectSource.objects[entry.itemId]),
+    { chest: (chestDef && chestDef.loot || []).length, barrel: (barrelDef && barrelDef.loot || []).length });
+  check('sandık ganimeti arasında güzel/nadir eşyalar var',
+    ['hero_brew', 'red_essence', 'stone_skin', 'speed_tonic', 'stone_sword']
+      .some((itemId) => (chestDef.loot || []).some((entry) => entry.itemId === itemId && Number(entry.chance) > 0
+        && Number(entry.chance) < 1)),
+    (chestDef.loot || []).map((entry) => entry.itemId));
   const nearSite = server.ruinsNear(ruinChunks[0].site.x, ruinChunks[0].site.y, 2);
   check('ruinsNear yakındaki harabeyi bulur',
     nearSite.some((site) => site.id === ruinChunks[0].site.id), nearSite.map((s) => s.id));
@@ -178,23 +200,73 @@ const server = new WorldCollision();
   // döngüsü onu asla havuzdan üretmez (yalnızca harabe bekçisi olarak doğar).
   check('bekçiler doğal doğum havuzunda değil', !naturalNames.has(guardianName), [...naturalNames]);
 
-  // Uzaklaşınca dağılırlar.
+  // Uzaklaşınca hemen yok olmazlar: harabede nöbette kalırlar. Yapay zekâları
+  // yuvasına bağlıdır, oyuncuyu takip ederken bile harabeden uzaklaşamazlar.
+  const spawnCfg = GameData.enemyDef(guardianName).spawn || {};
+  const tetherRadius = Number(spawnCfg.guardianLeashRadius) || 360;
+  const persistMs = Number(spawnCfg.guardianPersistMs) || 600000;
+  check('bekçi yuva bağlama ve kalıcılık ayarları tanımlı',
+    tetherRadius > 0 && persistMs >= 60000, { tetherRadius, persistMs });
+  const initialGuardians = Array.from(system.enemies.values()).filter((enemy) => enemy.ruinId === site.id);
+  // Oyuncu harabeden 520px uzağa gider (hâlâ görüş alanı dışı değil, takip sınırı
+  // içinde). Bekçiler kovalamıyor bile: hemen silinmemeli, yuvada kalmalı.
+  near.p1.x = site.x + 520;
+  near.p1.y = site.y;
+  let t = 3000;
+  for (let i = 0; i < 240; i++) {
+    t += 16;
+    system.update(ioStub, clock, players, 16, t, {});
+  }
+  const stayed = Array.from(system.enemies.values()).filter((enemy) => enemy.ruinId === site.id);
+  check('oyuncu uzaklaşınca bekçiler hemen silinmez', stayed.length === initialGuardians.length,
+    { once: initialGuardians.length, now: stayed.length });
+  check('bekçiler harabeden tether yarıçapından fazla uzaklaşmaz',
+    stayed.every((enemy) => Math.hypot(enemy.x - site.x, enemy.y - site.y) <= tetherRadius + 40),
+    stayed.map((enemy) => Math.round(Math.hypot(enemy.x - site.x, enemy.y - site.y))));
+  // Oyuncu takip menziline girince (430px) kovalarlar ama tether sınırını aşamazlar.
+  near.p1.x = site.x + 460;
+  near.p1.y = site.y;
+  let maxFromHome = 0;
+  for (let i = 0; i < 360; i++) {
+    t += 16;
+    system.update(ioStub, clock, players, 16, t, {});
+    for (const enemy of system.enemies.values()) {
+      if (enemy.ruinId !== site.id) continue;
+      maxFromHome = Math.max(maxFromHome, Math.hypot(enemy.x - site.x, enemy.y - site.y));
+    }
+  }
+  check('kovalarken bile harabeden tether yarıçapını aşmaz',
+    maxFromHome <= tetherRadius + 30 && maxFromHome > 100,
+    { tetherRadius, maxFromHome: Math.round(maxFromHome) });
+
+  // Oyuncu çok daha uzağa gidince de (harabe tarama alanı dışına) hemen silinmez.
   near.p1.x = site.x + 4000;
   near.p1.y = site.y + 4000;
-  system.update(ioStub, clock, players, 16, 2000, {});
-  check('oyuncu uzaklaşınca bekçiler dağılır',
+  system.update(ioStub, clock, players, 16, t + 16, {});
+  check('oyuncu harita dışına çıkınca da bekçiler bir süre kalır',
+    Array.from(system.enemies.values()).filter((enemy) => enemy.ruinId === site.id).length === stayed.length);
+
+  // Uzun süre (kalıcılık süresi) kimse yaklaşmazsa harabenin bekçileri temizlenir.
+  for (const enemy of Array.from(system.enemies.values())) {
+    if (enemy.ruinId === site.id) system.enemies.delete(enemy.id);
+  }
+  system.ruinState.set(site.id, { nextAt: 9e15, hadAlive: true, lastNearAt: t });
+  system.ruinSiteCache.clear();
+  system.update(ioStub, clock, players, 16, t + persistMs + 1, {});
+  check('uzun süre uzak kalınan harabenin bekçileri temizlenir',
     !Array.from(system.enemies.values()).some((enemy) => enemy.ruinId === site.id));
 
-  // Bekçiler öldürülünce aynı harabede kısa süre yeniden doğmaz.
+  // Yaklaşınca yeniden doğarlar; öldürülünce kısa süre yeniden doğmaz.
   near.p1.x = site.x + 90;
   near.p1.y = site.y + 60;
-  system.update(ioStub, clock, players, 16, 3000, {});
+  system.ruinState.delete(site.id);
+  system.update(ioStub, clock, players, 16, t + persistMs + 100, {});
   const respawned = Array.from(system.enemies.values()).filter((enemy) => enemy.ruinId === site.id);
   check('geri yaklaşınca bekçiler yeniden doğar', respawned.length === 2, respawned.length);
   for (const enemy of respawned) system.enemies.delete(enemy.id);
-  system.ruinState.set(site.id, { nextAt: 9e15, hadAlive: true });
+  system.ruinState.set(site.id, { nextAt: 9e15, hadAlive: true, lastNearAt: t + persistMs + 100 });
   system.ruinSiteCache.clear();
-  system.update(ioStub, clock, players, 16, 4000, {});
+  system.update(ioStub, clock, players, 16, t + persistMs + 200, {});
   check('öldürülen bekçiler bekleme süresi boyunca doğmaz',
     !Array.from(system.enemies.values()).some((enemy) => enemy.ruinId === site.id));
 }
@@ -272,6 +344,124 @@ const server = new WorldCollision();
   check('taş balta üretimi tam dayanıklılıkla çıkar',
     axeSlot && axeSlot.durability === GameData.durabilityOf('stone_axe').max, axeSlot);
   check('alet yığını tek adet taşır', GameData.stackLimit('stone_axe') === 1, GameData.stackLimit('stone_axe'));
+}
+
+
+// --- 7. Su gövdeleri: ayrık gövde, artırılmış aralık, düzensiz şekil ---------
+{
+  const lake = objectSource.terrain.lake;
+  check('su gövdeleri arasında boşluk ayarı var ve deniz olasılığı azaltıldı',
+    Number(lake.spacing) >= 4 && Number(lake.sea?.chance) < 0.7,
+    { spacing: lake.spacing, seaChance: lake.sea?.chance });
+  check('su şekli harmonik salınım ayarlarını taşır',
+    Number(lake.shape?.wobble) > 0
+      && Array.isArray(lake.shape?.frequencies) && lake.shape.frequencies.length === 4
+      && Array.isArray(lake.shape?.weights) && lake.shape.weights.length === 4,
+    lake.shape);
+
+  // Komşu gövde çiftleri (küçük/büyük/deniz) en dış yarıçapları + boşluk
+  // kadar ayrık kalmalı; hiçbir yerde birleşme/üst üste binme olmamalı.
+  const spacing = Number(lake.spacing) || 0;
+  const outer = (circle) => circle.r * (1 + (Number(circle.wobble) || 0));
+  let conflict = null;
+  for (let cy = -12; cy <= 12 && !conflict; cy++) {
+    for (let cx = -12; cx <= 12 && !conflict; cx++) {
+      const bodies = Rules.lakesAt(chunkSize, lake, cx, cy);
+      for (let i = 0; i < bodies.length && !conflict; i++) {
+        for (let j = i + 1; j < bodies.length && !conflict; j++) {
+          for (const ca of bodies[i].circles || []) {
+            for (const cb of bodies[j].circles || []) {
+              const reach = outer(ca) + outer(cb) + spacing;
+              const dx = ca.cx - cb.cx;
+              const dy = ca.cy - cb.cy;
+              if (dx * dx + dy * dy < reach * reach) {
+                conflict = { cx, cy, a: bodies[i].kind, b: bodies[j].kind };
+                break;
+              }
+            }
+            if (conflict) break;
+          }
+        }
+      }
+    }
+  }
+  check('komşu su gövdeleri birleşmez ve aralıkları korunur', !conflict, conflict);
+
+  // Şekil düzensizliği: aynı dairenin sınır yarıçapı yöne göre değişmeli.
+  const shape = lake.shape;
+  const circle = {
+    cx: 0, cy: 0, r: 10,
+    wobble: shape.wobble,
+    frequencies: shape.frequencies,
+    weights: shape.weights,
+    phases: [0.2, 1.1, 2.4, 3.7]
+  };
+  const synthetic = [{ kind: 'lake', circles: [circle] }];
+  let minR = Infinity;
+  let maxR = 0;
+  for (let i = 0; i < 24; i++) {
+    const angle = (i / 24) * Math.PI * 2;
+    let edge = 0;
+    for (let r = 4; r <= 15; r += 0.05) {
+      const col = Math.cos(angle) * r;
+      const row = Math.sin(angle) * r;
+      if (Rules.waterInfoAt(synthetic, col, row).depth >= 0) edge = r;
+      else break;
+    }
+    minR = Math.min(minR, edge);
+    maxR = Math.max(maxR, edge);
+  }
+  check('su kenarı dairesel değil, yöne göre girintili/çıkıntılı',
+    maxR - minR > 1.5 && maxR <= 10 * (1 + shape.wobble) + 0.11,
+    { minR, maxR });
+  const sampleBodies = Rules.lakesAt(chunkSize, lake, 0, 0);
+  const shapedCircles = sampleBodies.flatMap((body) => body.circles || []);
+  check('üretilen su gövdeleri faz/şekil bilgisini taşır',
+    shapedCircles.length > 0 && shapedCircles.every((c) => Number(c.wobble) > 0 && Array.isArray(c.phases)),
+    shapedCircles.length);
+}
+
+// --- 8. Nesneler: suya taşmaz, birbirine binmez (kaya/ağaç/harabe dahil) -----
+{
+  const list = [];
+  for (let cy = -3; cy <= 3; cy++) {
+    for (let cx = -3; cx <= 3; cx++) {
+      const objects = server.generateObjects(cx, cy);
+      for (const [type, entries] of Object.entries(objects)) {
+        const def = objectSource.objects[type];
+        if (!def || def.spawn?.noClaim) continue;
+        for (const entry of entries) {
+          list.push({
+            type, cx, cy, x: entry.x, y: entry.y, texture: entry.texture,
+            bounds: Rules.objectBounds(entry.x, entry.y, def, entry.texture, tileSize)
+          });
+        }
+      }
+    }
+  }
+  const wet = list.filter((entry) => {
+    const def = objectSource.objects[entry.type];
+    return Rules.overlapsWater(entry.x, entry.y, def, entry.texture, tileSize, (x, y) => server.isWaterAt(x, y));
+  });
+  check('kaya/ağaç/harabe ve kaplar su üstüne doğmaz', list.length > 0 && wet.length === 0,
+    wet.slice(0, 3).map((entry) => [entry.type, Math.round(entry.x), Math.round(entry.y)]));
+  let overlap = null;
+  for (let i = 0; i < list.length && !overlap; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i].bounds;
+      const b = list[j].bounds;
+      if (a.left < b.right - 0.01 && a.right > b.left + 0.01
+        && a.top < b.bottom - 0.01 && a.bottom > b.top + 0.01) {
+        overlap = [list[i].type, list[j].type, list[i].cx, list[i].cy, list[j].cx, list[j].cy];
+        break;
+      }
+    }
+  }
+  check('nesneler (kaya, ağaç, harabe, kaplar) birbirine binmez', !overlap, overlap);
+  check('örnek alanda harabe yapısı ve doğal nesneler var',
+    list.some((entry) => entry.type === 'ruin_house' || entry.type === 'ruin_tent')
+      && list.some((entry) => entry.type === 'rock' || entry.type === 'tree'),
+    [...new Set(list.map((entry) => entry.type))]);
 }
 
 console.log(failed === 0 ? '\nDünya içeriği testi geçti' : `\nDünya içeriği testi BAŞARISIZ (${failed})`);

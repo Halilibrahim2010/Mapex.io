@@ -154,6 +154,8 @@ class EnemySystem {
     // Harabe bekçileri: harabe noktası başına durum + yakındaki nokta önbelleği.
     this.ruinState = new Map();
     this.ruinSiteCache = new Map();
+    // Oyuncu konum geçmişi: gecikmeli nişan (ateş canavarı vb.) için.
+    this.playerHistory = new Map();
     // Dusmanlar suyu ve tum nesne hitbox'larini oyuncuyla ayni sekilde engel gorur.
     this.worldCollision = new WorldCollision();
     // Hasar sonrasi konum/can kaliciligi icin dis kanca (SocketHandlers baglar).
@@ -299,8 +301,10 @@ class EnemySystem {
 
   // Harabeleri koruyan ekstra yaratıklar: oyuncu bir harabeye yaklaşınca
   // (diğer doğal doğumlardan bağımsız, gündüz/gece) harabenin çevresinde
-  // bekçiler belirir. Oyuncu uzaklaşınca sessizce dağılırlar; öldürülürlerse
-  // aynı harabede kısa bir yeniden doğuş bekleme süresi uygulanır.
+  // bekçiler belirir. Oyuncu uzaklaşınca hemen silinmezler: harabenin
+  // başında nöbette kalırlar (yapay zekâları yuvalarına bağlıdır) ve ancak
+  // uzun bir süre kimse yaklaşmazsa kaldırılırlar. Öldürülürlerse aynı
+  // harabede kısa bir yeniden doğuş bekleme süresi uygulanır.
   updateRuinGuardians(playersArr, now) {
     const collision = this.worldCollision;
     if (!collision || typeof collision.ruinsNear !== 'function') return;
@@ -313,6 +317,10 @@ class EnemySystem {
     const spawnCfg = config.spawn || {};
     const guardianCount = Math.max(1, Math.floor(Number(spawnCfg.guardianCount) || 2));
     const detectRange = Math.max(300, Number(spawnCfg.guardianDetectRange) || 680);
+    const tetherRadius = Math.max(80, Number(spawnCfg.guardianLeashRadius) || 360);
+    const persistMs = Number.isFinite(Number(spawnCfg.guardianPersistMs))
+      ? Math.max(0, Number(spawnCfg.guardianPersistMs))
+      : 600000;
     const worldSize = collision.worldSize || 512;
     const activeSites = new Map();
     for (const player of playersArr) {
@@ -336,31 +344,29 @@ class EnemySystem {
       }
     }
 
-    // Uzaktaki harabelerin bekçilerini sessizce kaldır.
+    // Oyuncu uzaklaştı diye bekçiler hemen silinmez; sadece uzun süre
+    // (guardianPersistMs) kimse yaklaşmayan harabelerin bekçileri kaldırılır.
     for (const [siteId, state] of Array.from(this.ruinState.entries())) {
       if (activeSites.has(siteId)) continue;
+      const lastNearAt = Number(state.lastNearAt) || Number(state.lastSeenAt) || 0;
+      if (lastNearAt > 0 && now - lastNearAt <= persistMs) continue;
       const alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
-      if (alive.length) {
-        for (const enemy of alive) this.enemies.delete(enemy.id);
-      }
+      for (const enemy of alive) this.enemies.delete(enemy.id);
       this.ruinState.delete(siteId);
     }
 
     for (const [siteId, entry] of activeSites.entries()) {
       const { site, near } = entry;
-      let alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
+      const alive = Array.from(this.enemies.values()).filter((e) => e.ruinId === siteId);
       let state = this.ruinState.get(siteId);
       if (!state) {
-        state = { nextAt: 0, hadAlive: false };
+        state = { nextAt: 0, hadAlive: false, lastNearAt: 0 };
         this.ruinState.set(siteId, state);
       }
-      if (!near) {
-        if (alive.length) {
-          for (const enemy of alive) this.enemies.delete(enemy.id);
-        }
-        state.hadAlive = false;
-        continue;
-      }
+      if (near) state.lastNearAt = now;
+      // Oyuncu çevrede değilken bekçi korunur (nöbette kalır); yeni bekçi
+      // yalnızca oyuncu yakınken doğar.
+      if (!near) continue;
       if (alive.length) {
         state.hadAlive = true;
         continue;
@@ -387,6 +393,9 @@ class EnemySystem {
         enemy.ruinId = siteId;
         enemy.homeX = site.x;
         enemy.homeY = site.y;
+        // Yuva bağlama: takip sırasında bile harabeden bu yarıçaptan fazla
+        // uzaklaşamaz, boşta da ev çevresinde dolanır.
+        enemy.tetherRadius = tetherRadius;
         this.enemies.set(enemy.id, enemy);
         alive.push(enemy);
       }
@@ -713,6 +722,7 @@ class EnemySystem {
     const dt = Math.max(0, Math.min(Number(dtMs) || 0, 250)) / 1000;
     const playersArr = players && players.all ? Object.values(players.all()) : [];
     this.lastServerTime = now;
+    this.recordPlayerHistory(playersArr, now);
 
     if (playersArr.length === 0) {
       // Dogal dusmanlar oyuncu yokken temizlenir; /spawn ile olusturulan
@@ -770,6 +780,53 @@ class EnemySystem {
     this.emitState(io, now);
   }
 
+  // Her tick'te oyuncuların son konumlarını saklar (en fazla ~1.2 sn).
+  recordPlayerHistory(playersArr, now) {
+    const seen = new Set();
+    for (const player of playersArr) {
+      if (!player || !player.id) continue;
+      seen.add(player.id);
+      let history = this.playerHistory.get(player.id);
+      if (!history) {
+        history = [];
+        this.playerHistory.set(player.id, history);
+      }
+      const x = Number(player.x) || 0;
+      const y = Number(player.y) || 0;
+      const last = history[history.length - 1];
+      if (!last || last.x !== x || last.y !== y || now - last.at >= 50) {
+        history.push({ x, y, at: now });
+      }
+      while (history.length > 1 && now - history[0].at > 1200) history.shift();
+    }
+    for (const id of Array.from(this.playerHistory.keys())) {
+      if (!seen.has(id)) this.playerHistory.delete(id);
+    }
+  }
+
+  // Oyuncunun `atTime` anındaki (gecikmeli) konumunu döndürür.
+  playerPositionAt(player, atTime) {
+    const fallback = { x: Number(player && player.x) || 0, y: Number(player && player.y) || 0 };
+    const history = player && this.playerHistory.get(player.id);
+    if (!history || !history.length) return fallback;
+    if (atTime <= history[0].at) return { x: history[0].x, y: history[0].y };
+    const last = history[history.length - 1];
+    if (atTime >= last.at) return { x: last.x, y: last.y };
+    for (let i = 1; i < history.length; i++) {
+      const prev = history[i - 1];
+      const next = history[i];
+      if (next.at >= atTime) {
+        const span = next.at - prev.at;
+        const t = span > 0 ? (atTime - prev.at) / span : 1;
+        return {
+          x: prev.x + (next.x - prev.x) * t,
+          y: prev.y + (next.y - prev.y) * t
+        };
+      }
+    }
+    return { x: last.x, y: last.y };
+  }
+
   emitState(io, now) {
     if (!io || typeof io.emit !== 'function') return;
     const snapshot = this.snapshot();
@@ -816,6 +873,33 @@ class EnemySystem {
     const neuralCfg = aiGlobal.neural || {};
     const rays = Math.max(4, Math.floor(Number(steeringGlobal.rays) || 16));
     const dirs = this.getDirections(rays);
+    // Engel farkındalığı: ışınlar boyunca su/nesne yoklanır; kapalı yönler
+    // ceza alır, böylece düşmanlar göl/taş/ağaç etrafından dolaşır.
+    const obstacleNear = Math.max(8, Number(steeringGlobal.obstacleProbeNear) || 44);
+    const obstacleFar = Math.max(obstacleNear + 8, Number(steeringGlobal.obstacleProbeFar) || 104);
+    const obstaclePenaltyNear = clamp(
+      Number.isFinite(Number(steeringGlobal.obstaclePenaltyNear))
+        ? Number(steeringGlobal.obstaclePenaltyNear) : 0.92, 0, 1);
+    const obstaclePenaltyFar = clamp(
+      Number.isFinite(Number(steeringGlobal.obstaclePenaltyFar))
+        ? Number(steeringGlobal.obstaclePenaltyFar) : 0.45, 0, 1);
+    const unstuckMs = Math.max(120, Number(steeringGlobal.unstuckMs) || 420);
+    const detourMs = Math.max(150, Number(steeringGlobal.detourMs) || 950);
+    const pickClearDir = (x, y, baseAngle) => {
+      const offsets = [0, 0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4, Math.PI];
+      for (const off of offsets) {
+        const angle = baseAngle + off;
+        const cx = Math.cos(angle);
+        const cy = Math.sin(angle);
+        if (
+          !this.worldCollision.isBlockedAt(x + cx * obstacleNear, y + cy * obstacleNear) &&
+          !this.worldCollision.isBlockedAt(x + cx * obstacleFar, y + cy * obstacleFar)
+        ) {
+          return { x: cx, y: cy };
+        }
+      }
+      return { x: Math.cos(baseAngle), y: Math.sin(baseAngle) };
+    };
     const alivePlayers = playersArr.filter(
       (p) => p.health === undefined || p.health > 0
     );
@@ -1165,12 +1249,28 @@ class EnemySystem {
         }
       }
 
-      // Tehlike maskeleme ve en iyi yön.
+      // Tehlike maskeleme ve en iyi yön. Duvar/su engeli de bir tehlike
+      // kaynağıdır: yakın engel yönü neredeyse tamamen elenir, uzak engel
+      // yumuşak ceza alır; komşu ışınlar doğal bir sıyırma rotası oluşturur.
       const dangerWeight = Number(steeringGlobal.dangerWeight) || 1;
       let bestScore = -Infinity;
       let bestIndex = 0;
       for (let i = 0; i < rays; i++) {
-        const mask = Math.max(0, 1 - danger[i] * dangerWeight);
+        const ray = dirs[i];
+        const nearBlocked = this.worldCollision.isBlockedAt(
+          enemy.x + ray.x * obstacleNear,
+          enemy.y + ray.y * obstacleNear
+        );
+        const farBlocked = !nearBlocked && this.worldCollision.isBlockedAt(
+          enemy.x + ray.x * obstacleFar,
+          enemy.y + ray.y * obstacleFar
+        );
+        const wallPenalty = nearBlocked
+          ? obstaclePenaltyNear
+          : farBlocked ? obstaclePenaltyFar : 0;
+        const mask =
+          Math.max(0, 1 - danger[i] * dangerWeight) *
+          Math.max(0, 1 - wallPenalty);
         const score = interest[i] * mask;
         if (score > bestScore) {
           bestScore = score;
@@ -1226,6 +1326,52 @@ class EnemySystem {
         enemy.hasSteer = true;
       }
 
+      // Yuva bağlama (harabe bekçileri): bir tetherRadius varsa yuvadan bu
+      // yarıçaptan daha uzağa gidilemez. Sınır aşılınca yön yuvaya çevrilir;
+      // oyuncu dairenin dışına çıktıysa kovalama bırakılır.
+      const tetherRadius = Number(enemy.tetherRadius) || 0;
+      if (tetherRadius > 0) {
+        const fromHomeX = enemy.x - enemy.homeX;
+        const fromHomeY = enemy.y - enemy.homeY;
+        const fromHome = Math.hypot(fromHomeX, fromHomeY);
+        if (fromHome >= tetherRadius) {
+          const backX = fromHome > 0.001 ? -fromHomeX / fromHome : 0;
+          const backY = fromHome > 0.001 ? -fromHomeY / fromHome : 0;
+          enemy.steerX = backX;
+          enemy.steerY = backY;
+          enemy.hasSteer = true;
+          if (nearest) {
+            const playerFromHome = Math.hypot(
+              nearest.x - enemy.homeX,
+              nearest.y - enemy.homeY
+            );
+            if (playerFromHome > tetherRadius + 100) {
+              enemy.aggro = false;
+              enemy.pendingAttack = null;
+              enemy.attackUntil = 0;
+              enemy.leashCooldownUntil = now + leashCooldownMs;
+            }
+          }
+        }
+      }
+
+      // Takılma kurtarma: engelin dibinde sıkışan düşman yana kırılır;
+      // yön yumuşatması hâlâ doğrudan engele bakıyorsa açık bir yön seçilir.
+      if (enemy.detourUntil && now < enemy.detourUntil) {
+        const detour = pickClearDir(enemy.x, enemy.y, Number(enemy.detourAngle) || 0);
+        enemy.steerX = detour.x;
+        enemy.steerY = detour.y;
+        enemy.hasSteer = true;
+      } else if (this.worldCollision.isBlockedAt(
+        enemy.x + enemy.steerX * obstacleNear,
+        enemy.y + enemy.steerY * obstacleNear
+      )) {
+        const picked = pickClearDir(enemy.x, enemy.y, Math.atan2(enemy.steerY, enemy.steerX));
+        enemy.steerX = picked.x;
+        enemy.steerY = picked.y;
+        enemy.hasSteer = true;
+      }
+
       // Hız çarpanı.
       let speedFactor = 1;
       if (enemy.leaving) {
@@ -1251,6 +1397,23 @@ class EnemySystem {
       enemy.y += enemy.vy * dt;
       this.worldCollision.resolveEntity(enemy, prevX, prevY);
 
+      // Takılma tespiti: gitmek isteyip yerinde sayıyorsa yan yön seç.
+      const intended = Math.hypot(enemy.vx, enemy.vy) * dt;
+      const moved = Math.hypot(enemy.x - prevX, enemy.y - prevY);
+      if (intended > 0.5 && moved < intended * 0.3) {
+        enemy.stuckMs = (enemy.stuckMs || 0) + dt * 1000;
+        if (enemy.stuckMs >= unstuckMs) {
+          enemy.stuckMs = 0;
+          const base = Math.atan2(enemy.steerY, enemy.steerX);
+          enemy.detourAngle =
+            base + (enemy.seed < 0.5 ? 1 : -1) * (Math.PI / 2);
+          enemy.detourUntil = now + detourMs;
+          if (!inCombat && !enemy.groupId) enemy.nextWanderAt = 0;
+        }
+      } else {
+        enemy.stuckMs = Math.max(0, (enemy.stuckMs || 0) - dt * 1200);
+      }
+
       if (Math.abs(enemy.vx) > 4) {
         enemy.facingLeft = enemy.vx < 0;
       } else if (inCombat && nearest) {
@@ -1261,6 +1424,7 @@ class EnemySystem {
       if (
         !enemy.leaving &&
         inCombat &&
+        enemy.aggro &&
         nearest &&
         now >= enemy.nextAttackAt &&
         !enemy.pendingAttack &&
@@ -1355,14 +1519,21 @@ class EnemySystem {
     if (pending.type === 'ranged') {
       const projCfg = cfg.projectile || {};
       const speed = Math.max(1, Number(projCfg.speed) || 240);
-      const dx = target.x - enemy.x;
-      const dy = target.y - enemy.y;
+      // Gecikmeli nişan: mermi oyuncunun şu anki değil, birkaç yüz ms
+      // önceki konumuna nişan alır. Böylece yön değiştirmek kaçmayı kolaylaştırır
+      // ama canavarın hasarı/hızı/atış sıklığı değişmez.
+      const aimLagMs = Math.max(0, Number(projCfg.aimLagMs) || 0);
+      const aimPoint = aimLagMs > 0
+        ? this.playerPositionAt(target, now - aimLagMs)
+        : { x: Number(target.x) || 0, y: Number(target.y) || 0 };
+      const dx = aimPoint.x - enemy.x;
+      const dy = aimPoint.y - enemy.y;
       const dist = Math.hypot(dx, dy) || 1;
       const travel = dist / speed;
       const leadFactor =
         projCfg.leadFactor === undefined ? 0.5 : Number(projCfg.leadFactor);
-      const aimX = target.x + (Number(target.vx) || 0) * travel * leadFactor;
-      const aimY = target.y + (Number(target.vy) || 0) * travel * leadFactor;
+      const aimX = aimPoint.x + (Number(target.vx) || 0) * travel * leadFactor;
+      const aimY = aimPoint.y + (Number(target.vy) || 0) * travel * leadFactor;
       const dir = normalize(aimX - enemy.x, aimY - enemy.y);
       if (dir.len === 0) return;
       const originOffset = Number(projCfg.originOffset) || 20;
@@ -1396,7 +1567,7 @@ class EnemySystem {
     }
   }
 
-  damagePlayer(io, player, amount, sourceEnemy, now) {
+  damagePlayer(io, player, amount, sourceEnemy, now, cause = null) {
     if (!player) return;
     if (player.invincible) return;
     let damage = Math.max(0, Number(amount) || 0);
@@ -1430,18 +1601,22 @@ class EnemySystem {
         );
       }
     }
+    const deathCause = cause || (sourceEnemy
+      ? { kind: 'enemy', name: sourceEnemy.name || null }
+      : { kind: 'unknown' });
     if (io && typeof io.emit === 'function') {
       io.emit('playerHealthUpdate', {
         id: player.id,
         health: player.health,
-        maxHealth: player.maxHealth
+        maxHealth: player.maxHealth,
+        cause: player.health <= 0 ? deathCause : undefined
       });
     }
     if (typeof this.onPlayerHealthChanged === 'function') {
       try { this.onPlayerHealthChanged(player); } catch (error) { /* kalicilik oyunu durdurmasin */ }
     }
     if (player.health <= 0 && typeof this.onPlayerDied === 'function') {
-      try { this.onPlayerDied(player, sourceEnemy); } catch (error) { /* oyunu durdurmasin */ }
+      try { this.onPlayerDied(player, sourceEnemy, deathCause); } catch (error) { /* oyunu durdurmasin */ }
     }
   }
 

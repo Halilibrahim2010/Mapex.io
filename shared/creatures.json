@@ -161,7 +161,13 @@
           "interestWeight": 1,
           "dangerWeight": 1,
           "noise": 0.06,
-          "separationInterestWeight": 1.2
+          "separationInterestWeight": 1.2,
+          "obstacleProbeNear": 44,
+          "obstacleProbeFar": 104,
+          "obstaclePenaltyNear": 0.92,
+          "obstaclePenaltyFar": 0.45,
+          "unstuckMs": 420,
+          "detourMs": 950
         },
         "neural": {
           "enabled": true,
@@ -349,9 +355,10 @@
             "color": 16734751,
             "outlineColor": 16765286,
             "originOffset": 26,
-            "leadFactor": 0.5,
+            "leadFactor": 0,
             "lifespanMs": 2600,
-            "hitRadius": 18
+            "hitRadius": 18,
+            "aimLagMs": 115
           }
         },
         "ai": {
@@ -401,7 +408,9 @@
           },
           "ruinGuardian": true,
           "guardianCount": 2,
-          "guardianDetectRange": 680
+          "guardianDetectRange": 680,
+          "guardianLeashRadius": 360,
+          "guardianPersistMs": 600000
         },
         "despawn": {
           "outsideViewportMs": 999999,

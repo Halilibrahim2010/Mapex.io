@@ -39,6 +39,7 @@ class AchievementSystem {
     const state = {
       unlocked: new Set(Array.isArray(unlockedIds) ? unlockedIds : []),
       killsByName: {},
+      animalKillsByName: {},
       trees: 0,
       crafts: 0,
       days: 0,
@@ -140,6 +141,31 @@ class AchievementSystem {
         }
       }
     }
+    return unlocked;
+  }
+
+  // Vahşi hayvan avı: toplam sayaç (kill_animal) ve tür bazlı sayaç
+  // (kill_animal_type + "animal") başarımları için kullanılır.
+  recordKillAnimal(socketId, animal, clock) {
+    const state = this._state(socketId);
+    if (!state || !animal || !animal.name) return null;
+    if (!state.animalKillsByName) state.animalKillsByName = {};
+    const name = animal.name;
+    state.animalKillsByName[name] = (state.animalKillsByName[name] || 0) + 1;
+    const total = Object.values(state.animalKillsByName).reduce((a, b) => a + b, 0);
+    let unlocked = null;
+    for (const def of this.defs) {
+      if (state.unlocked.has(def.id)) continue;
+      if (def.trigger === 'kill_animal') {
+        if (total >= (Number(def.count) || 1)) unlocked = this._unlock(socketId, state, def) || unlocked;
+      } else if (def.trigger === 'kill_animal_type') {
+        if (def.animal && def.animal !== name) continue;
+        if ((state.animalKillsByName[name] || 0) >= (Number(def.count) || 1)) {
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+      }
+    }
+    void clock;
     return unlocked;
   }
 

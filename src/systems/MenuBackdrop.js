@@ -3,6 +3,7 @@
 // yokken menüde de dünya canlı görünsün diye tamamen istemci taraflıdır.
 import { createCharAnims } from '../animations/CharAnims.js';
 import { getEnemyDefs, getEnemiesGlobal } from '../core/ObjectDefs.js';
+import { sortedDepth } from '../world/Depth.js';
 
 export function timeToMinutes(value) {
   if (!value || typeof value !== 'string') return 0;
@@ -83,7 +84,7 @@ export class MenuBackdrop {
       creature.sprite.x += creature.vx * dt;
       creature.sprite.y += creature.vy * dt;
       if (creature.sprite.setFlipX) creature.sprite.setFlipX(creature.vx < 0);
-      const depth = 3000 + Math.round(creature.sprite.y + 34 - scrollY);
+      const depth = sortedDepth(creature.sprite.y + 34, scrollY);
       if (creature.sprite.setDepth) creature.sprite.setDepth(depth);
       const offscreen = creature.sprite.x < scrollX - 180 ||
         creature.sprite.x > scrollX + viewW + 180;
@@ -118,7 +119,7 @@ export class MenuBackdrop {
     try {
       sprite = scene.add.sprite(x, y, charKey);
       if (sprite.setScale) sprite.setScale(scale);
-      if (sprite.setDepth) sprite.setDepth(3000 + Math.round(y + 34 - scrollY));
+      if (sprite.setDepth) sprite.setDepth(sortedDepth(y + 34, scrollY));
       if (sprite.play && scene.anims && scene.anims.exists && scene.anims.exists(`${charKey}_walk`)) {
         sprite.play(`${charKey}_walk`, true);
       }

@@ -94,10 +94,10 @@
     {
       "id": "deep_wanderer",
       "name": "Uzak Diyarların Yolcusu",
-      "desc": "Başlangıç noktasından 75 karo uzaklaştın. Haritanın kenarı artık sana yakın.",
+      "desc": "Başlangıç noktasından 500 karo uzaklaştın. Haritanın kenarı artık sana yakın.",
       "gold": 90,
       "trigger": "explore_distance",
-      "distance": 2400
+      "distance": 16000
     },
     {
       "id": "veteran",
@@ -106,6 +106,31 @@
       "gold": 80,
       "trigger": "kill_enemy",
       "count": 25
+    },
+    {
+      "id": "first_hunt",
+      "name": "İlk Av",
+      "desc": "İlk vahşi hayvanını avladın. Et kendininkinden tatlıdır.",
+      "gold": 12,
+      "trigger": "kill_animal",
+      "count": 1
+    },
+    {
+      "id": "hunter",
+      "name": "Avcı",
+      "desc": "Toplam 15 vahşi hayvan avladın.",
+      "gold": 65,
+      "trigger": "kill_animal",
+      "count": 15
+    },
+    {
+      "id": "boar_slayer",
+      "name": "Domuz Avcısı",
+      "desc": "4 yaban domuzunu indirdin. Dişleri artık senin.",
+      "gold": 90,
+      "trigger": "kill_animal_type",
+      "animal": "Boar",
+      "count": 4
     }
   ],
   "progression": {
@@ -144,7 +169,8 @@
       "killEnemy": 12,
       "killPlayer": 20,
       "achievement": 25,
-      "fish": 3
+      "fish": 3,
+      "killAnimal": 6
     }
   },
   "shop": {
@@ -262,6 +288,24 @@
         "itemId": "barrel",
         "count": 1,
         "price": 105
+      },
+      {
+        "id": "bandage_pack",
+        "itemId": "bandage",
+        "count": 2,
+        "price": 70
+      },
+      {
+        "id": "lure_pack",
+        "itemId": "feather_lure",
+        "count": 2,
+        "price": 54
+      },
+      {
+        "id": "cooked_meat",
+        "itemId": "cooked_meat",
+        "count": 2,
+        "price": 52
       }
     ],
     "sell": [
@@ -372,6 +416,30 @@
       {
         "itemId": "barrel",
         "price": 28
+      },
+      {
+        "itemId": "raw_meat",
+        "price": 3
+      },
+      {
+        "itemId": "cooked_meat",
+        "price": 6
+      },
+      {
+        "itemId": "hide",
+        "price": 4
+      },
+      {
+        "itemId": "feather",
+        "price": 2
+      },
+      {
+        "itemId": "bandage",
+        "price": 9
+      },
+      {
+        "itemId": "feather_lure",
+        "price": 8
       }
     ]
   }

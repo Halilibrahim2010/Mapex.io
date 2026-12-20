@@ -38,6 +38,8 @@ export class WeatherSystem {
     this._rainStarted = false;
     this._pendingState = null;
     this._lastType = 'clear';
+    this._drawAccum = 0;
+    this._rainVisible = false;
   }
 
   create() {
@@ -130,6 +132,7 @@ export class WeatherSystem {
       if (this.flash.setDisplaySize) this.flash.setDisplaySize(w, h);
     }
     this.drops = [];
+    this._drawAccum = 0;
   }
 
   update(deltaMs) {
@@ -198,15 +201,30 @@ export class WeatherSystem {
   _draw(dt) {
     const g = this.graphics;
     if (!g) return;
+    if (this.intensity <= 0.01 || !this.drops.length) {
+      // Phaser Graphics komut tamponu zaten bosssa clear cagirma; stub'larda
+      // (commandBuffer yok) eski davranis birebir korunur.
+      const alreadyEmpty = Array.isArray(g.commandBuffer) && g.commandBuffer.length === 0;
+      if (!alreadyEmpty && g.clear) g.clear();
+      this._rainVisible = false;
+      this._drawAccum = 0;
+      return;
+    }
+    // Yağmur çizgilerini ~30 fps'te bir yenile: 60/180 fps'te aynı görünen
+    // çizgileri her karede yeniden kaydetmeye gerek yok.
+    this._drawAccum += dt;
+    if (this._drawAccum < 33) return;
+    const stepDt = Math.min(100, this._drawAccum);
+    this._drawAccum = 0;
     if (g.clear) g.clear();
-    if (this.intensity <= 0.01 || !this.drops.length) return;
+    this._rainVisible = true;
     const rain = this._rainCfg();
     const slant = num(rain.slant, 80);
     const color = num(rain.color, 0xbfd8ff);
     const alpha = Math.max(0, Math.min(1, num(rain.alpha, 0.42))) * this.intensity;
     const w = this.scene.scale.width;
     const h = this.scene.scale.height;
-    const seconds = dt / 1000;
+    const seconds = stepDt / 1000;
     if (g.lineStyle) g.lineStyle(1.5, color, alpha);
     for (const drop of this.drops) {
       drop.y += drop.speed * seconds;

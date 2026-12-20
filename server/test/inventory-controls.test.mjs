@@ -188,6 +188,45 @@ const evRight = { button: 2 };
     craft.isSearchFocused === false && craft.searchText === '');
 }
 
+// --- 1a. Fare tekerleği tarif listesini tek satır kaydırır ------------------
+{
+  const scene = makeScene(1280, 720);
+  const view = new InventoryView(scene);
+  const geom = view._computeGeometry(true);
+  const stub = { iconOf: () => null, labelOf: (id) => id, _fitIcon() {} };
+  const craft = new CraftingView(scene, stub);
+  craft.openPanel({ ...geom.bounds, craftBounds: geom.craftBounds });
+  const total = craft.recipeList.length;
+  const layout = craft._recipeLayout;
+  const pointer = { x: layout.cx, y: layout.upperY };
+  const firstBefore = craft.recipeRows.map((r) => r.recipeId);
+  scene.input.emit('wheel', pointer, [], 0, 100);
+  check('fare tekerleği bir adımda dört satır değil tek satır kaydırır',
+    total > 4 && craft.recipeScroll === 1 && craft.recipeRows.length === 4
+      && craft.recipeRows[0].recipeId === craft.recipeList[1].id
+      && craft.recipeRows[0].recipeId !== firstBefore[0],
+    { total, scroll: craft.recipeScroll, rows: craft.recipeRows.map((r) => r.recipeId) });
+  scene.input.emit('wheel', pointer, [], 0, 100);
+  check('ikinci tekerlek adımı bir satır daha ilerler',
+    craft.recipeScroll === 2
+      && craft.recipeRows[0].recipeId === craft.recipeList[2].id
+      && craft.recipeRows.length === 4,
+    { scroll: craft.recipeScroll, rows: craft.recipeRows.map((r) => r.recipeId) });
+  scene.input.emit('wheel', pointer, [], 0, -100);
+  check('geri tekerlek tek satır geri kaydırır',
+    craft.recipeScroll === 1 && craft.recipeRows[0].recipeId === craft.recipeList[1].id);
+  scene.input.emit('wheel', pointer, [], 0, 0);
+  check('sıfır tekerlek hareketi listeyi değiştirmez', craft.recipeScroll === 1);
+  scene.input.emit('wheel', pointer, [], 0, -100);
+  scene.input.emit('wheel', pointer, [], 0, -100);
+  check('liste başında geri kaydırma sıfırda kalır', craft.recipeScroll === 0);
+  craft.setSearchText('stone_axe');
+  scene.input.emit('wheel', pointer, [], 0, 100);
+  check('arama sonucu kısa listeyi tekerlek kaydırmaz',
+    craft.recipeScroll === 0 && craft.recipeRows.length === 2);
+  craft.close();
+}
+
 // --- 1b. Üretim açıkken karartma ekranın tamamını kaplar -------------------
 {
   const scene = makeScene(1280, 720);

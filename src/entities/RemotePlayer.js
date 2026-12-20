@@ -1,6 +1,7 @@
 import { createCharAnims } from "../animations/CharAnims.js";
 import { ANIM_STATE, animKeyOf } from "./AnimState.js";
 import { getObjectDef, getCombatDefs, getHeldItemSettings, getEnemiesGlobal } from "../core/ObjectDefs.js";
+import { sortedDepth } from "../world/Depth.js";
 
 // Uzak oyuncunun kesme barı: kendi barımız yeşil, başkasınınki sarı.
 const HOLD_BAR_WIDTH = 52;
@@ -101,15 +102,35 @@ export class RemotePlayer {
     if (!(this.health > 0 && ratio > 0 && ratio < 1)) {
       if (bar.visible) bar.clear();
       bar.setVisible(false);
+      this._barKey = null;
       return;
     }
     const pad = Number(cfg.borderPadding) || 1;
-    const bx = this.sprite.x - width / 2;
-    const by = this.sprite.y - offsetY;
     const borderColor = Number.isFinite(Number(cfg.borderColor))
       ? Number(cfg.borderColor)
       : 0x000000;
     const borderAlpha = cfg.borderAlpha === undefined ? 0.55 : Number(cfg.borderAlpha);
+    if (typeof bar.setPosition === 'function') {
+      bar.setPosition(this.sprite.x, this.sprite.y);
+      const key = `${Math.round(ratio * 500)}|${width}|${height}|${offsetY}`;
+      if (bar.visible && this._barKey === key) return;
+      this._barKey = key;
+      const lx = -width / 2;
+      const ly = -offsetY;
+      bar.clear();
+      bar.setVisible(true);
+      bar.setDepth(9400);
+      bar.fillStyle(borderColor, borderAlpha);
+      bar.fillRoundedRect(lx - pad, ly - pad, width + pad * 2, height + pad * 2, 2);
+      bar.fillStyle(Number(cfg.trackColor) || 0x3a2a18, 1);
+      bar.fillRoundedRect(lx, ly, width, height, 1);
+      const fillWidth = Math.max(2, width * ratio);
+      bar.fillStyle(Number(cfg.fillColor) || 0xe0e000, 1);
+      bar.fillRoundedRect(lx, ly, fillWidth, height, 1);
+      return;
+    }
+    const bx = this.sprite.x - width / 2;
+    const by = this.sprite.y - offsetY;
     bar.clear();
     bar.setVisible(true);
     bar.setDepth(9400);
@@ -237,8 +258,7 @@ export class RemotePlayer {
     }
 
     // Kamera-göreli y-sort
-    const feetY =
-      3000 + Math.round(this.sprite.y + 34 - this.scene.cameras.main.scrollY);
+    const feetY = sortedDepth(this.sprite.y + 34, this.scene.cameras.main.scrollY);
     this.sprite.setDepth(feetY);
     this.nameText.setDepth(feetY);
 

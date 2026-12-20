@@ -2,6 +2,7 @@
 // satma. Ürün listesi, fiyatlar ve satış değerleri shared/economy.json (shop)'dan
 // gelir; tüm işlemler sunucuda doğrulanır.
 import { UI_DEPTH } from './uiDepth.js';
+import { attachPressFeedback } from './ButtonFeedback.js';
 import { getShopDefs, getShopSellDefs, getObjectDef } from '../core/ObjectDefs.js';
 
 const PANEL_W = 800;
@@ -82,6 +83,7 @@ export class ShopPanel {
       group.add(bg);
       group.add(txt);
       bg.on('pointerup', () => this.setMode(key));
+      attachPressFeedback(scene, bg, { partners: [txt] });
       this.tabButtons[key] = { bg, txt };
     };
     makeTab('buy', 'Satın Al', -68);
@@ -90,12 +92,14 @@ export class ShopPanel {
     const closeBtn = scene.add.rectangle(cx + w / 2 - 78, top + 32, 128, 32, 0x333333)
       .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive();
     group.add(closeBtn);
-    group.add(scene.add.text(cx + w / 2 - 78, top + 32, 'Kapat (ESC)', {
+    const closeTxt = scene.add.text(cx + w / 2 - 78, top + 32, 'Kapat (ESC)', {
       fontFamily: 'Monocraft', fontSize: '14px', fontStyle: 'bold', color: '#ffffff'
-    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+    group.add(closeTxt);
     closeBtn.on('pointerover', () => closeBtn.setFillStyle(0x4cd964));
     closeBtn.on('pointerout', () => closeBtn.setFillStyle(0x333333));
     closeBtn.on('pointerup', () => this.close());
+    attachPressFeedback(scene, closeBtn, { partners: [closeTxt] });
 
     this.messageText = scene.add.text(cx, top + h - 22, '', {
       fontFamily: 'Monocraft', fontSize: '15px', fontStyle: 'bold', color: '#c8f7bf'
@@ -151,12 +155,13 @@ export class ShopPanel {
 
     const buyBtn = add(scene.add.rectangle(x + CARD_W / 2 - 44, y, 66, 34, buttonColor)
       .setDepth(UI_DEPTH + 3).setScrollFactor(0).setInteractive());
-    add(scene.add.text(x + CARD_W / 2 - 44, y, buttonLabel, {
+    const buyTxt = add(scene.add.text(x + CARD_W / 2 - 44, y, buttonLabel, {
       fontFamily: 'Monocraft', fontSize: '16px', fontStyle: 'bold', color: '#ffffff'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0));
     buyBtn.on('pointerover', () => buyBtn.setFillStyle(0x536f35));
     buyBtn.on('pointerout', () => buyBtn.setFillStyle(buttonColor));
     buyBtn.on('pointerup', onPress);
+    attachPressFeedback(scene, buyBtn, { partners: [buyTxt] });
     return card;
   }
 

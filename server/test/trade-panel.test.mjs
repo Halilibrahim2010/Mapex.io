@@ -185,9 +185,10 @@ const snapshot = (a, b) => ({ id: 'trade-1', a, b });
     { ...A, offers: [{ itemId: 'wood', count: 1 }] },
     { ...B, offers: [] }
   ));
-  const woodCell = scene.created.find((obj) => obj._handlerCount('pointerdown') > 0
-    && scene.inventory.slots.some((slot) => slot && slot.itemId === 'wood'));
-  const cells = scene.created.filter((obj) => obj._handlerCount('pointerdown') > 0);
+  // Envanter hücreleri koyu hücre zeminli (0x2a2d33) tıklanabilir nesnelerdir;
+  // butonlar da pointerdown basma animasyonu taşıdığı için renkle ayırırız.
+  const cells = scene.created.filter((obj) => obj._handlerCount('pointerdown') > 0
+    && obj.fill === 0x2a2d33);
   check('envanter hücreleri tıklanabilir', cells.length === 2, cells.length);
   cells[0].emit('pointerdown', {}, 0, 0, { shiftKey: false });
   check('tıklama tüm yığını teklif eder',
@@ -215,7 +216,6 @@ const snapshot = (a, b) => ({ id: 'trade-1', a, b });
   if (cancel) cancel.emit('pointerup');
   check('iptal düğmesi takası iptal edip paneli kapatır',
     scene.sent.some((entry) => entry[0] === 'cancel') && !panel.isOpen && scene.tradeOpen === false);
-  void woodCell;
 }
 
 // --- 4. Bildirimler panelde kalır ---------------------------------------------

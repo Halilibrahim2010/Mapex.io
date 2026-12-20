@@ -1,5 +1,6 @@
 import { createCharAnims } from "../animations/CharAnims.js";
 import { getEnemiesGlobal, getCombatDefs } from "../core/ObjectDefs.js";
+import { sortedDepth } from "../world/Depth.js";
 
 // Sunucudan gelen sayısal (eski) veya metin (yeni) animasyon durumunu
 // shared/creatures.json (animations)'daki anahtara eşler.
@@ -156,7 +157,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
 
     // Kamera-göreli y-sort (uzak oyuncu/nesne derinlik mantığıyla aynı).
     const cam = this.scene.cameras.main;
-    const feetY = 3000 + Math.round(this.y + 34 - cam.scrollY);
+    const feetY = sortedDepth(this.y + 34, cam.scrollY);
     this.setDepth(feetY);
     this._drawHealthBar(feetY);
   }
@@ -172,21 +173,40 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     if (!(ratio > 0 && ratio < 1)) {
       if (bar.visible) bar.clear();
       bar.setVisible(false);
+      this._barKey = null;
       return;
     }
-
     const pad = Number(cfg.borderPadding) || 1;
-    const x = this.x - width / 2;
-    const y = this.y - offsetY;
     const borderColor = Number.isFinite(Number(cfg.borderColor))
       ? Number(cfg.borderColor)
       : 0x000000;
     const borderAlpha =
       cfg.borderAlpha === undefined ? 0.55 : Number(cfg.borderAlpha);
-
+    // Konum her karede kayar; çizim yalnızca oran/görünüm değişince yenilenir.
+    if (typeof bar.setPosition === 'function') {
+      bar.setPosition(this.x, this.y);
+      const key = `${Math.round(ratio * 500)}|${width}|${height}|${offsetY}`;
+      if (bar.visible && this._barKey === key) return;
+      this._barKey = key;
+      const lx = -width / 2;
+      const ly = -offsetY;
+      bar.clear();
+      bar.setVisible(true);
+      bar.setDepth(9400);
+      bar.fillStyle(borderColor, borderAlpha);
+      bar.fillRoundedRect(lx - pad, ly - pad, width + pad * 2, height + pad * 2, 2);
+      bar.fillStyle(Number(cfg.trackColor) || 0x3a2a18, 1);
+      bar.fillRoundedRect(lx, ly, width, height, 1);
+      const fillWidth = Math.max(2, width * ratio);
+      bar.fillStyle(Number(cfg.fillColor) || 0xe0e000, 1);
+      bar.fillRoundedRect(lx, ly, fillWidth, height, 1);
+      return;
+    }
+    // Başsız stub/test yolu: mutlak koordinatlarla doğrudan çiz.
+    const x = this.x - width / 2;
+    const y = this.y - offsetY;
     bar.clear();
     bar.setVisible(true);
-    // Dünya nesnelerinin üstünde, UI'nin (10000) altında sabit yükseklik.
     bar.setDepth(9400);
     bar.fillStyle(borderColor, borderAlpha);
     bar.fillRoundedRect(x - pad, y - pad, width + pad * 2, height + pad * 2, 2);

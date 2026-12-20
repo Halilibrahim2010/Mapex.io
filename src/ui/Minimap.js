@@ -5,9 +5,9 @@
 import { UI_DEPTH } from './uiDepth.js';
 
 const SIZE = 150;
-const SAMPLE_STEP = 2;
+const SAMPLE_STEP = 3;
 const VIEW_TILES = 24; // yarıçap: 24 karo = 768 dünya pikseli
-const REDRAW_MS = 600;
+const REDRAW_MS = 800;
 const HIDDEN_STORAGE_KEY = 'mapex.minimap.hidden';
 
 const COLORS = {
@@ -33,6 +33,7 @@ export class Minimap {
     this._lastPlayerX = null;
     this._lastPlayerY = null;
     this._overlayTimer = 0;
+    this._chunkDots = new Map(); // chunk → statik harita noktaları önbelleği
   }
 
   create() {
@@ -123,40 +124,67 @@ export class Minimap {
     const top = player.y - radius;
 
     ctx.clearRect(0, 0, SIZE, SIZE);
+    // Arazi taraması: aynı renk ardışık hücrelerde fillStyle'ı tekrar atamadan geç.
+    const span = radius * 2;
+    let lastColor = null;
     for (let py = 0; py < SIZE; py += SAMPLE_STEP) {
+      const worldY = top + ((py + SAMPLE_STEP / 2) / SIZE) * span;
       for (let px = 0; px < SIZE; px += SAMPLE_STEP) {
-        const worldX = left + ((px + SAMPLE_STEP / 2) / SIZE) * radius * 2;
-        const worldY = top + ((py + SAMPLE_STEP / 2) / SIZE) * radius * 2;
-        ctx.fillStyle = this._terrainColorAt(worldX, worldY, terrain, px, py);
+        const worldX = left + ((px + SAMPLE_STEP / 2) / SIZE) * span;
+        const color = this._terrainColorAt(worldX, worldY, terrain, px, py);
+        if (color !== lastColor) {
+          ctx.fillStyle = color;
+          lastColor = color;
+        }
         ctx.fillRect(px, py, SAMPLE_STEP, SAMPLE_STEP);
       }
     }
 
     // Görünür alandaki statik nesneler (ağaç, kaya, lamba, kütük).
+    // Chunk başına üretim pahalıdır: nokta listesi bir kez hesaplanıp önbelleğe alınır.
     const gen = scene.generator;
     if (gen && typeof gen.generateObjects === 'function') {
       const chunkPixels = (gen.chunkSize || 16) * tileSize;
       const minCX = Math.floor((left - chunkPixels * 0.5) / chunkPixels);
-      const maxCX = Math.floor((left + radius * 2 + chunkPixels * 0.5) / chunkPixels);
+      const maxCX = Math.floor((left + span + chunkPixels * 0.5) / chunkPixels);
       const minCY = Math.floor((top - chunkPixels * 0.5) / chunkPixels);
-      const maxCY = Math.floor((top + radius * 2 + chunkPixels * 0.5) / chunkPixels);
+      const maxCY = Math.floor((top + span + chunkPixels * 0.5) / chunkPixels);
+      if (this._chunkDots.size > 200) this._chunkDots.clear();
       for (let cy = minCY; cy <= maxCY; cy++) {
         for (let cx = minCX; cx <= maxCX; cx++) {
-          const perType = gen.generateObjects(cx, cy);
-          for (const [type, list] of Object.entries(perType || {})) {
-            const color = CONFIG_COLOR[type];
-            if (!color) continue;
-            const removedSet = scene.removedByKind && scene.removedByKind[type];
-            for (const data of list) {
-              const id = `${type}:${cx},${cy}:${data.index}`;
-              if (removedSet && removedSet.has(id)) continue;
-              const mx = Math.round(((data.x - left) / (radius * 2)) * SIZE);
-              const my = Math.round(((data.y - top) / (radius * 2)) * SIZE);
-              if (mx < 0 || my < 0 || mx >= SIZE || my >= SIZE) continue;
-              ctx.fillStyle = color;
-              const dot = type === 'tree' ? 3 : 2;
-              ctx.fillRect(mx, my, dot, dot);
+          const cacheKey = `${cx},${cy}`;
+          let dots = this._chunkDots.get(cacheKey);
+          if (!dots) {
+            dots = [];
+            const perType = gen.generateObjects(cx, cy);
+            for (const [type, list] of Object.entries(perType || {})) {
+              const color = CONFIG_COLOR[type];
+              if (!color) continue;
+              const size = type === 'tree' ? 3 : 2;
+              for (const data of list) {
+                dots.push({
+                  type,
+                  id: `${type}:${cx},${cy}:${data.index}`,
+                  x: data.x,
+                  y: data.y,
+                  color,
+                  size
+                });
+              }
             }
+            this._chunkDots.set(cacheKey, dots);
+          }
+          for (const d of dots) {
+            const removedSet = scene.removedByKind && scene.removedByKind[d.type];
+            if (removedSet && removedSet.has(d.id)) continue;
+            const mx = Math.round(((d.x - left) / span) * SIZE);
+            const my = Math.round(((d.y - top) / span) * SIZE);
+            if (mx < 0 || my < 0 || mx >= SIZE || my >= SIZE) continue;
+            if (d.color !== lastColor) {
+              ctx.fillStyle = d.color;
+              lastColor = d.color;
+            }
+            ctx.fillRect(mx, my, d.size, d.size);
           }
         }
       }
@@ -178,9 +206,9 @@ export class Minimap {
     const dt = Number(deltaMs) || 0;
     this.timer += dt;
     const moved = this._lastPlayerX === null
-      || Math.abs(player.x - this._lastPlayerX) > 8
-      || Math.abs(player.y - this._lastPlayerY) > 8;
-    if (this.timer >= REDRAW_MS || (moved && this.timer >= 180)) {
+      || Math.abs(player.x - this._lastPlayerX) > 12
+      || Math.abs(player.y - this._lastPlayerY) > 12;
+    if (this.timer >= REDRAW_MS || (moved && this.timer >= 250)) {
       this.timer = 0;
       this.redraw();
     }
@@ -229,6 +257,14 @@ export class Minimap {
         if (!enemy.sprite) continue;
         if (Number(enemy.health) <= 0) continue;
         this._dot(enemy.sprite.x, enemy.sprite.y, 0xff4b4b, 2.5);
+      }
+    }
+    // Vahşi hayat: otçullar yeşil, saldırgan türler turuncu nokta.
+    if (scene.animals && scene.animals.animals) {
+      for (const animal of scene.animals.animals.values()) {
+        if (animal.dead || Number(animal.health) <= 0) continue;
+        const aggressive = animal.def && animal.def.temperament === 'aggressive';
+        this._dot(animal.x, animal.y, aggressive ? 0xe07a3c : 0x9ad06a, 2);
       }
     }
     const remotes = scene.network && scene.network.remotePlayers;

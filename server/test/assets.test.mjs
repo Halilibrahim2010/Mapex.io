@@ -59,8 +59,10 @@ for (const [id, def] of Object.entries(objectDefs())) {
   check(`engel yer çizgisi tanımlı: ${id}`, Number.isFinite(s.groundOffset), s.groundOffset);
   check(`engel box genişliği var: ${id}`, Number.isFinite(b.w), b.w);
   check(`engel box yüksekliği var: ${id}`, Number.isFinite(b.h), b.h);
+  // Büyük harabe binaları 3x ölçekte ~384px genişliktedir; collider'ları
+  // görsel gövdeyi kapsayacak kadar büyük olabilir (üst sınır 400px).
   check(`engel box oranı makul: ${id}`,
-    b.w > 8 && b.w <= 128 && b.h > 6 && b.h <= 128,
+    b.w > 8 && b.w <= 400 && b.h > 6 && b.h <= 400,
     `${b.w}x${b.h}`);
 }
 
@@ -83,7 +85,7 @@ for (const [id, def] of Object.entries(objectDefs())) {
       check(`${tag} box makul`,
         Number.isFinite(box.w) && Number.isFinite(box.h) &&
         box.w > 8 && box.h > 6 &&
-        maxDim <= 160 && minDim >= 6,
+        maxDim <= 400 && minDim >= 6,
         `${box.w}x${box.h}`);
     }
   }

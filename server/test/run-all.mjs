@@ -35,10 +35,13 @@ const UNIT_TESTS = [
   'ui-layout.test.mjs',
   'inventory-controls.test.mjs',
   'tutorial.test.mjs',
-'accounts-file.test.mjs',
-    'trade.test.mjs',
+  'accounts-file.test.mjs',
+  'trade.test.mjs',
   'trade-panel.test.mjs',
-  'world-content.test.mjs'
+  'world-content.test.mjs',
+  'wildlife.test.mjs',
+  'polish.test.mjs',
+  'performance.test.mjs'
 ];
 
 const E2E_TESTS = [
@@ -51,6 +54,7 @@ const E2E_TESTS = [
   'e2e-commands.mjs',
   'e2e-gameplay.mjs',
   'e2e-trade.mjs',
+  'e2e-wildlife.mjs',
   'http-assets.mjs',
   'auth-http.mjs'
 ];
@@ -110,7 +114,6 @@ async function startServer(port, adminFile, worldStateFile, accountFile) {
       PORT: String(port),
       MAPEX_ADMIN_FILE: adminFile,
       MAPEX_WORLD_FILE: worldStateFile,
-      MAPEX_ACCOUNT_FILE: accountFile,
       MAPEX_ACCOUNT_FILE: accountFile,
       MAPEX_ALLOW_TEST_HOOKS: '1'
     },

@@ -1,5 +1,6 @@
 const GameData = require('./GameData');
 const { EnemySystem } = require('./EnemySystem');
+const { AnimalSystem } = require('./AnimalSystem');
 
 class GameWorld {
   constructor() {
@@ -10,8 +11,11 @@ class GameWorld {
     this.placed = [];
     this.placedSeq = 0;
     this.enemySystem = new EnemySystem();
+    // Vahşi hayat: aynı çarpışma katmanını paylaşır (su/engel kuralları tek).
+    this.animalSystem = new AnimalSystem(this.enemySystem.worldCollision);
     this.lastUpdate = 0;
     this._disabledBroadcast = false;
+    this._wildlifeOffBroadcast = false;
   }
 
   isRemovable(kind) {
@@ -112,10 +116,33 @@ class GameWorld {
         this.enemySystem.emitState(io, now);
         this._disabledBroadcast = true;
       }
+    } else {
+      this._disabledBroadcast = false;
+      this.enemySystem.update(io, clock, players, dt, now, settings || {});
+    }
+    this.updateWildlife(io, clock, players, dt, now, settings);
+  }
+
+  // Vahşi hayat ayrı bir anahtarla kapatılabilir (admin ayarı), varsayılan açık.
+  updateWildlife(io, clock, players, dt, now, settings) {
+    if (settings && settings.enableWildlife === false) {
+      if (!this._wildlifeOffBroadcast) {
+        this.animalSystem.clear();
+        this.animalSystem.emitState(io, now);
+        this._wildlifeOffBroadcast = true;
+      }
       return;
     }
-    this._disabledBroadcast = false;
-    this.enemySystem.update(io, clock, players, dt, now, settings || {});
+    this._wildlifeOffBroadcast = false;
+    const clockState = clock && typeof clock.state === 'function' ? clock.state() : null;
+    this.animalSystem.bloodMoon = Boolean(clockState && clockState.bloodMoon);
+    const playersArr = players && players.all ? Object.values(players.all()) : [];
+    this.animalSystem.update(io, playersArr, dt, now, clock);
+  }
+
+  // İstemciden gelen av vuruşu: mesafe/bekleme/hasar sunucuda doğrulanır.
+  playerAttackAnimal(players, socketId, data) {
+    return this.animalSystem.handlePlayerAttack(players, socketId, data);
   }
 
   // İstemciden gelen oyuncu saldırısı: sunucu mesafe/bekleme süresini doğrular.

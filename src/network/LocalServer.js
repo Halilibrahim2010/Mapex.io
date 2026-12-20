@@ -4,12 +4,15 @@
 import {
   getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs,
   getAdminSettings, getCombatDefs, getAchievementsDefs, getProgressionDefs,
-  getFishingDefs, getShopDefs, getShopSellDefs, getWeatherDefs
+  getFishingDefs, getShopDefs, getShopSellDefs, getWeatherDefs,
+  getWildlifeDefs, getWildlifeGlobal
 } from '../core/ObjectDefs.js';
 import { getRecipe } from '../core/Crafting.js';
 import {
   pickRespawnPoint, PICKUP_RANGE, PICKUP_TARGET_RANGE, isPointBlocked,
-  dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt
+  dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt,
+  steerDirection, chooseFleeTarget, pickWanderTarget, findWaterEdge,
+  chooseDetour, spawnAllowed
 } from '../core/SharedRules.js';
 import {
   parseCommand,
@@ -54,6 +57,13 @@ export class LocalServer {
     this.debugState = { hitbox: false, grid: false, ray: false, ai: false };
     this.localEnemies = [];
     this.localEnemySeq = 0;
+    // Vahşi hayat (offline): sunucudaki AnimalSystem'in yerel karşılığı.
+    this.localAnimals = [];
+    this.localAnimalSeq = 0;
+    this.animalKillsByName = {};
+    this._animalSpawnAcc = 0;
+    this._lastAnimalBroadcastAt = 0;
+    this._lastAnimalAttackAt = 0;
     this.localGroupSeq = 0;
     this._welcomed = false;
     this.dead = false;
@@ -215,6 +225,9 @@ export class LocalServer {
         break;
       case 'playerAttack':
         this._playerAttack(data);
+        break;
+      case 'animalAttack':
+        this._animalAttack(data);
         break;
       case 'objectRemoved':
         this._fire('inventoryState', this._snapshot());
@@ -796,6 +809,7 @@ export class LocalServer {
     this._updateCampfireHeal(Number(deltaMs) || 0);
     this._updateRuinGuardians(Number(deltaMs) || 0);
     this._updateLocalEnemies(Number(deltaMs) || 0);
+    this._updateLocalAnimals(Number(deltaMs) || 0);
     // Sunucu yetkili saat/hava/kanlı ay değişimini istemciye yayınla.
     const previousKey = this._lastTimeStateKey;
     const state = this._timeState();
@@ -862,14 +876,21 @@ export class LocalServer {
     const spawnCfg = cfg.spawn || {};
     const count = Math.max(1, Math.floor(Number(spawnCfg.guardianCount) || 2));
     const detectRange = Math.max(300, Number(spawnCfg.guardianDetectRange) || 680);
+    const tetherRadius = Math.max(80, Number(spawnCfg.guardianLeashRadius) || 360);
+    const persistMs = Number.isFinite(Number(spawnCfg.guardianPersistMs))
+      ? Math.max(0, Number(spawnCfg.guardianPersistMs))
+      : 600000;
     const active = new Map();
     for (const site of this._ruinSiteCache.sites) {
       const dist = Math.hypot(site.x - player.x, site.y - player.y);
       active.set(site.id, { site, near: dist <= detectRange });
     }
-    // Uzaktaki bekçileri kaldır.
+    // Oyuncu uzaklaştı diye bekçiler hemen silinmez: harabede nöbette kalırlar.
+    // Yalnızca uzun süre (guardianPersistMs) kimse yaklaşmayan harabe temizlenir.
     for (const [siteId, state] of Array.from(this._ruinState.entries())) {
       if (active.has(siteId)) continue;
+      const lastNearAt = Number(state.lastNearAt) || 0;
+      if (lastNearAt > 0 && now - lastNearAt <= persistMs) continue;
       this.localEnemies = this.localEnemies.filter((e) => e.ruinId !== siteId);
       this._ruinState.delete(siteId);
     }
@@ -878,14 +899,11 @@ export class LocalServer {
       const alive = this.localEnemies.filter((e) => e.ruinId === siteId);
       let state = this._ruinState.get(siteId);
       if (!state) {
-        state = { nextAt: 0, hadAlive: false };
+        state = { nextAt: 0, hadAlive: false, lastNearAt: 0 };
         this._ruinState.set(siteId, state);
       }
-      if (!near) {
-        if (alive.length) this.localEnemies = this.localEnemies.filter((e) => e.ruinId !== siteId);
-        state.hadAlive = false;
-        continue;
-      }
+      if (near) state.lastNearAt = now;
+      if (!near) continue;
       if (alive.length) { state.hadAlive = true; continue; }
       if (state.hadAlive && state.nextAt <= now) {
         state.nextAt = now + 90000;
@@ -905,6 +923,9 @@ export class LocalServer {
         if (spawned) {
           spawned.ruinId = siteId;
           spawned.manual = true;
+          spawned.homeX = site.x;
+          spawned.homeY = site.y;
+          spawned.tetherRadius = tetherRadius;
         }
       }
       state.hadAlive = count > 0;
@@ -928,17 +949,44 @@ export class LocalServer {
       const dy = player.y - enemy.y;
       const dist = Math.hypot(dx, dy) || 1;
       const detect = Number(ai.detectionRange) || 500;
-      if (dist > detect) continue;
+      // Harabe bekçisi yuva bağlama: harabeden tetherRadius'tan fazla
+      // uzaklaşmak isterse yönü yuvaya döner; oyuncu da çemberin uzağındaysa
+      // onu kovalamaz.
+      const tetherRadius = enemy.ruinId
+        ? (Number(enemy.tetherRadius) || Math.max(80, Number(def.spawn && def.spawn.guardianLeashRadius) || 360))
+        : 0;
+      let moveDx = dx;
+      let moveDy = dy;
+      let moveDist = dist;
+      let movingHome = false;
+      let chasing = dist <= detect;
+      if (tetherRadius > 0 && Number.isFinite(Number(enemy.homeX))) {
+        const homeDx = enemy.x - enemy.homeX;
+        const homeDy = enemy.y - enemy.homeY;
+        const fromHome = Math.hypot(homeDx, homeDy);
+        if (fromHome >= tetherRadius) {
+          // Sınır aşıldı: oyuncu ne kadar yakın olursa olsun yuvaya dön.
+          moveDx = -homeDx;
+          moveDy = -homeDy;
+          moveDist = Math.max(1, fromHome);
+          movingHome = true;
+          chasing = true;
+        } else if (Math.hypot(player.x - enemy.homeX, player.y - enemy.homeY) > tetherRadius + 100) {
+          // Oyuncu dairenin dışında: bekçi yerinde kalır.
+          chasing = false;
+        }
+      }
+      if (!chasing) continue;
       const speed = Number(def.stats && def.stats.speed) || 70;
       const attackRange = Number(def.attack && def.attack.range) || 60;
-      if (dist > attackRange) {
-        const nextX = enemy.x + (dx / dist) * speed * dt;
-        const nextY = enemy.y + (dy / dist) * speed * dt;
+      if (movingHome || dist > attackRange) {
+        const nextX = enemy.x + (moveDx / moveDist) * speed * dt;
+        const nextY = enemy.y + (moveDy / moveDist) * speed * dt;
         const terrain = this.scene.terrain;
         if (!terrain || typeof terrain.isWaterAt !== 'function' || !terrain.isWaterAt(nextX, nextY)) {
           enemy.x = nextX;
           enemy.y = nextY;
-          enemy.facingLeft = dx < 0;
+          enemy.facingLeft = moveDx < 0;
           enemy.anim = 'walk';
           changed = true;
         }
@@ -948,8 +996,7 @@ export class LocalServer {
         if (damage > 0 && player.setHealth) {
           const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
           const next = Math.max(0, (Number(player.health) || max) - damage);
-          player.setHealth(next, max);
-          if (this.scene.onLocalHealthChanged) this.scene.onLocalHealthChanged(next);
+          player.setHealth(next, max, { kind: 'enemy', name: enemy.name || null });
         }
       }
     }
@@ -962,6 +1009,583 @@ export class LocalServer {
         projectiles: []
       });
     }
+  }
+
+  // --- Vahşi hayat (offline) ----------------------------------------------
+  // Sunucudaki AnimalSystem'in yerel eşdeğeri: aynı JSON tanımları, indirgenmiş
+  // davranış (otlanma + kaçma + domuz kovalaması). Tek oyuncuda da canlı dünya.
+  _wildlifeGlobal() {
+    return getWildlifeGlobal() || {};
+  }
+
+  _gameMinutes() {
+    const now = this._localNowMs();
+    const dayLength = this._dayLength();
+    if (!(dayLength > 0)) return 12 * 60;
+    return ((now % dayLength) / dayLength) * 24 * 60;
+  }
+
+  _animalWindowActive(name) {
+    const spawn = (getWildlifeDefs()[name] || {}).spawn || {};
+    const toMinutes = (value) => {
+      if (typeof value !== 'string' || !value.includes(':')) return null;
+      const [h, m] = value.split(':').map((part) => Number(part));
+      if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+      return h * 60 + m;
+    };
+    const start = toMinutes(spawn.startTime);
+    const end = toMinutes(spawn.endTime);
+    if (start === null || end === null || start === end) return true;
+    const minutes = this._gameMinutes();
+    if (start < end) return minutes >= start && minutes < end;
+    return minutes >= start || minutes < end;
+  }
+
+  _blockedForAnimal(x, y) {
+    const terrain = this.scene && this.scene.terrain;
+    const wx = Number(x) || 0;
+    const wy = Number(y) || 0;
+    // Su kontrolü oyuncuyla aynı ayak noktasından (+30px) yapılır.
+    if (terrain && typeof terrain.isWaterAt === 'function'
+      && (terrain.isWaterAt(wx, wy) || terrain.isWaterAt(wx, wy + 30))) return true;
+    const layer = this.scene && this.scene.layer;
+    if (layer && layer.colliders && typeof layer.colliders.values === 'function') {
+      const feetY = wy + 34;
+      const radius = 12;
+      for (const rect of layer.colliders.values()) {
+        if (!rect) continue;
+        if (rect.angle) {
+          const cos = Math.cos(rect.angle);
+          const sin = Math.sin(rect.angle);
+          const dx = wx - rect.cx;
+          const dy = feetY - rect.cy;
+          const lx = dx * cos + dy * sin;
+          const ly = -dx * sin + dy * cos;
+          if (Math.abs(lx) <= rect.w / 2 + radius && Math.abs(ly) <= rect.h / 2 + radius) return true;
+        } else if (
+          wx >= rect.x - radius && wx <= rect.x + rect.w + radius &&
+          feetY >= rect.y - radius && feetY <= rect.y + rect.h + radius
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // Offline engelden kaçınma: düz yol kapalıysa (su/nesne) açıyı kademeli
+  // açarak açık yön arar. Sunucudaki AnimalSystem.avoidObstacles ile aynı kural.
+  _steerLocalAnimal(animal, dirX, dirY, cfg = {}) {
+    const steered = steerDirection(
+      animal.x,
+      animal.y,
+      dirX,
+      dirY,
+      cfg,
+      (x, y) => this._blockedForAnimal(x, y),
+      { seed: animal.seed, sidePref: animal.avoidSide }
+    );
+    return steered ? { x: steered.x, y: steered.y } : null;
+  }
+
+  _biomeAtWorld(x, y) {
+    const terrain = this.scene && this.scene.terrain;
+    if (!terrain || typeof terrain.biomeAt !== 'function') return null;
+    const data = getGameData() || {};
+    const worldSize = (Number(data.chunkSize) || 16) * (Number(data.tileSize) || 32);
+    return terrain.biomeAt(Math.floor((Number(x) || 0) / worldSize), Math.floor((Number(y) || 0) / worldSize));
+  }
+
+  _spawnLocalAnimals(dtSec) {
+    const cfg = this._wildlifeGlobal();
+    const spawnCfg = cfg.spawn || {};
+    const maxAlive = Math.max(0, Number(spawnCfg.maxAlive) || 0);
+    const player = this.scene && this.scene.player;
+    if (!maxAlive || !player || this.dead) return;
+    this._animalSpawnAcc = (this._animalSpawnAcc || 0) + dtSec;
+    if (this._animalSpawnAcc < 1) return;
+    this._animalSpawnAcc = 0;
+    if (this.localAnimals.filter((animal) => !animal.dead).length >= maxAlive) return;
+
+    const defs = getWildlifeDefs() || {};
+    const activeNames = Object.keys(defs).filter(
+      (name) => this._animalWindowActive(name)
+    );
+    if (!activeNames.length) return;
+    const names = activeNames.filter((name) => {
+      const perType = Math.max(1, Number(defs[name].spawn?.maxAlive) || 6);
+      return this.localAnimals.filter((animal) => animal.name === name && !animal.dead).length < perType;
+    });
+    if (!names.length) return;
+    const weights = names.map((name) => Math.max(0, Number(defs[name].spawn?.weight) || 1));
+    const minDistance = Number(spawnCfg.minDistanceFromPlayer) || 420;
+    const maxDistance = Math.max(minDistance + 40, Number(spawnCfg.maxDistanceFromPlayer) || 1100);
+    const vp = (player && player.viewport) || {};
+    const halfW = (Number(vp.width) > 0 ? Number(vp.width) : 960) / 2 + 110;
+    const halfH = (Number(vp.height) > 0 ? Number(vp.height) : 540) / 2 + 110;
+    for (let attempt = 0; attempt < Math.max(1, Number(spawnCfg.attemptsPerTick) || 6); attempt++) {
+      let roll = Math.random() * weights.reduce((sum, w) => sum + w, 0);
+      let name = names[names.length - 1];
+      for (let i = 0; i < names.length; i++) {
+        roll -= weights[i];
+        if (roll <= 0) { name = names[i]; break; }
+      }
+      const biomes = Array.isArray(defs[name].spawn?.biomes) ? defs[name].spawn.biomes : null;
+      let placed = null;
+      for (let tryPoint = 0; tryPoint < 8 && !placed; tryPoint++) {
+        const side = Math.floor(Math.random() * 4);
+        const along = (span) => (Math.random() * 2 - 1) * span;
+        let x = Number(player.x) || 0;
+        let y = Number(player.y) || 0;
+        if (side === 0) x -= halfW;
+        else if (side === 1) x += halfW;
+        else if (side === 2) y -= halfH;
+        else y += halfH;
+        if (side <= 1) y += along(halfH);
+        else x += along(halfW);
+        const distance = Math.hypot(x - (Number(player.x) || 0), y - (Number(player.y) || 0));
+        if (distance < minDistance || distance > maxDistance) continue;
+        if (!spawnAllowed(this.localAnimals, x, y, spawnCfg)) continue;
+        if (this._blockedForAnimal(x, y)) continue;
+        if (biomes && !biomes.includes(this._biomeAtWorld(x, y))) continue;
+        placed = { x, y };
+      }
+      if (!placed) continue;
+      const stats = defs[name].stats || {};
+      const health = Math.max(1, Math.round(Number(stats.health) || 40));
+      const animal = {
+        id: `a${++this.localAnimalSeq}`,
+        name,
+        x: placed.x,
+        y: placed.y,
+        homeX: placed.x,
+        homeY: placed.y,
+        targetX: placed.x,
+        targetY: placed.y,
+        vx: 0,
+        vy: 0,
+        speed: Math.max(12, Number(stats.speed) || 60) * (0.92 + Math.random() * 0.16),
+        facingLeft: Math.random() < 0.5,
+        health,
+        maxHealth: health,
+        anim: 'idle',
+        dead: false,
+        state: 'idle',
+        nextStateAt: Date.now() + Math.random() * 1500,
+        panicUntil: 0,
+        angryUntil: 0,
+        stuckMs: 0,
+        detourUntil: 0,
+        detourAngle: 0,
+        lastAttackAt: 0,
+        seed: Math.random()
+      };
+      animal.avoidSide = animal.seed < 0.5 ? 1 : -1;
+      this.localAnimals.push(animal);
+      return;
+    }
+  }
+
+  _assignLocalWander(animal, behavior) {
+    const target = pickWanderTarget(
+      animal,
+      behavior,
+      (x, y) => this._blockedForAnimal(x, y),
+      Math.random
+    );
+    animal.targetX = target ? target.x : animal.homeX;
+    animal.targetY = target ? target.y : animal.homeY;
+  }
+
+  _findLocalWaterEdge(animal, scanRadius) {
+    const terrain = this.scene && this.scene.terrain;
+    if (!terrain || typeof terrain.isWaterAt !== 'function') return null;
+    return findWaterEdge(
+      animal.x,
+      animal.y,
+      animal.seed || 0,
+      scanRadius,
+      (x, y) => this._blockedForAnimal(x, y),
+      (x, y) => Boolean(terrain.isWaterAt(x, y))
+    );
+  }
+
+  // offline hayvan davranışı: otçul kaçar, domuz kovalar; diğerleri otlar,
+  // su içer ve sürü halinde dolaşır. Sunucudaki AnimalSystem ile aynı kurallar.
+  _updateLocalAnimals(deltaMs) {
+    const dt = Math.max(0, Math.min(250, Number(deltaMs) || 0)) / 1000;
+    if (dt <= 0) return;
+    const player = this.scene && this.scene.player;
+    if (!player) return;
+    this._spawnLocalAnimals(dt);
+    if (!this.localAnimals.length) return;
+
+    const defs = getWildlifeDefs() || {};
+    const globalCfg = this._wildlifeGlobal();
+    const steeringCfg = globalCfg.steering || {};
+    // Doğuş menzilinin epey dışına çıkan hayvan unutulur (kaynak korunur).
+    const despawnDistance = (Number(globalCfg.spawn?.maxDistanceFromPlayer) || 1100) * 1.6;
+    const now = Date.now();
+    const bloodMoon = this._timeState().bloodMoon;
+    let changed = false;
+    for (let i = this.localAnimals.length - 1; i >= 0; i--) {
+      const animal = this.localAnimals[i];
+      const def = defs[animal.name] || {};
+      if (animal.dead) {
+        if (now >= animal.deadUntil) { this.localAnimals.splice(i, 1); changed = true; }
+        continue;
+      }
+      const playerDistance = Math.hypot(animal.x - player.x, animal.y - player.y);
+      if (playerDistance > despawnDistance) { this.localAnimals.splice(i, 1); changed = true; continue; }
+
+      const flee = def.flee || {};
+      const attack = def.attack || {};
+      const behavior = def.behavior || {};
+      const aggressive = def.temperament === 'aggressive';
+      let dirX = 0;
+      let dirY = 0;
+      let speedFactor = 1;
+
+      const detection = (Number(attack.detectionRange) || 200) * (bloodMoon ? 1.4 : 1);
+      const territoryRadius = Number(def.territoryRadius) > 0
+        ? Number(def.territoryRadius)
+        : detection;
+      const playerFromHome = Math.hypot(player.x - animal.homeX, player.y - animal.homeY);
+      const hunting = aggressive && (playerFromHome <= territoryRadius || now < (animal.angryUntil || 0))
+        && playerDistance <= detection;
+      let panicking = now < (animal.panicUntil || 0);
+      if (!aggressive && playerDistance <= (Number(flee.radius) || 0) * (bloodMoon ? 1.25 : 1)) {
+        animal.panicUntil = now + (Number(flee.panicMs) || 3000);
+        const away = Math.atan2(animal.y - player.y, animal.x - player.x);
+        const escape = chooseFleeTarget(
+          animal.x,
+          animal.y,
+          away,
+          steeringCfg,
+          (x, y) => this._blockedForAnimal(x, y),
+          { seed: animal.seed || 0, sidePref: animal.avoidSide, distance: 260 }
+        );
+        if (escape) {
+          animal.targetX = escape.x;
+          animal.targetY = escape.y;
+          if (Number.isFinite(escape.angle)) animal.fleeAngle = escape.angle;
+        } else {
+          animal.targetX = animal.x;
+          animal.targetY = animal.y;
+        }
+        animal.state = 'flee';
+        panicking = true;
+      } else if (hunting) {
+        animal.angryUntil = now + 4000;
+        animal.targetX = player.x;
+        animal.targetY = player.y;
+        animal.state = 'hunt';
+        if (
+          playerDistance <= (Number(attack.hitRange) || 66) &&
+          now - animal.lastAttackAt >= (Number(attack.cooldownMs) || 1900)
+        ) {
+          animal.lastAttackAt = now;
+          animal.anim = 'attack';
+          const damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
+          if (damage > 0 && player.setHealth && !this.dead) {
+            const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+            const next = Math.max(0, (Number(player.health) || max) - damage);
+            player.setHealth(next, max, { kind: 'animal', name: animal.name || null });
+          }
+        }
+      } else {
+        if (aggressive && animal.state === 'hunt') {
+          animal.state = 'wander';
+          animal.targetX = animal.homeX;
+          animal.targetY = animal.homeY;
+          animal.nextStateAt = now + 700;
+        }
+        if (now >= animal.nextStateAt) {
+          if (panicking) {
+            animal.state = 'flee';
+            animal.nextStateAt = now + 700;
+          } else if (Math.random() < (Number(behavior.grazeChance) || 0)) {
+            animal.state = 'graze';
+            const rowMin = Number(behavior.grazeMsMin) || 1400;
+            const rowMax = Math.max(rowMin, Number(behavior.grazeMsMax) || 3000);
+            animal.nextStateAt = now + rowMin + Math.random() * (rowMax - rowMin);
+          } else if (Math.random() < (Number(behavior.drinkChance) || 0)) {
+            const drink = this._findLocalWaterEdge(animal, Number(behavior.drinkScanRadius) || 260);
+            if (drink) {
+              animal.state = 'drink';
+              animal.targetX = drink.x;
+              animal.targetY = drink.y;
+              animal.nextStateAt = now + (Number(behavior.drinkMs) || 2000);
+            } else {
+              animal.state = 'wander';
+              this._assignLocalWander(animal, behavior);
+              animal.nextStateAt = now + 2600 + Math.random() * 2800;
+            }
+          } else {
+            animal.state = 'wander';
+            this._assignLocalWander(animal, behavior);
+            animal.nextStateAt = now + 2600 + Math.random() * 2800;
+          }
+        }
+      }
+
+      if (animal.state === 'graze' && now < animal.nextStateAt) {
+        animal.vx = 0;
+        animal.vy = 0;
+        animal.anim = 'idle';
+        continue;
+      }
+
+      // Sürü: aynı türden yakın hayvanlarla ayrışma + hafif toplanma.
+      const herd = def.herd || {};
+      const separation = Number(herd.separationRadius) || 0;
+      const cohesionRadius = Number(herd.cohesionRadius) || 0;
+      const cohesionWeight = Number(herd.cohesionWeight) || 0;
+      let sepX = 0;
+      let sepY = 0;
+      let herdX = 0;
+      let herdY = 0;
+      let herdCount = 0;
+      for (const other of this.localAnimals) {
+        if (other === animal || other.name !== animal.name || other.dead) continue;
+        const dx = animal.x - other.x;
+        const dy = animal.y - other.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.001) continue;
+        if (separation && dist < separation) {
+          sepX += (dx / dist) * (1 - dist / separation);
+          sepY += (dy / dist) * (1 - dist / separation);
+        }
+        if (cohesionRadius && dist < cohesionRadius) {
+          herdX += other.x;
+          herdY += other.y;
+          herdCount++;
+        }
+      }
+
+      // Hedef bu turda değişmiş olabilir (kaçış/kovalama): yönü şimdi hesapla.
+      const targetDx = animal.targetX - animal.x;
+      const targetDy = animal.targetY - animal.y;
+      const distance = Math.hypot(targetDx, targetDy);
+      if (distance > 6) {
+        dirX = targetDx / distance;
+        dirY = targetDy / distance;
+      }
+      if (herdCount >= 1 && cohesionWeight > 0) {
+        const cx = herdX / herdCount - animal.x;
+        const cy = herdY / herdCount - animal.y;
+        const cd = Math.hypot(cx, cy);
+        if (cd > 6) {
+          dirX += (cx / cd) * cohesionWeight;
+          dirY += (cy / cd) * cohesionWeight;
+        }
+      }
+      dirX += sepX * 1.4;
+      dirY += sepY * 1.4;
+      const steerLen = Math.hypot(dirX, dirY);
+      if (steerLen > 0.001) {
+        dirX /= steerLen;
+        dirY /= steerLen;
+      } else {
+        dirX = 0;
+        dirY = 0;
+      }
+
+      speedFactor = animal.state === 'flee' || animal.state === 'hunt'
+        ? Number(flee.speedFactor) || 2.2
+        : 1;
+      if (panicking) speedFactor = Number(flee.speedFactor) || 2.2;
+      if (animal.state === 'drink' && now < animal.nextStateAt) speedFactor = 0.5;
+      if (animal.state === 'graze') speedFactor = 0;
+      if (dirX || dirY) {
+        if (animal.detourUntil && now < animal.detourUntil) {
+          dirX = Math.cos(animal.detourAngle || 0);
+          dirY = Math.sin(animal.detourAngle || 0);
+        }
+        const steered = this._steerLocalAnimal(animal, dirX, dirY, steeringCfg);
+        if (steered) {
+          dirX = steered.x;
+          dirY = steered.y;
+        } else {
+          const detour = chooseDetour(
+            animal.x,
+            animal.y,
+            dirX,
+            dirY,
+            animal.avoidSide || ((animal.seed || 0) < 0.5 ? 1 : -1),
+            steeringCfg,
+            (x, y) => this._blockedForAnimal(x, y)
+          );
+          if (detour) {
+            dirX = detour.x;
+            dirY = detour.y;
+            animal.detourAngle = detour.angle;
+          } else {
+            dirX = 0;
+            dirY = 0;
+          }
+        }
+      }
+      const prevX = animal.x;
+      const prevY = animal.y;
+      const vx = dirX * animal.speed * speedFactor;
+      const vy = dirY * animal.speed * speedFactor;
+      let nextX = animal.x + vx * dt;
+      let nextY = animal.y + vy * dt;
+      if (dirX || dirY) {
+        if (this._blockedForAnimal(nextX, nextY)) {
+          // Eksen bazlı kayma: engelin kenarına sürtünerek ilerleyebilir.
+          if (!this._blockedForAnimal(nextX, animal.y)) nextY = animal.y;
+          else if (!this._blockedForAnimal(animal.x, nextY)) nextX = animal.x;
+          else { nextX = animal.x; nextY = animal.y; }
+        }
+        if (nextX === animal.x && nextY === animal.y) {
+          animal.vx = 0;
+          animal.vy = 0;
+          animal.stuckMs = (animal.stuckMs || 0) + dt * 1000;
+          const unstuckMs = Math.max(120, Number(steeringCfg.unstuckMs) || 420);
+          if (animal.stuckMs >= unstuckMs) {
+            animal.stuckMs = 0;
+            animal.avoidSide = -(animal.avoidSide || ((animal.seed || 0) < 0.5 ? 1 : -1));
+            const detour = chooseDetour(
+              prevX,
+              prevY,
+              dirX,
+              dirY,
+              animal.avoidSide,
+              steeringCfg,
+              (x, y) => this._blockedForAnimal(x, y)
+            );
+            animal.detourAngle = detour
+              ? detour.angle
+              : Math.atan2(dirY, dirX) + animal.avoidSide * (Math.PI / 2);
+            animal.detourUntil = now + (Number(steeringCfg.detourMs) || 750);
+            if (!hunting && !panicking) {
+              animal.state = 'wander';
+              this._assignLocalWander(animal, behavior);
+              animal.nextStateAt = now + 1200;
+            }
+          }
+          animal.nextStateAt = Math.min(animal.nextStateAt, now + 400);
+          if (Math.abs(animal.vx) > 3) animal.facingLeft = animal.vx < 0;
+          else if (hunting) animal.facingLeft = player.x < animal.x;
+          else if (panicking) animal.facingLeft = player.x > animal.x;
+          animal.anim = panicking || hunting ? (nextX === prevX && nextY === prevY ? 'idle' : animal.anim) : 'idle';
+        } else {
+          const movedDx = nextX - prevX;
+          const movedDy = nextY - prevY;
+          animal.x = nextX;
+          animal.y = nextY;
+          animal.vx = dt > 0 ? movedDx / dt : 0;
+          animal.vy = dt > 0 ? movedDy / dt : 0;
+          if (Math.abs(animal.vx) > 3) animal.facingLeft = animal.vx < 0;
+          else if (Math.abs(animal.vy) > 3) {
+            if (hunting) animal.facingLeft = player.x < animal.x;
+            else if (panicking) animal.facingLeft = player.x > animal.x;
+          }
+          animal.anim = panicking || hunting ? 'run' : 'walk';
+          if (animal.state === 'drink') animal.anim = 'walk';
+          animal.stuckMs = Math.max(0, (animal.stuckMs || 0) - dt * 1200);
+          changed = true;
+          const remaining = Math.hypot(animal.targetX - animal.x, animal.targetY - animal.y);
+          if (remaining < 14) animal.nextStateAt = Math.min(animal.nextStateAt, now + 400);
+        }
+      } else {
+        animal.vx = 0;
+        animal.vy = 0;
+        animal.anim = 'idle';
+      }
+    }
+
+    if (now - this._lastAnimalBroadcastAt > 150) {
+      this._lastAnimalBroadcastAt = now;
+      this._fire('animalsState', { t: now, animals: this._animalSnapshot() });
+    }
+  }
+
+  _animalSnapshot() {
+    return this.localAnimals.map((animal) => ({
+      id: animal.id,
+      name: animal.name,
+      x: Math.round(animal.x),
+      y: Math.round(animal.y),
+      vx: Math.round(animal.vx),
+      vy: Math.round(animal.vy),
+      facingLeft: Boolean(animal.facingLeft),
+      health: Math.round(animal.health),
+      maxHealth: Math.round(animal.maxHealth),
+      anim: animal.anim,
+      dead: Boolean(animal.dead)
+    }));
+  }
+
+  // Av vuruşu (offline): mesafe/bekleme/hasar yerelde doğrulanır.
+  _animalAttack(data) {
+    const player = this.scene && this.scene.player;
+    if (!player || this.dead || !data) return;
+    const animal = this.localAnimals.find((entry) => entry.id === (data.targetId || data.id));
+    if (!animal || animal.dead) return;
+    const combat = getCombatDefs() || {};
+    const attack = (combat.player && combat.player.attack) || {};
+    const cooldown = Number(attack.cooldownMs) || 420;
+    const now = Date.now();
+    if (now - (this._lastAnimalAttackAt || 0) < cooldown) return;
+    if (Math.hypot(animal.x - player.x, animal.y - player.y) > (Number(attack.range) || 95) + 40) return;
+    this._lastAnimalAttackAt = now;
+    const heldDef = player.heldItemId ? getObjectDef(player.heldItemId) : null;
+    const usable = heldDef ? this._toolUsable(player.heldItemId) : false;
+    const weaponBonus = heldDef && heldDef.weapon && usable
+      ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
+      : 0;
+    const damage = (Number(attack.damage) || 25) + weaponBonus;
+    if (heldDef && heldDef.weapon && usable) {
+      this._wearTool(player.heldItemId, 1);
+      this._fire('inventoryState', this._snapshot());
+    }
+    animal.health = Math.max(0, animal.health - damage);
+    animal.panicUntil = now + 3000;
+    let killed = false;
+    if (animal.health <= 0) {
+      animal.dead = true;
+      animal.anim = 'death';
+      animal.deadUntil = now + 2200;
+      killed = true;
+      this._recordAnimalKill(animal);
+    }
+    this._fire('animalHit', {
+      targetId: animal.id,
+      kind: 'animal',
+      damage,
+      health: animal.health,
+      killed
+    });
+    this._fire('animalsState', { t: now, animals: this._animalSnapshot() });
+  }
+
+  // Av ödülü: ganimet yere serilir, XP verilir, başarım sayaçları güncellenir.
+  _recordAnimalKill(animal) {
+    if (!animal || !animal.name) return;
+    const def = (getWildlifeDefs() || {})[animal.name] || {};
+    const loot = Array.isArray(def.loot) ? def.loot : [];
+    const drops = [];
+    for (const entry of loot) {
+      if (!entry || !getObjectDef(entry.itemId)) continue;
+      if (entry.chance !== undefined && Math.random() > Math.max(0, Math.min(1, Number(entry.chance)))) continue;
+      const min = Math.max(1, Math.floor(Number(entry.count) || 1));
+      const max = Math.max(min, Math.floor(Number(entry.countMax) || min));
+      const count = min + Math.floor(Math.random() * (max - min + 1));
+      for (let i = 0; i < count; i++) {
+        drops.push({ id: `d${++this.dropSeq}`, itemId: entry.itemId, x: animal.x, y: animal.y, at: Date.now() });
+      }
+    }
+    if (drops.length) {
+      this.drops.push(...drops);
+      this._fire('dropsSpawned', { drops });
+    }
+    this.animalKillsByName[animal.name] = (this.animalKillsByName[animal.name] || 0) + 1;
+    this._grantXp('killAnimal', Number(def.xp) || 0);
+    this._unlockByTrigger('kill_animal');
+    this._unlockByTrigger('kill_animal_type');
   }
 
   _updateCampfireHeal(deltaMs) {
@@ -1110,11 +1734,13 @@ export class LocalServer {
   }
 
   // Deneyim puanı (shared/economy.json (progression)): seviye atlanırsa levelUp yayınlar.
-  _grantXp(reasonKey) {
+  _grantXp(reasonKey, amountOverride) {
     const session = this.scene && this.scene.session;
     if (!session || typeof session.addXp !== 'function') return;
     const progression = getProgressionDefs();
-    const amount = Number(progression.xp[reasonKey]);
+    const amount = Number.isFinite(Number(amountOverride)) && Number(amountOverride) > 0
+      ? Number(amountOverride)
+      : Number(progression.xp[reasonKey]);
     if (!Number.isFinite(amount) || amount <= 0) return;
     try {
       const result = session.addXp(amount, reasonKey, progression.xpPerLevel);
@@ -1189,6 +1815,12 @@ export class LocalServer {
         const names = Object.keys(getEnemyDefs() || {});
         const perType = Number(def.countPerType) || 3;
         if (!names.length || !names.every((n) => (this.killsByName[n] || 0) >= perType)) continue;
+      } else if (trigger === 'kill_animal') {
+        value = Object.values(this.animalKillsByName).reduce((a, b) => a + b, 0);
+        if (value < needed) continue;
+      } else if (trigger === 'kill_animal_type') {
+        const name = def.animal;
+        if (!name || (this.animalKillsByName[name] || 0) < needed) continue;
       } else if (trigger === 'craft') {
         if (this.craftsMade < needed) continue;
       } else if (trigger === 'survive_days') {
@@ -1744,6 +2376,10 @@ export class LocalServer {
     if (def && Array.isArray(def.loot) && def.loot.length) {
       for (const entry of def.loot) {
         if (!entry || !getObjectDef(entry.itemId)) continue;
+        if (entry.chance !== undefined && entry.chance !== null) {
+          const chance = Number(entry.chance);
+          if (Number.isFinite(chance) && Math.random() > Math.max(0, Math.min(1, chance))) continue;
+        }
         const min = Math.max(1, Math.floor(Number(entry.count) || 1));
         const max = Math.max(min, Math.floor(Number(entry.countMax) || min));
         const count = min + Math.floor(Math.random() * (max - min + 1));

@@ -2,6 +2,7 @@
 // yan yana gösterir. Bir eşyaya tıklamak yığını diğer tarafa aktarır.
 // İçerik tamamen sunucudan gelen "chestState" + envanter durumundan gelir.
 import { UI_DEPTH } from './uiDepth.js';
+import { attachPressFeedback } from './ButtonFeedback.js';
 
 const PANEL_W = 420;
 const PANEL_H = 580;
@@ -81,12 +82,14 @@ export class ChestPanel {
       const bg = scene.add.rectangle(bx, cy + h / 2 - 34, 122, 34, color)
         .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive();
       group.add(bg);
-      group.add(scene.add.text(bx, cy + h / 2 - 34, label, {
+      const text = scene.add.text(bx, cy + h / 2 - 34, label, {
         fontFamily: 'Monocraft', fontSize: '14px', fontStyle: 'bold', color: '#ffffff'
-      }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
+      }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+      group.add(text);
       bg.on('pointerover', () => bg.setFillStyle(0x4cd964));
       bg.on('pointerout', () => bg.setFillStyle(color));
       bg.on('pointerup', onPress);
+      attachPressFeedback(scene, bg, { partners: [text] });
     };
     makeButton(cx - 130, 'Hepsini Al', 0x3a4a5a, () => {
       if (this.scene.network) this.scene.network.sendChestTake(this.id, 'all');

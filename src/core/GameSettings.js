@@ -5,6 +5,11 @@ const STORAGE_KEY = 'mapex.settings.v1';
 const DEFAULTS = {
   masterVolume: 0.8,   // tüm sesler (efektler + ambiyans)
   ambienceVolume: 1,   // ortam sesleri (kuş, cırcır, su)
+  // V-Sync açıkken kare sınırı yoktur: tarayıcı çizim döngüsü monitörün
+  // tazeleme hızında (ör. 180 Hz ekranda 180 FPS) çalışır. Kapalıyken
+  // fpsLimit sınırı uygulanır (0 = sınırsız).
+  vsync: true,
+  fpsLimit: 0,
   chatName: '',        // sohbette "ben" sayılan ek ad (boşsa oyuncu adı kullanılır)
   chatMentions: '',    // ek bahsetme kelimeleri, virgülle: "ali,mehmet"
   keys: {
@@ -31,6 +36,11 @@ function sanitize(saved) {
   if (base.keys.timeSkip === 'SHIFT') base.keys.timeSkip = DEFAULTS.keys.timeSkip;
   base.chatName = typeof base.chatName === 'string' ? base.chatName : DEFAULTS.chatName;
   base.chatMentions = typeof base.chatMentions === 'string' ? base.chatMentions : DEFAULTS.chatMentions;
+  base.vsync = base.vsync !== false;
+  const rawFps = Number(base.fpsLimit);
+  base.fpsLimit = Number.isFinite(rawFps) && rawFps > 0
+    ? Math.min(1000, Math.round(rawFps))
+    : 0;
   return base;
 }
 
@@ -70,6 +80,23 @@ export function setVolume(kind, value) {
   const clamped = Math.max(0, Math.min(1, value));
   if (kind === 'master') s.masterVolume = clamped;
   else if (kind === 'ambience') s.ambienceVolume = clamped;
+  save();
+  notify();
+}
+
+// V-Sync tercihi: açıkken kare sınırı yok (monitör tazeleme hızı).
+export function setVsync(enabled) {
+  const s = getSettings();
+  s.vsync = Boolean(enabled);
+  save();
+  notify();
+}
+
+// İsteğe bağlı FPS sınırı (0 = sınırsız; V-Sync kapalıyken uygulanır).
+export function setFpsLimit(value) {
+  const s = getSettings();
+  const n = Number(value);
+  s.fpsLimit = Number.isFinite(n) && n > 0 ? Math.min(1000, Math.round(n)) : 0;
   save();
   notify();
 }

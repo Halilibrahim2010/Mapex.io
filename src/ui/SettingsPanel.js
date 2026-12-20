@@ -3,7 +3,9 @@
 // Panel açıkken oyun durur (scene.settingsOpen), bu yüzden tuş atarken karakter
 // hareket etmez ve aksiyonlar tetiklenmez.
 import { UI_DEPTH } from './uiDepth.js';
-import { getSettings, setVolume, setBinding, setChatText, keyCodeName } from '../core/GameSettings.js';
+import { attachPressFeedback } from './ButtonFeedback.js';
+import { getSettings, setVolume, setBinding, setChatText, keyCodeName, setVsync, setFpsLimit } from '../core/GameSettings.js';
+import { nextFpsLimit } from '../core/FrameLimiter.js';
 
 const PANEL_W = 460;
 const PANEL_H = 680;
@@ -39,6 +41,7 @@ export class SettingsPanel {
     this.open = false;
     this.listeningAction = null; // tuş beklenen aksiyon adı (null: beklemiyoruz)
     this.keyButtons = {};
+    this.settingButtons = {};    // görüntü ayarları: V-Sync / FPS düğmeleri
     this.textRows = {};          // sohbet metin ayarları: tıkla-yaz satırları
     this.editingText = null;     // yazılan metin ayarının anahtarı
     this.onBack = null;
@@ -55,6 +58,7 @@ export class SettingsPanel {
     this.onBack = onBack || null;
     this.listeningAction = null;
     this.keyButtons = {};
+    this.settingButtons = {};
     this.textRows = {};
     this.editingText = null;
 
@@ -74,29 +78,36 @@ export class SettingsPanel {
 
     let y = ch / 2 - PANEL_H / 2 + 70;
     this._addSlider('Ana Ses', 'master', y);
-    y += 56;
+    y += 42;
     this._addSlider('Ortam Sesleri', 'ambience', y);
-    y += 68;
+    y += 44;
+
+    group.add(scene.add.text(cw / 2, y, 'GÖRÜNTÜ', {
+      fontFamily: 'Monocraft', fontSize: '16px', color: '#4cd964'
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 2).setScrollFactor(0));
+    y += 22;
+    this._addDisplayRow(y);
+    y += 38;
 
     group.add(scene.add.text(cw / 2, y, 'TUŞ ATAMALARI', {
       fontFamily: 'Monocraft', fontSize: '16px', color: '#4cd964'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 2).setScrollFactor(0));
-    y += 34;
+    y += 22;
 
     for (const ka of KEY_ACTIONS) {
       this._addKeyRow(ka.label, ka.action, y);
-      y += 34;
+      y += 30;
     }
 
-    y += 12;
+    y += 8;
     group.add(scene.add.text(cw / 2, y, 'SOHBET', {
       fontFamily: 'Monocraft', fontSize: '16px', color: '#4cd964'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 2).setScrollFactor(0));
-    y += 24;
+    y += 22;
 
     for (const field of CHAT_TEXT_FIELDS) {
       this._addTextRow(field.label, field.key, y);
-      y += 32;
+      y += 34;
     }
 
     this._addBackButton(cw / 2, ch / 2 + PANEL_H / 2 - 34);
@@ -125,6 +136,7 @@ export class SettingsPanel {
     if (this.group) this.group.destroy(true);
     this.group = null;
     this.keyButtons = {};
+    this.settingButtons = {};
     this.textRows = {};
     if (this._onPointerMove && this.scene.input) {
       this.scene.input.off('pointermove', this._onPointerMove);
@@ -240,6 +252,57 @@ export class SettingsPanel {
     if (out) out.gain.value = value;
   }
 
+  // V-Sync ve FPS sınırı: tek satırda iki kompakt düğme. V-Sync açıkken
+  // tarayıcı monitörün tazeleme hızında çalışır (180 Hz ekran → 180 FPS).
+  _addDisplayRow(y) {
+    const scene = this.scene;
+    const cw = scene.cameras.main.width;
+    const makeButton = (x, initialText) => {
+      const btn = scene.add.rectangle(x, y, 190, 28, 0x333333)
+        .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive();
+      const label = scene.add.text(x, y, initialText, {
+        fontFamily: 'Monocraft', fontSize: '14px', fontStyle: 'bold', color: '#ffe9b0'
+      }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+      this.group.add(btn);
+      this.group.add(label);
+      attachPressFeedback(scene, btn, { partners: [label] });
+      return { btn, label };
+    };
+    const vsync = makeButton(cw / 2 - 104, '');
+    const fps = makeButton(cw / 2 + 104, '');
+    this.settingButtons = { vsync, fps };
+    const refresh = () => {
+      const s = getSettings();
+      vsync.label.setText(`V-Sync: ${s.vsync ? 'AÇIK' : 'KAPALI'}`);
+      if (s.vsync) {
+        // V-Sync açıkken FPS sınırı devrede değildir; etkin mod açıkça yazar.
+        fps.label.setText('FPS: V-Sync');
+      } else {
+        const limit = Number(s.fpsLimit) || 0;
+        fps.label.setText(`FPS: ${limit > 0 ? limit : 'Sınırsız'}`);
+      }
+    };
+    refresh();
+    vsync.btn.on('pointerup', () => {
+      if (!this.open) return;
+      setVsync(!getSettings().vsync);
+      refresh();
+    });
+    fps.btn.on('pointerup', () => {
+      if (!this.open) return;
+      const s = getSettings();
+      if (s.vsync) {
+        // FPS düğmesine basmak V-Sync'i kapatır; kayıtlı olumlu bir sınır
+        // varsa geri yüklenir, yoksa ilk sınırlı seçenek (60 FPS) seçilir.
+        setVsync(false);
+        if ((Number(s.fpsLimit) || 0) <= 0) setFpsLimit(nextFpsLimit(0));
+      } else {
+        setFpsLimit(nextFpsLimit(Number(s.fpsLimit) || 0));
+      }
+      refresh();
+    });
+  }
+
   _addKeyRow(label, action, y) {
     const scene = this.scene;
     const cw = scene.cameras.main.width;
@@ -263,6 +326,7 @@ export class SettingsPanel {
       this.listeningAction = action;
       btnText.setText('...');
     });
+    attachPressFeedback(scene, btn, { partners: [btnText] });
   }
 
   _refreshKeyButtons() {
@@ -364,11 +428,13 @@ export class SettingsPanel {
     const btn = scene.add.rectangle(x, y, 140, 38, 0x333333)
       .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive();
     this.group.add(btn);
-    this.group.add(scene.add.text(x, y, 'GERİ', {
+    const label = scene.add.text(x, y, 'GERİ', {
       fontFamily: 'Monocraft', fontSize: '20px', fontStyle: 'bold', color: '#ffffff'
-    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+    this.group.add(label);
     btn.on('pointerover', () => btn.setFillStyle(0x4cd964));
     btn.on('pointerout', () => btn.setFillStyle(0x333333));
     btn.on('pointerup', () => { if (this.open) this.closePanel(); });
+    attachPressFeedback(scene, btn, { partners: [label] });
   }
 }

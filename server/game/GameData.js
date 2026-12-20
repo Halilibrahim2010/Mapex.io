@@ -20,6 +20,7 @@ const creatures = readSharedJson('creatures.json', { animations: {}, combat: {},
 const economy = readSharedJson('economy.json', { achievements: [], progression: {}, shop: {} });
 const gameplay = readSharedJson('gameplay.json', { crafting: {}, fishing: {}, events: {}, help: {} });
 const environment = readSharedJson('environment.json', { audio: {}, weather: {} });
+const wildlife = readSharedJson('wildlife.json', { global: {}, animals: {} });
 
 const enemies = creatures.enemies || { global: {}, enemies: {} };
 const combat = creatures.combat || {
@@ -82,6 +83,19 @@ function enemyDef(name) {
 
 function enemyNames() {
   return Object.keys(enemies.enemies || {});
+}
+
+// Vahşi hayat (shared/wildlife.json): tür tanımları ve genel ayarlar.
+function wildlifeGlobal() {
+  return wildlife.global || {};
+}
+
+function animalDef(name) {
+  return (wildlife.animals || {})[name] || null;
+}
+
+function animalNames() {
+  return Object.keys(wildlife.animals || {});
 }
 
 function combatDefs() {
@@ -273,6 +287,9 @@ module.exports = {
   enemiesGlobal,
   enemyDef,
   enemyNames,
+  wildlifeGlobal,
+  animalDef,
+  animalNames,
   combatDefs,
   animationsDefs,
   eventsDefs,
