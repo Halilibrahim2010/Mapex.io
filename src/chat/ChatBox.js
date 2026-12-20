@@ -3,6 +3,15 @@
 // toggle() ve submit() cagirir. Yerlesim buyutme sirasinda yeniden kurulur.
 import { UI_DEPTH } from '../ui/uiDepth.js';
 import { MAX_MESSAGE_LENGTH } from './ChatTypes.js';
+import { completeAtCursor, applyCompletion } from './ChatAutocomplete.js';
+import { objectDefs, getEnemyDefs } from '../core/ObjectDefs.js';
+import {
+  handleTextEditKey,
+  insertText,
+  selectionRange,
+  measureTextWidth,
+  readClipboardFallback
+} from '../ui/TextInputHelper.js';
 
 const TITLE = 'SOHBET';
 const PADDING = 10;
@@ -38,6 +47,11 @@ export class ChatBox {
     this.margin = 16;
     this.dirty = false;
     this._text = '';
+    this._cursor = 0;
+    this._anchor = null;
+    this._tabState = null;
+    this._lastPasteAt = 0;
+    this._onPaste = null;
     this._setupKeyboard();
   }
 
@@ -46,14 +60,17 @@ export class ChatBox {
   // Phaser'in klavye yakalamasi acik olmali: aksi halde Enter/ok tuslari
   // tarayicida varsayilan davranisa gider.
   _setupKeyboard() {
-    const keyboard = this.scene.input.keyboard;
+    const keyboard = this.scene && this.scene.input && this.scene.input.keyboard;
     if (!keyboard) return;
     keyboard.enabled = true;
-    keyboard.addCapture(['SPACE', 'UP', 'DOWN', 'ENTER']);
+    keyboard.addCapture([
+      'SPACE', 'UP', 'DOWN', 'LEFT', 'RIGHT',
+      'ENTER', 'TAB', 'HOME', 'END', 'DELETE', 'BACKSPACE'
+    ]);
   }
 
   // MainScene'deki tek klavye dinleyicisi buraya yonlendirir: pencere acikken
-  // tum tuslar (yazma, ok tuslari, Enter, Backspace) sohbete gider.
+  // tum tuslar (yazma, ok tuslari, Tab, Enter, Backspace) sohbete gider.
   // ESC kapatma tusudur: burada tuketilir, boylece pause menu acilmaz.
   handleKeydown(event) {
     if (!this.open) return false;
@@ -62,7 +79,15 @@ export class ChatBox {
       this._consumeEscape();
       return true;
     }
-    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    if (event.altKey) return false;
+    if (event.ctrlKey || event.metaKey) {
+      const lower = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+      if (lower === 'a' || lower === 'c' || lower === 'x' || lower === 'v'
+        || event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Backspace') {
+        return this.handleKey(event);
+      }
+      return false;
+    }
     return this.handleKey(event);
   }
 
@@ -93,11 +118,46 @@ export class ChatBox {
     if (this.open) return;
     this.open = true;
     this._build();
+    this._attachPaste();
     if (this.onOpenStateChange) this.onOpenStateChange(true);
+  }
+
+  _attachPaste() {
+    if (this._onPaste || typeof window === 'undefined' || !window.addEventListener) return;
+    this._onPaste = (event) => {
+      if (!this.open) return;
+      const raw = event && event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+      if (!raw) return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      this._lastPasteAt = Date.now();
+      this._applyPaste(raw);
+    };
+    window.addEventListener('paste', this._onPaste);
+  }
+
+  _detachPaste() {
+    if (!this._onPaste || typeof window === 'undefined' || !window.removeEventListener) return;
+    window.removeEventListener('paste', this._onPaste);
+    this._onPaste = null;
+  }
+
+  _applyPaste(rawText) {
+    if (!this.open || !rawText) return;
+    this._tabState = null;
+    const next = insertText(
+      { text: this._text, cursor: this._cursor, anchor: this._anchor },
+      rawText,
+      MAX_MESSAGE_LENGTH
+    );
+    this._text = next.text;
+    this._cursor = next.cursor;
+    this._anchor = next.anchor;
+    this._renderInput();
   }
 
   close() {
     if (!this.open) return;
+    this._detachPaste();
     if (this._detachResize) {
       this._detachResize();
       this._detachResize = null;
@@ -105,12 +165,17 @@ export class ChatBox {
     this._resizing = false;
     this.open = false;
     this._text = '';
+    this._cursor = 0;
+    this._anchor = null;
+    this._tabState = null;
     this.model.lookbackIndex = this.model.lookback.length;
     if (this.group) {
       this.group.destroy(true);
       this.group = null;
     }
     this.lines = [];
+    this.selectionBg = null;
+    this.hintText = null;
     if (this.onOpenStateChange) this.onOpenStateChange(false);
   }
 
@@ -118,11 +183,16 @@ export class ChatBox {
   rebuild() {
     if (!this.open) return;
     const text = this._text;
+    const cursor = this._cursor;
+    const anchor = this._anchor;
     const resizing = this._resizing;
     this.close();
     this.open = true;
     this._text = text;
+    this._cursor = Math.max(0, Math.min(text.length, cursor));
+    this._anchor = anchor === null ? null : Math.max(0, Math.min(text.length, anchor));
     this._build();
+    this._attachPaste();
     // Sürükleme sırasında yeniden kurulum olur; aktif boyutlandırma durumu
     // korunmazsa hareket bir sonraki karede kesilir.
     this._resizing = resizing;
@@ -209,13 +279,35 @@ export class ChatBox {
     }).setOrigin(0, 0).setDepth(depth + 1).setScrollFactor(0);
     group.add(this.inputPrefix);
 
-    this.inputText = scene.add.text(x + 24, y + 9, '', {
+    this._inputOriginX = x + 24;
+    this._inputOriginY = y + 9;
+    this._inputMaxW = Math.max(40, width - 36);
+
+    // Secili metin vurgusu (Ctrl+A veya Shift+Ok ile secilince arkasinda gorunur).
+    this.selectionBg = scene.add.rectangle(this._inputOriginX, y + 7, 0, 20, 0x3b82f6, 0.45)
+      .setOrigin(0, 0).setDepth(depth + 1).setScrollFactor(0).setVisible(false);
+    group.add(this.selectionBg);
+
+    this.inputText = scene.add.text(this._inputOriginX, this._inputOriginY, '', {
       fontFamily: 'Monocraft', fontSize: '16px', color: '#ffffff',
       wordWrap: { width: width - 40 }
-    }).setOrigin(0, 0).setDepth(depth + 1).setScrollFactor(0);
+    }).setOrigin(0, 0).setDepth(depth + 2).setScrollFactor(0);
     group.add(this.inputText);
 
-    bg.on('pointerdown', () => { this._text = ''; this._renderInput(); });
+    // Tab tamamlama onizleme satiri: yazi kutusunun hemen ustunde soluk gosterilir.
+    this.hintText = scene.add.text(x + 6, y - 16, '', {
+      fontFamily: 'Monocraft', fontSize: '11px', color: '#9fe8a8',
+      backgroundColor: 'rgba(13, 19, 13, 0.85)',
+      padding: { x: 4, y: 1 }
+    }).setOrigin(0, 0).setDepth(depth + 3).setScrollFactor(0).setVisible(false);
+    group.add(this.hintText);
+
+    bg.on('pointerdown', () => {
+      this._cursor = this._text.length;
+      this._anchor = null;
+      this._tabState = null;
+      this._renderInput();
+    });
     this._renderInput();
   }
 
@@ -266,42 +358,127 @@ export class ChatBox {
     this.rebuild();
   }
 
-  // --- Yazma / gonderme ---------------------------------------------------
+  // --- Yazma / imlec / Tab tamamlama / gonderme ----------------------------
+
+  _autocompleteSources() {
+    const players = [];
+    if (this.scene && this.scene.playerName) players.push(this.scene.playerName);
+    if (this.scene && this.scene.chat && typeof this.scene.chat.remoteNames === 'function') {
+      players.push(...this.scene.chat.remoteNames());
+    }
+    let items = [];
+    let itemNames = [];
+    try {
+      const defs = objectDefs() || {};
+      items = Object.keys(defs).filter((id) => defs[id] && defs[id].kind === 'resource');
+      itemNames = Object.values(defs).map((d) => d && d.name).filter(Boolean);
+    } catch (error) { /* test ortaminda veri yuklenmemis olabilir */ }
+    let enemies = [];
+    try {
+      enemies = Object.keys(getEnemyDefs() || {});
+    } catch (error) { /* yoksay */ }
+    const history = (this.model && Array.isArray(this.model.lookback)) ? this.model.lookback : [];
+    return { players, items, itemNames, enemies, history };
+  }
+
+  _handleTab(shiftKey = false) {
+    const dir = shiftKey ? -1 : 1;
+    if (this._tabState && this._tabState.candidates.length > 0) {
+      const total = this._tabState.candidates.length;
+      this._tabState.index = (this._tabState.index + dir + total) % total;
+      const chosen = this._tabState.candidates[this._tabState.index];
+      const applied = applyCompletion(
+        this._tabState.baseText,
+        this._tabState.replaceStart,
+        this._tabState.replaceEnd,
+        chosen
+      );
+      this._text = applied.text;
+      this._cursor = applied.cursor;
+      this._anchor = null;
+      this._renderInput();
+      return true;
+    }
+
+    const result = completeAtCursor(this._text, this._cursor, this._autocompleteSources());
+    if (!result || !result.candidates.length) return true;
+    const index = dir < 0 ? result.candidates.length - 1 : 0;
+    this._tabState = {
+      baseText: this._text,
+      baseCursor: this._cursor,
+      replaceStart: result.replaceStart,
+      replaceEnd: result.replaceEnd,
+      candidates: result.candidates,
+      index
+    };
+    const chosen = result.candidates[index];
+    const applied = applyCompletion(
+      this._tabState.baseText,
+      result.replaceStart,
+      result.replaceEnd,
+      chosen
+    );
+    this._text = applied.text;
+    this._cursor = applied.cursor;
+    this._anchor = null;
+    this._renderInput();
+    return true;
+  }
 
   handleKey(event) {
-    if (!this.open) return false;
+    if (!this.open || !event) return false;
     const key = event.key;
+    if (key === 'Tab') {
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      this._anchor = null;
+      return this._handleTab(Boolean(event.shiftKey));
+    }
+    this._tabState = null;
+
     if (key === 'Enter') {
       this.submit();
       return true;
     }
-    if (key === 'Backspace') {
-      this._text = this._text.slice(0, -1);
-      this._renderInput();
-      return true;
-    }
     if (key === 'ArrowUp' || key === 'ArrowDown') {
       this._text = this.model.navigate(key === 'ArrowUp' ? -1 : 1, this._text);
+      this._cursor = this._text.length;
+      this._anchor = null;
       this._renderInput();
       return true;
     }
-    if (key.length === 1 && this._text.length < MAX_MESSAGE_LENGTH) {
-      this._text += key;
-      this._renderInput();
-      return true;
+
+    const edited = handleTextEditKey(
+      { text: this._text, cursor: this._cursor, anchor: this._anchor },
+      event,
+      { maxLength: MAX_MESSAGE_LENGTH }
+    );
+    if (!edited.handled) return false;
+    this._text = edited.text;
+    this._cursor = edited.cursor;
+    this._anchor = edited.anchor;
+    if (edited.needsPasteFallback) {
+      const triggeredAt = Date.now();
+      setTimeout(() => {
+        if (!this.open || this._lastPasteAt >= triggeredAt) return;
+        readClipboardFallback((pasted) => this._applyPaste(pasted));
+      }, 20);
     }
-    return false;
+    this._renderInput();
+    return true;
   }
 
   submit() {
     const text = this._text.trim();
     if (!text) return;
+    this._tabState = null;
     const result = this.onSend ? this.onSend(text) : null;
     if (result && result.error) {
       this.addSystem(result.error);
       return;
     }
     this._text = '';
+    this._cursor = 0;
+    this._anchor = null;
     this._renderInput();
     this._renderLog();
   }
@@ -314,10 +491,62 @@ export class ChatBox {
 
   _renderInput() {
     if (!this.inputText) return;
-    this.inputText.setText(this._text + '_');
+    const pos = Math.max(0, Math.min(this._text.length, this._cursor));
+    this._cursor = pos;
+    const sel = selectionRange({ text: this._text, cursor: pos, anchor: this._anchor });
+    if (sel) {
+      this.inputText.setText(this._text);
+      if (this.selectionBg) {
+        const startX = measureTextWidth(this._text.slice(0, sel.start), '16px Monocraft');
+        const selW = Math.max(4, measureTextWidth(this._text.slice(sel.start, sel.end), '16px Monocraft'));
+        const maxW = Math.max(4, (this._inputMaxW || 360) - startX);
+        this.selectionBg.setPosition((this._inputOriginX || 0) + startX, (this._inputOriginY || 0) - 2);
+        this.selectionBg.setSize(Math.min(selW, maxW), 20);
+        this.selectionBg.setVisible(true);
+      }
+    } else {
+      if (this.selectionBg) this.selectionBg.setVisible(false);
+      // Imlec sondayken klasik "_" gosterilir; metnin icindeyken "|" ile tam konum bellidir.
+      const display = pos === this._text.length
+        ? this._text + '_'
+        : this._text.slice(0, pos) + '|' + this._text.slice(pos);
+      this.inputText.setText(display);
+    }
     if (this.inputPrefix) {
       this.inputPrefix.setColor(this._text.startsWith('#') ? COLORS.private : COLORS.name);
     }
+    this._renderAutocompleteHint();
+  }
+
+  _renderAutocompleteHint() {
+    if (!this.hintText) return;
+    if (!this._text.trim()) {
+      this.hintText.setVisible(false);
+      return;
+    }
+    if (this._tabState && this._tabState.candidates.length > 0) {
+      const total = this._tabState.candidates.length;
+      const idx = this._tabState.index;
+      const preview = this._tabState.candidates
+        .slice(idx, idx + 4)
+        .map((c) => c.label)
+        .join('  •  ');
+      this.hintText.setText(`Tab (${idx + 1}/${total}): ${preview}`);
+      this.hintText.setVisible(true);
+      return;
+    }
+    const suggestion = completeAtCursor(this._text, this._cursor, this._autocompleteSources());
+    if (!suggestion || !suggestion.candidates.length) {
+      this.hintText.setVisible(false);
+      return;
+    }
+    const preview = suggestion.candidates
+      .slice(0, 3)
+      .map((c) => c.label)
+      .join('  •  ');
+    const more = suggestion.candidates.length > 3 ? ` (+${suggestion.candidates.length - 3})` : '';
+    this.hintText.setText(`Tab → ${preview}${more}`);
+    this.hintText.setVisible(true);
   }
 
   // --- Gunluk cizimi ------------------------------------------------------

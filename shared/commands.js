@@ -196,6 +196,12 @@ export function isCommand(text) {
   return String(text || '').trim().startsWith('/');
 }
 
+export function commandNames(context = 'client') {
+  return Object.entries(SPECS)
+    .filter(([, spec]) => spec.contexts.includes(context))
+    .map(([name]) => name);
+}
+
 export function commandUsage(name, context = 'client') {
   const spec = SPECS[name];
   if (!spec) return '';

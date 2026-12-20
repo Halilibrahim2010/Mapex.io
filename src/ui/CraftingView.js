@@ -10,6 +10,12 @@ import {
   craftingOutputIcon,
 } from "../core/Crafting.js";
 import { UI_DEPTH } from "./uiDepth.js";
+import {
+  handleTextEditKey,
+  insertText,
+  selectionRange,
+  readClipboardFallback
+} from "./TextInputHelper.js";
 
 const CRAFT_SLOTS = 4;
 
@@ -314,30 +320,72 @@ export class CraftingView {
     }
     if (!this.searchTextObj) return;
     const hasText = Boolean(this.searchText);
+    const pos = Math.max(0, Math.min(this.searchText.length, Number.isInteger(this.searchCursor) ? this.searchCursor : this.searchText.length));
+    this.searchCursor = pos;
+    const sel = focused
+      ? selectionRange({ text: this.searchText, cursor: pos, anchor: this.searchAnchor })
+      : null;
     this.searchTextObj.setText(
       hasText
-        ? this.searchText + (focused ? '|' : '')
+        ? (sel
+          ? this.searchText
+          : (focused
+            ? this.searchText.slice(0, pos) + '|' + this.searchText.slice(pos)
+            : this.searchText))
         : (focused ? '|' : 'Tarif ara...')
     );
     if (typeof this.searchTextObj.setColor === 'function') {
-      this.searchTextObj.setColor(hasText ? '#ffffff' : '#8a846b');
+      this.searchTextObj.setColor(sel ? '#9fe8ff' : (hasText ? '#ffffff' : '#8a846b'));
     }
   }
 
   focusSearch() {
     if (!this.open) return;
     this.searchFocused = true;
+    this.searchCursor = (this.searchText || '').length;
+    this.searchAnchor = null;
+    this._attachSearchPaste();
     this._updateSearchDisplay();
   }
 
   blurSearch() {
     if (!this.searchFocused) return;
     this.searchFocused = false;
+    this.searchAnchor = null;
+    this._detachSearchPaste();
     this._updateSearchDisplay();
   }
 
-  setSearchText(text) {
+  _attachSearchPaste() {
+    if (this._onSearchPaste || typeof window === 'undefined' || !window.addEventListener) return;
+    this._onSearchPaste = (event) => {
+      if (!this.open || !this.searchFocused) return;
+      const raw = event && event.clipboardData ? event.clipboardData.getData('text/plain') : '';
+      if (!raw) return;
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      this._lastSearchPasteAt = Date.now();
+      const next = insertText(
+        { text: this.searchText, cursor: this.searchCursor, anchor: this.searchAnchor },
+        raw,
+        40
+      );
+      this.searchAnchor = next.anchor;
+      this.setSearchText(next.text, next.cursor);
+    };
+    window.addEventListener('paste', this._onSearchPaste);
+  }
+
+  _detachSearchPaste() {
+    if (!this._onSearchPaste || typeof window === 'undefined' || !window.removeEventListener) return;
+    window.removeEventListener('paste', this._onSearchPaste);
+    this._onSearchPaste = null;
+  }
+
+  setSearchText(text, cursorPos = null) {
     this.searchText = String(text === undefined || text === null ? '' : text).slice(0, 40);
+    this.searchCursor = cursorPos === null || cursorPos === undefined
+      ? this.searchText.length
+      : Math.max(0, Math.min(this.searchText.length, cursorPos));
     this.recipePage = 0;
     this.recipeScroll = 0;
     this._updateSearchDisplay();
@@ -345,6 +393,7 @@ export class CraftingView {
   }
 
   setSearchQuery(text) {
+    this.searchAnchor = null;
     this.setSearchText(text);
   }
 
@@ -355,17 +404,46 @@ export class CraftingView {
       this.blurSearch();
       return true;
     }
-    if (key === 'Backspace') {
-      this.setSearchText(this.searchText.slice(0, -1));
+    if (key === 'Tab') {
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      this.searchAnchor = null;
+      const matches = this._filteredRecipes();
+      if (matches && matches.length > 0 && this.inventoryView) {
+        const label = craftingOutputName(matches[0], (id) => this.inventoryView.labelOf(id));
+        if (label) this.setSearchText(label);
+      }
       return true;
     }
-    if (key === 'Delete') {
-      this.setSearchText('');
-      return true;
-    }
-    if (event.ctrlKey || event.altKey || event.metaKey) return false;
-    if (typeof key === 'string' && key.length === 1 && key >= ' ') {
-      this.setSearchText(this.searchText + key);
+    const pos = Math.max(0, Math.min(this.searchText.length, Number.isInteger(this.searchCursor) ? this.searchCursor : this.searchText.length));
+    const edited = handleTextEditKey(
+      { text: this.searchText, cursor: pos, anchor: this.searchAnchor },
+      event,
+      { maxLength: 40 }
+    );
+    if (edited.handled) {
+      const changed = edited.text !== this.searchText;
+      this.searchAnchor = edited.anchor;
+      if (edited.needsPasteFallback) {
+        const triggeredAt = Date.now();
+        setTimeout(() => {
+          if (!this.open || !this.searchFocused || (this._lastSearchPasteAt || 0) >= triggeredAt) return;
+          readClipboardFallback((pasted) => {
+            const next = insertText(
+              { text: this.searchText, cursor: this.searchCursor, anchor: this.searchAnchor },
+              pasted,
+              40
+            );
+            this.searchAnchor = next.anchor;
+            this.setSearchText(next.text, next.cursor);
+          });
+        }, 20);
+      }
+      if (changed) {
+        this.setSearchText(edited.text, edited.cursor);
+      } else {
+        this.searchCursor = edited.cursor;
+        this._updateSearchDisplay();
+      }
       return true;
     }
     return key === 'Enter';
@@ -823,8 +901,11 @@ export class CraftingView {
       this.scene.input.off('wheel', this._onWheel);
       this._onWheel = null;
     }
+    this._detachSearchPaste();
     this.searchFocused = false;
     this.searchText = '';
+    this.searchCursor = 0;
+    this.searchAnchor = null;
     this.searchTextObj = null;
     this.searchBox = null;
     this.searchBg = null;
