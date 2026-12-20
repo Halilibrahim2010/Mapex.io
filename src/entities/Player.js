@@ -10,6 +10,13 @@ import {
   getEnergySettings,
   getAnimationsDefs
 } from "../core/ObjectDefs.js";
+import {
+  isRangedWeapon,
+  chargeFromDrawMs,
+  drawStageTexture,
+  bowRangeBounds,
+  arrowFlightParams
+} from "../core/SharedRules.js";
 import { MovementParticles } from "../systems/MovementParticles.js";
 
 export class Player extends Phaser.Physics.Arcade.Sprite {
@@ -45,12 +52,31 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.animState = ANIM_STATE.IDLE;
     this.hold = null; // { id, progress, x, y }
     this.attackUntil = 0;
+    this.attackAnimState = ANIM_STATE.CHOP;
     this.deathAnimPlaying = false;
     this.respawnUntil = 0;
     this.respawnRemainingMs = 0;
 
     this.heldItemId = null;
     this.heldItemSprite = scene.add.sprite(x, y, charKey).setVisible(false);
+    this.bowDraw = {
+      active: false,
+      startedAt: 0,
+      charge: 0,
+      aimAngle: 0,
+      targetX: x,
+      targetY: y
+    };
+    this.bowRangeLimit = null;
+    this._bowRangeNoticeUntil = 0;
+    this.bowAimGraphics = scene.add.graphics().setDepth(9002).setVisible(false);
+    this.bowRangeText = scene.add.text(x, y - 74, '', {
+      fontFamily: 'Monocraft',
+      fontSize: '11px',
+      color: '#ffe9b0',
+      stroke: '#000000',
+      strokeThickness: 2
+    }).setOrigin(0.5).setDepth(9003).setVisible(false);
 
     this.mover = new PixelMovement(this.walkSpeed);
     this.inputHandler = new PlayerInput(scene);
@@ -64,9 +90,11 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   setHeldItem(itemId) {
     if (this.heldItemId === itemId) return;
+    this.cancelBowDraw();
     this.heldItemId = itemId;
     if (!itemId) {
       this.heldItemSprite.setVisible(false);
+      this.heldItemSprite.setRotation(0);
       return;
     }
     const def = getObjectDef(itemId);
@@ -76,8 +104,95 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       this.heldItemSprite.setTexture(def.textures[0]);
       this.heldItemSprite.setVisible(true);
       this.heldItemSprite.setScale(scale);
+      this.heldItemSprite.setRotation(0);
+      if (isRangedWeapon(def) && this.bowRangeLimit === null) {
+        this.bowRangeLimit = bowRangeBounds(def).defaultRange;
+      }
     } else {
       this.heldItemSprite.setVisible(false);
+    }
+  }
+
+  // Scroll ile ayarlanan anlık ateş uzunluğu (ilk başta küçük varsayılandan başlar).
+  getBowRangeLimit(def = null) {
+    const weaponDef = def || (this.heldItemId ? getObjectDef(this.heldItemId) : null);
+    const bounds = bowRangeBounds(weaponDef);
+    if (!Number.isFinite(Number(this.bowRangeLimit))) {
+      this.bowRangeLimit = bounds.defaultRange;
+    }
+    this.bowRangeLimit = Math.max(bounds.min, Math.min(bounds.max, Number(this.bowRangeLimit)));
+    return this.bowRangeLimit;
+  }
+
+  adjustBowRange(steps, def = null) {
+    const weaponDef = def || (this.heldItemId ? getObjectDef(this.heldItemId) : null);
+    if (!isRangedWeapon(weaponDef)) return null;
+    const bounds = bowRangeBounds(weaponDef);
+    const before = this.getBowRangeLimit(weaponDef);
+    const next = Math.max(bounds.min, Math.min(bounds.max, Math.round(before + steps * bounds.step)));
+    this.bowRangeLimit = next;
+    this._bowRangeNoticeUntil = this._now() + 1200;
+    return { range: next, min: bounds.min, max: bounds.max, changed: next !== before };
+  }
+
+  startBowDraw(targetX, targetY) {
+    const def = this.heldItemId ? getObjectDef(this.heldItemId) : null;
+    if (!isRangedWeapon(def)) return false;
+    this.chopAnim = false;
+    this.bowDraw.active = true;
+    this.bowDraw.startedAt = this._now();
+    this.bowDraw.charge = 0;
+    this.updateBowAim(targetX, targetY);
+    return true;
+  }
+
+  updateBowAim(targetX, targetY) {
+    const tx = Number.isFinite(Number(targetX)) ? Number(targetX) : this.x;
+    const ty = Number.isFinite(Number(targetY)) ? Number(targetY) : this.y;
+    this.bowDraw.targetX = tx;
+    this.bowDraw.targetY = ty;
+    this.bowDraw.aimAngle = Math.atan2(ty - this.y, tx - this.x);
+    this.faceToward(tx);
+  }
+
+  cancelBowDraw() {
+    if (!this.bowDraw) return;
+    this.bowDraw.active = false;
+    this.bowDraw.charge = 0;
+    if (this.bowAimGraphics) {
+      this.bowAimGraphics.clear();
+      this.bowAimGraphics.setVisible(false);
+    }
+    if (this.heldItemSprite) {
+      this.heldItemSprite.setRotation(0);
+      const def = this.heldItemId ? getObjectDef(this.heldItemId) : null;
+      const idleTex = def ? drawStageTexture(def, 0, false) : null;
+      if (idleTex && this.heldItemSprite.texture && this.heldItemSprite.texture.key !== idleTex) {
+        this.heldItemSprite.setTexture(idleTex);
+      }
+    }
+  }
+
+  isDrawingBow() {
+    return Boolean(this.bowDraw && this.bowDraw.active);
+  }
+
+  getBowCharge() {
+    if (!this.isDrawingBow()) return 0;
+    const def = this.heldItemId ? getObjectDef(this.heldItemId) : null;
+    return chargeFromDrawMs(Math.max(0, this._now() - this.bowDraw.startedAt), def);
+  }
+
+  // Yay bırakıldığında karakter fırlatma (throw) animasyonunu kısa süre oynatır.
+  triggerBowRelease(durationMs = 360) {
+    const duration = Math.max(120, Number(durationMs) || 360);
+    const now = this.scene && this.scene.time ? this.scene.time.now : this._now();
+    this.attackAnimState = ANIM_STATE.THROW;
+    this.attackUntil = now + duration;
+    const key = animKeyOf(this.charKey, ANIM_STATE.THROW);
+    if (this.scene && this.scene.anims && this.scene.anims.exists(key)) {
+      this.anims.stop();
+      this.play(key, true);
     }
   }
 
@@ -136,6 +251,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   // Ölüm animasyonu (#9): tek seferlik, son karede kalır.
   playDeath() {
+    this.cancelBowDraw();
     this.chopAnim = false;
     this.attackUntil = 0;
     this.deathAnimPlaying = true;
@@ -152,6 +268,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
   // Doğuş animasyonu (#10): tek seferlik; süresince hareket animasyonu ezilmez.
   playRespawn() {
+    this.cancelBowDraw();
     const duration = this._animDurationMs('respawn', 1000);
     this.deathAnimPlaying = false;
     this.chopAnim = false;
@@ -294,6 +411,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     const duration =
       Number(durationMs) || Number(attackCfg.animationDurationMs) || 500;
     const now = this.scene && this.scene.time ? this.scene.time.now : 0;
+    this.attackAnimState = ANIM_STATE.CHOP;
     this.attackUntil = now + duration;
     const animName = attackCfg.animation || "punch";
     const key = `${this.charKey}_${animName}`;
@@ -333,18 +451,33 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     }
     const { moveX, moveY, sprint } = this.inputHandler.getVector();
     const moving = moveX !== 0 || moveY !== 0;
-    const sprinting = this._updateEnergy(deltaMs, moving, Boolean(sprint));
+    const heldDef = this.heldItemId ? getObjectDef(this.heldItemId) : null;
+    const drawingBow = Boolean(this.bowDraw && this.bowDraw.active && isRangedWeapon(heldDef));
+    if (this.bowDraw && this.bowDraw.active && !drawingBow) {
+      this.cancelBowDraw();
+    }
+    const sprinting = this._updateEnergy(deltaMs, moving, Boolean(sprint) && !drawingBow);
 
     // Hareket hesaplama; göl varsa eksen bazında engelle (suya girilemez).
     const now = this._now();
     const boost = now < this.speedBoostUntil ? this.speedBoostMultiplier : 1;
-    this.mover.speed = (sprinting ? this.sprintSpeed : this.walkSpeed) * boost;
+    const drawFactor = drawingBow
+      ? Math.max(0.25, Math.min(1, Number(heldDef.weapon.drawMoveSpeedFactor) || 0.65))
+      : 1;
+    this.mover.speed = (sprinting ? this.sprintSpeed : this.walkSpeed) * boost * drawFactor;
     const { newX, newY } = this.mover.update(this.x, this.y, moveX, moveY);
     const [finalX, finalY] = this._resolveWater(newX, newY);
     this.setPosition(finalX, finalY);
 
-    // Yön flip ayarı
-    if (moveX !== 0) {
+    // Yön flip ayarı: yay gerilirken karakter imlece dönük kalır.
+    if (drawingBow) {
+      this.bowDraw.charge = chargeFromDrawMs(Math.max(0, now - this.bowDraw.startedAt), heldDef);
+      this.bowDraw.aimAngle = Math.atan2(
+        this.bowDraw.targetY - this.y,
+        this.bowDraw.targetX - this.x
+      );
+      this.faceToward(this.bowDraw.targetX);
+    } else if (moveX !== 0) {
       this.facingLeft = moveX < 0;
       this.setFlipX(this.facingLeft);
     }
@@ -360,30 +493,148 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
 
     // Animasyon: saldırı/kesme > yürüme > durma. Durum ağ üzerinden de
     // gönderilir ki karşı taraf aynı animasyonu görsün.
-    const activeAction = this.chopAnim || this.isAttacking();
-    this.animState = activeAction
-      ? ANIM_STATE.CHOP
-      : animStateOf(moveX, moveY, false);
+    if (this.chopAnim) {
+      this.animState = ANIM_STATE.CHOP;
+    } else if (this.isAttacking()) {
+      this.animState = this.attackAnimState || ANIM_STATE.CHOP;
+    } else {
+      this.animState = animStateOf(moveX, moveY, false);
+    }
     const key = animKeyOf(this.charKey, this.animState);
     if (!this.anims.isPlaying || this.anims.currentAnim.key !== key) {
       this.play(key, true);
     }
 
     this._updateHoldVisual();
+    this._updateBowAimVisual(drawingBow ? heldDef : null);
 
     if (this.heldItemSprite && this.heldItemSprite.visible) {
       const holdCfg = getHeldItemSettings();
       const offsetX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
       const offsetY = Number.isFinite(Number(holdCfg.offsetY)) ? Number(holdCfg.offsetY) : 10;
       const depthOffset = Number.isFinite(Number(holdCfg.depthOffset)) ? Number(holdCfg.depthOffset) : 1;
-      const side = this.facingLeft ? -offsetX : offsetX;
-      this.heldItemSprite.setPosition(
-        Math.round(this.x + side),
-        Math.round(this.y + offsetY)
-      );
-      this.heldItemSprite.setFlipX(this.facingLeft);
-      this.heldItemSprite.setDepth(this.depth + depthOffset);
+      if (drawingBow) {
+        const angle = this.bowDraw.aimAngle;
+        const charge = this.bowDraw.charge;
+        const stageTex = drawStageTexture(heldDef, charge, true);
+        if (stageTex && this.heldItemSprite.texture && this.heldItemSprite.texture.key !== stageTex) {
+          this.heldItemSprite.setTexture(stageTex);
+        }
+        // Tam gerginlikte hafif titreşim hissi.
+        const jitter = charge >= 0.98 ? Math.sin(now * 0.05) * 0.9 : 0;
+        const reach = 24 + charge * 4;
+        const bx = this.x + Math.cos(angle) * reach + jitter;
+        const by = this.y + 8 + Math.sin(angle) * (reach * 0.82);
+        this.heldItemSprite.setPosition(Math.round(bx), Math.round(by));
+        this.heldItemSprite.setFlipX(false);
+        this.heldItemSprite.setRotation(angle + Math.PI / 4);
+        this.heldItemSprite.setDepth(this.depth + depthOffset + 1);
+      } else {
+        if (isRangedWeapon(heldDef)) {
+          const idleTex = drawStageTexture(heldDef, 0, false);
+          if (idleTex && this.heldItemSprite.texture && this.heldItemSprite.texture.key !== idleTex) {
+            this.heldItemSprite.setTexture(idleTex);
+          }
+          this.heldItemSprite.setRotation(0);
+        }
+        const side = this.facingLeft ? -offsetX : offsetX;
+        this.heldItemSprite.setPosition(
+          Math.round(this.x + side),
+          Math.round(this.y + offsetY)
+        );
+        this.heldItemSprite.setFlipX(this.facingLeft);
+        this.heldItemSprite.setDepth(this.depth + depthOffset);
+      }
     }
+  }
+
+  _updateBowAimVisual(heldDef) {
+    const g = this.bowAimGraphics;
+    if (!g) return;
+    const now = this._now();
+    const activeDef = this.heldItemId ? getObjectDef(this.heldItemId) : null;
+    if (!heldDef || !this.bowDraw || !this.bowDraw.active) {
+      if (g.visible) {
+        g.clear();
+        g.setVisible(false);
+      }
+      if (this.bowRangeText) {
+        if (isRangedWeapon(activeDef) && now < (this._bowRangeNoticeUntil || 0)) {
+          const bounds = bowRangeBounds(activeDef);
+          const cur = Math.round(this.getBowRangeLimit(activeDef));
+          const pct = Math.round((cur / Math.max(1, bounds.max)) * 100);
+          this.bowRangeText.setPosition(Math.round(this.x), Math.round(this.y - 68));
+          this.bowRangeText.setText(`Menzil %${pct}`);
+          this.bowRangeText.setVisible(true);
+        } else if (this.bowRangeText.visible) {
+          this.bowRangeText.setVisible(false);
+        }
+      }
+      return;
+    }
+    const charge = this.bowDraw.charge;
+    const angle = this.bowDraw.aimAngle;
+    const rangeLimit = this.getBowRangeLimit(heldDef);
+    const bounds = bowRangeBounds(heldDef);
+    const params = arrowFlightParams(heldDef, null, charge, rangeLimit);
+    const barW = 46;
+    const barH = 5;
+    const bx = Math.round(this.x - barW / 2);
+    const by = Math.round(this.y - 60);
+
+    g.clear();
+    g.setVisible(true);
+    // Germe barı (düşük: sıcak turuncu -> orta: altın -> tam: parlak yeşil-altın).
+    const fillColor = charge >= 0.95 ? 0x7ef27a : (charge >= 0.5 ? 0xffd166 : 0xff9f43);
+    g.fillStyle(0x000000, 0.65);
+    g.fillRoundedRect(bx - 1, by - 1, barW + 2, barH + 2, 2);
+    g.fillStyle(0x2b2118, 1);
+    g.fillRoundedRect(bx, by, barW, barH, 1);
+    g.fillStyle(fillColor, 1);
+    g.fillRoundedRect(bx, by, Math.max(2, Math.round(barW * charge)), barH, 1);
+
+    if (this.bowRangeText) {
+      const pct = Math.round((rangeLimit / Math.max(1, bounds.max)) * 100);
+      this.bowRangeText.setPosition(Math.round(this.x), by - 10);
+      this.bowRangeText.setText(`Menzil %${pct}`);
+      this.bowRangeText.setVisible(true);
+    }
+
+    // Nişan noktaları: okun doğrultusunu ve anlık germe ile ulaşacağı en uzak
+    // noktayı gösterir; en uç noktada tıklama efektindeki çarpı + halka çizilir.
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const startX = this.x + cos * params.originOffset;
+    const startY = this.y + 6 + sin * params.originOffset;
+    const endX = this.x + cos * params.maxRange;
+    const endY = this.y + 6 + sin * params.maxRange;
+    const spanX = endX - startX;
+    const spanY = endY - startY;
+    const dots = 5;
+    for (let i = 1; i <= dots; i++) {
+      const t = i / (dots + 1);
+      const px = startX + spanX * t;
+      const py = startY + spanY * t;
+      const alpha = (0.26 + charge * 0.32) * (1 - t * 0.35);
+      g.fillStyle(fillColor, alpha);
+      g.fillCircle(px, py, 2);
+    }
+
+    // En uzak menzil noktasında tıklama efektindeki (spawnClickEffect) çarpı + halka.
+    const diagonal = 0.7071;
+    const pulse = (Math.sin(now * 0.009) + 1) * 0.5;
+    const inner = 2 + pulse * 1.4;
+    const outer = 6 + charge * 2.5 + pulse * 1.6;
+    const crossAlpha = 0.65 + charge * 0.3;
+    g.lineStyle(2.5, 0xffffff, crossAlpha);
+    for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      g.lineBetween(
+        endX + sx * inner * diagonal, endY + sy * inner * diagonal,
+        endX + sx * outer * diagonal, endY + sy * outer * diagonal
+      );
+    }
+    g.lineStyle(1.5, charge >= 0.95 ? fillColor : 0xffffff, 0.35 + pulse * 0.35);
+    g.strokeCircle(endX, endY, 5 + charge * 5 + pulse * 3.5);
   }
 
   _updateHoldVisual() {

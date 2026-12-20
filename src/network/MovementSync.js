@@ -16,6 +16,7 @@ export class MovementSync {
     this.hold = { id: null, progress: 0, x: 0, y: 0 }; // kesme hedefi + ilerleme
     this.lastHoldKey = null;
     this.lastHeldItem = null;
+    this.lastBowKey = null;
     this.lastEnergy = null;
     this.lastSentAt = -Infinity;
   }
@@ -28,6 +29,7 @@ export class MovementSync {
     this.hold = { id: null, progress: 0, x: 0, y: 0 };
     this.lastHoldKey = null;
     this.lastHeldItem = null;
+    this.lastBowKey = null;
     this.lastEnergy = null;
     this.lastSentAt = -Infinity;
   }
@@ -51,11 +53,19 @@ export class MovementSync {
     const holdProgress = this.hold.id ? Math.round(this.hold.progress * 20) / 20 : 0;
     const holdKey = `${this.hold.id}|${holdProgress}`;
     const heldItem = player.heldItemId || null;
+    const bowState = player.isDrawingBow && player.isDrawingBow()
+      ? {
+        drawing: true,
+        charge: Math.round((Number(player.bowDraw.charge) || 0) * 20) / 20,
+        angle: Math.round((Number(player.bowDraw.aimAngle) || 0) * 20) / 20
+      }
+      : null;
+    const bowKey = bowState ? `${bowState.charge}|${bowState.angle}` : '';
     const energy = Math.round((Number(player.energy) || 0) * 10) / 10;
 
     const stateChanged = anim !== this.lastAnim || facing !== this.lastFacing ||
       holdKey !== this.lastHoldKey || heldItem !== this.lastHeldItem ||
-      energy !== this.lastEnergy;
+      bowKey !== this.lastBowKey || energy !== this.lastEnergy;
     const positionChanged = x !== this.lastX || y !== this.lastY;
     const now = typeof performance !== "undefined" && performance.now
       ? performance.now()
@@ -67,7 +77,7 @@ export class MovementSync {
         progress: holdProgress,
         x: this.hold.x,
         y: this.hold.y
-      }, heldItem, energy);
+      }, heldItem, energy, bowState);
       this.lastSentAt = now;
       this.lastX = x;
       this.lastY = y;
@@ -75,6 +85,7 @@ export class MovementSync {
       this.lastFacing = facing;
       this.lastHoldKey = holdKey;
       this.lastHeldItem = heldItem;
+      this.lastBowKey = bowKey;
       this.lastEnergy = energy;
     }
 

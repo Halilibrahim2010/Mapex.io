@@ -99,6 +99,7 @@ const PLAYER_DEFAULTS = {
   anim: 0,
   hold: null,
   heldItem: null,
+  bow: null,
   health: 100,
   maxHealth: 100,
   invincible: false,
@@ -215,6 +216,10 @@ class PlayerRegistry {
     if (data.heldItem !== undefined) {
       player.heldItem = data.heldItem ? String(data.heldItem).slice(0, 64) : null;
     }
+    // Yay germe durumu (uzak oyuncular yay germe animasyonunu görsün).
+    if (data.bow !== undefined) {
+      player.bow = this.sanitizeBow(data.bow);
+    }
     // İstemci enerji değerini bildirir (koşma/yumruk sonrası güncel değer).
     if (data.energy !== undefined && Number.isFinite(Number(data.energy))) {
       const energy = Number(data.energy);
@@ -231,6 +236,18 @@ class PlayerRegistry {
       progress: Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0,
       x: Number(hold.x) || 0,
       y: Number(hold.y) || 0
+    };
+  }
+
+  // Yay germe bilgisini güvenli aralıklara sıkıştırır.
+  sanitizeBow(bow) {
+    if (!bow || !bow.drawing) return null;
+    const charge = Number(bow.charge);
+    const angle = Number(bow.angle);
+    return {
+      drawing: true,
+      charge: Number.isFinite(charge) ? Math.max(0, Math.min(1, charge)) : 0,
+      angle: Number.isFinite(angle) ? angle : 0
     };
   }
 

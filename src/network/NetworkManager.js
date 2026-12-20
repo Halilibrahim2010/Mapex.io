@@ -163,6 +163,7 @@ export class NetworkManager {
           info.anim,
           info.hold,
           info.heldItem,
+          info.bow,
         );
     });
 
@@ -212,6 +213,19 @@ export class NetworkManager {
     // Av vuruşunun sunucu onayı: hasar/öldürme bilgisi.
     this.on("animalHit", (payload) => {
       if (this.scene.onAnimalHit) this.scene.onAnimalHit(payload);
+    });
+
+    // Okçuluk olayları: atış sesi, isabet efekti ve eksik ok/kırık yay uyarısı.
+    this.on("arrowShot", (payload) => {
+      if (this.scene.onArrowShot) this.scene.onArrowShot(payload);
+    });
+
+    this.on("arrowHit", (payload) => {
+      if (this.scene.onArrowHit) this.scene.onArrowHit(payload);
+    });
+
+    this.on("bowError", (payload) => {
+      if (this.scene.onBowError) this.scene.onBowError(payload);
     });
 
     this.on("objectRemoved", (data) => {
@@ -441,12 +455,13 @@ export class NetworkManager {
       remote.setHealth(info.health, info.maxHealth);
     }
     if (info.heldItem) remote.setHeldItem(info.heldItem);
+    if (info.bow) remote.bow = info.bow;
     if (info.invincible !== undefined) remote.invincible = Boolean(info.invincible);
     this.remotePlayers.set(info.id, remote);
   }
 
-  sendMove(x, y, facingLeft, anim, hold, heldItem, energy) {
-    this.emit("playerMove", { x, y, facingLeft, anim, hold, heldItem, energy });
+  sendMove(x, y, facingLeft, anim, hold, heldItem, energy, bow = null) {
+    this.emit("playerMove", { x, y, facingLeft, anim, hold, heldItem, energy, bow });
   }
 
   sendHealth(health, maxHealth) {
@@ -466,6 +481,11 @@ export class NetworkManager {
   // Oyuncuya vurma isteği (PvP): hedef ölürse envanteri yarısı düşer.
   sendAttackPlayer(targetId) {
     this.emit("playerAttackPlayer", { targetId });
+  }
+
+  // Ok atışı isteği: hedef koordinatı, germe oranı (0..1) ve scroll menzil sınırı sunucuya gider.
+  sendShootArrow(targetX, targetY, charge, rangeLimit = null) {
+    this.emit("playerShootArrow", { targetX, targetY, charge, rangeLimit });
   }
 
   // Ölüm bildirimi: yerel/istemci kaynaklı ölümde envanter düşürme tetiklensin.

@@ -333,6 +333,91 @@ export class SoundFX {
     osc.stop(t + 0.17);
   }
 
+  // Yay germe sesi: kısa ahşap gıcırtısı / kiriş gerilmesi.
+  bowDraw() {
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(140, t);
+    osc.frequency.exponentialRampToValueAtTime(220, t + 0.14);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 480;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.11, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(lp).connect(g).connect(this._output());
+    osc.start(t);
+    osc.stop(t + 0.18);
+  }
+
+  // Ok atma sesi: kiriş tınlaması + havayı yaran vınlama (germe oranına bağlı).
+  bowShoot(charge = 0.7) {
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const c = Math.max(0, Math.min(1, Number(charge) || 0));
+
+    // Kiriş tınlaması
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240 + c * 150, t);
+    osc.frequency.exponentialRampToValueAtTime(110 + c * 40, t + 0.12);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.2 + c * 0.1, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(g).connect(this._output());
+    osc.start(t);
+    osc.stop(t + 0.17);
+
+    // Okun havayı yarma vınlaması
+    const src = ctx.createBufferSource();
+    src.buffer = this._noiseBuffer(ctx, 0.14);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1200 + c * 900, t);
+    bp.frequency.exponentialRampToValueAtTime(520, t + 0.13);
+    bp.Q.value = 1.6;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.16 + c * 0.1, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    src.connect(bp).connect(ng).connect(this._output());
+    src.start(t);
+  }
+
+  // Ok isabeti: tok saplanma + uzun menzil tam isabette parlak tını.
+  arrowHit(sweetSpot = false) {
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, t);
+    osc.frequency.exponentialRampToValueAtTime(78, t + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    osc.connect(g).connect(this._output());
+    osc.start(t);
+    osc.stop(t + 0.13);
+
+    if (sweetSpot) {
+      const ping = ctx.createOscillator();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(880, t);
+      ping.frequency.exponentialRampToValueAtTime(1320, t + 0.11);
+      const pg = ctx.createGain();
+      pg.gain.setValueAtTime(0.14, t);
+      pg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      ping.connect(pg).connect(this._output());
+      ping.start(t);
+      ping.stop(t + 0.16);
+    }
+  }
+
   // Ağaç kırılma sesi: daha derin çatlama + uzun düşen gürültü
   treeBreak() {
     const ctx = this._ctx();

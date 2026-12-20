@@ -1846,6 +1846,106 @@
         "rareMultiplier": 1.6
       }
     },
+    "arrow": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Ok",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 50,
+        "scale": 2.4,
+        "textures": [
+          "assets/weapons/105.png"
+        ]
+      },
+      "stackLabel": "Ok",
+      "ammo": {
+        "damageBonus": 0,
+        "speedMultiplier": 1,
+        "projectileTexture": "assets/weapons/105.png",
+        "projectileScale": 2.2
+      }
+    },
+    "bow": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Yay",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 50,
+        "scale": 3,
+        "textures": [
+          "assets/weapons/104.png"
+        ]
+      },
+      "stackLabel": "Yay",
+      "maxStack": 1,
+      "durability": {
+        "max": 85,
+        "repairItem": "wood",
+        "repairAmount": 25
+      },
+      "weapon": {
+        "type": "ranged",
+        "damageBonus": 0,
+        "ammoItem": "arrow",
+        "energyCost": 8,
+        "cooldownMs": 320,
+        "drawTimeMs": 750,
+        "minDrawMs": 120,
+        "drawMoveSpeedFactor": 0.65,
+        "drawTextures": [
+          "assets/weapons/104.png",
+          "assets/weapons/106.png",
+          "assets/weapons/107.png",
+          "assets/weapons/108.png"
+        ],
+        "projectile": {
+          "texture": "assets/weapons/105.png",
+          "scale": 2.2,
+          "speedMin": 340,
+          "speedMax": 700,
+          "rangeMin": 180,
+          "rangeMax": 580,
+          "scrollRangeMin": 120,
+          "scrollRangeDefault": 220,
+          "scrollRangeStep": 45,
+          "radius": 10,
+          "hitRadius": 20,
+          "originOffset": 28,
+          "baseDamageMin": 16,
+          "baseDamageMax": 42,
+          "distanceDamage": {
+            "minDistance": 60,
+            "optimalDistance": 320,
+            "maxDistance": 580,
+            "nearMultiplier": 0.65,
+            "optimalMultiplier": 1.35,
+            "farMultiplier": 0.85
+          }
+        }
+      }
+    },
     "ruin_barrel": {
       "kind": "harvestable",
       "interaction": "hold",

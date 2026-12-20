@@ -516,6 +516,63 @@
         },
         "repair": true,
         "repairAmount": 20
+      },
+      {
+        "id": "bow",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 3
+          }
+        ],
+        "output": {
+          "itemId": "bow",
+          "count": 1
+        }
+      },
+      {
+        "id": "arrow",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          },
+          {
+            "itemId": "feather",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "arrow",
+          "count": 4
+        }
+      },
+      {
+        "id": "repair_bow",
+        "inputs": [
+          {
+            "itemId": "bow",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "bow",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 25
       }
     ]
   },
@@ -632,8 +689,22 @@
     "firstHuntHint": {
       "id": "firstHuntHint",
       "kind": "notice",
-      "text": "Av ettin! Çiğ eti pişir (1 Çiğ Et + 1 Çubuk), deriyi Deri Sargıya, tüyü Tüy Yeme çevir.",
+      "text": "Av ettin! Çiğ eti pişir (1 Çiğ Et + 1 Çubuk), deriyi Deri Sargıya, tüyü Tüy Yeme veya Oka çevir.",
       "durationMs": 9000
+    },
+    "bowNoArrows": {
+      "id": "bowNoArrows",
+      "kind": "notice",
+      "title": "Yay",
+      "text": "Okun kalmadı! (1 Sopa + 1 Taş + 1 Tüy = 4 Ok)",
+      "durationMs": 3200
+    },
+    "bowBroken": {
+      "id": "bowBroken",
+      "kind": "notice",
+      "title": "Yay",
+      "text": "Yayın körelmiş; üretimden odunla onarabilirsin.",
+      "durationMs": 3200
     },
     "deathMessages": {
       "default": [
@@ -699,7 +770,8 @@
         "heading": "Hareket ve Savaş",
         "lines": [
           "W A S D / ok tuşları: hareket • Sol Shift: koş (enerji harcar)",
-          "Sol tık: ağaç/kütük kes veya yumruk at • 1-5: hotbar seç"
+          "Sol tık: ağaç/kütük kes veya yumruk at • 1-5: hotbar seç",
+          "Yay seçiliyken sol tıkı basılı tutarak yayı ger, bırakınca imlece ok at (hasar mesafeye göre değişir)."
         ]
       },
       {

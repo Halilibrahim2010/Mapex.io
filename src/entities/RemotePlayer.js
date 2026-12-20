@@ -1,6 +1,7 @@
 import { createCharAnims } from "../animations/CharAnims.js";
 import { ANIM_STATE, animKeyOf } from "./AnimState.js";
 import { getObjectDef, getCombatDefs, getHeldItemSettings, getEnemiesGlobal } from "../core/ObjectDefs.js";
+import { isRangedWeapon, drawStageTexture } from "../core/SharedRules.js";
 import { sortedDepth } from "../world/Depth.js";
 
 // Uzak oyuncunun kesme barı: kendi barımız yeşil, başkasınınki sarı.
@@ -55,6 +56,7 @@ export class RemotePlayer {
 
     this.heldItemId = null;
     this.heldItemSprite = scene.add.sprite(x, y, this.charKey).setVisible(false);
+    this.bow = null; // { drawing, charge, angle }
   }
 
   setHeldItem(itemId) {
@@ -172,13 +174,14 @@ export class RemotePlayer {
 
   // Sunucudan yeni pozisyon/durum geldiğinde çağrılır. Animasyon artık
   // tahmin edilmez; sunucudan gelen "anim" alanı doğrudan uygulanır.
-  setServerPosition(x, y, facingLeft, anim, hold, heldItem) {
+  setServerPosition(x, y, facingLeft, anim, hold, heldItem, bow) {
     this.targetX = x;
     this.targetY = y;
     this.facingLeft = facingLeft;
     if (Number.isInteger(anim)) this.animState = anim;
     if (hold) this.hold = hold;
     if (heldItem !== undefined) this.setHeldItem(heldItem);
+    if (bow !== undefined) this.bow = bow && bow.drawing ? bow : null;
 
     this.sprite.setFlipX(this.facingLeft);
   }
@@ -274,13 +277,38 @@ export class RemotePlayer {
       const offX = Number.isFinite(Number(holdCfg.offsetX)) ? Number(holdCfg.offsetX) : 24;
       const offY = Number.isFinite(Number(holdCfg.offsetY)) ? Number(holdCfg.offsetY) : 10;
       const depthOffset = Number.isFinite(Number(holdCfg.depthOffset)) ? Number(holdCfg.depthOffset) : 1;
-      const offsetX = this.facingLeft ? -offX : offX;
-      this.heldItemSprite.setPosition(
-        Math.round(this.sprite.x + offsetX),
-        Math.round(this.sprite.y + offY)
-      );
-      this.heldItemSprite.setFlipX(this.facingLeft);
-      this.heldItemSprite.setDepth(feetY + depthOffset);
+      const heldDef = this.heldItemId ? getObjectDef(this.heldItemId) : null;
+      if (this.bow && this.bow.drawing && isRangedWeapon(heldDef)) {
+        const angle = Number(this.bow.angle) || 0;
+        const charge = Math.max(0, Math.min(1, Number(this.bow.charge) || 0));
+        const stageTex = drawStageTexture(heldDef, charge, true);
+        if (stageTex && this.heldItemSprite.texture && this.heldItemSprite.texture.key !== stageTex) {
+          this.heldItemSprite.setTexture(stageTex);
+        }
+        const reach = 24 + charge * 4;
+        this.heldItemSprite.setPosition(
+          Math.round(this.sprite.x + Math.cos(angle) * reach),
+          Math.round(this.sprite.y + 8 + Math.sin(angle) * (reach * 0.82))
+        );
+        this.heldItemSprite.setFlipX(false);
+        this.heldItemSprite.setRotation(angle + Math.PI / 4);
+        this.heldItemSprite.setDepth(feetY + depthOffset + 1);
+      } else {
+        if (isRangedWeapon(heldDef)) {
+          const idleTex = drawStageTexture(heldDef, 0, false);
+          if (idleTex && this.heldItemSprite.texture && this.heldItemSprite.texture.key !== idleTex) {
+            this.heldItemSprite.setTexture(idleTex);
+          }
+          this.heldItemSprite.setRotation(0);
+        }
+        const offsetX = this.facingLeft ? -offX : offX;
+        this.heldItemSprite.setPosition(
+          Math.round(this.sprite.x + offsetX),
+          Math.round(this.sprite.y + offY)
+        );
+        this.heldItemSprite.setFlipX(this.facingLeft);
+        this.heldItemSprite.setDepth(feetY + depthOffset);
+      }
     }
   }
 

@@ -514,6 +514,17 @@ export function spriteFileList() {
     if (def.stumpTexture) files.add(def.stumpTexture);
     if (def.shadowTexture) files.add(def.shadowTexture);
     if (def.stumpShadowTexture) files.add(def.stumpShadowTexture);
+    if (def.weapon) {
+      if (Array.isArray(def.weapon.drawTextures)) {
+        for (const file of def.weapon.drawTextures) if (file) files.add(file);
+      }
+      if (def.weapon.projectile && def.weapon.projectile.texture) {
+        files.add(def.weapon.projectile.texture);
+      }
+    }
+    if (def.ammo && def.ammo.projectileTexture) {
+      files.add(def.ammo.projectileTexture);
+    }
   }
   return Array.from(files);
 }

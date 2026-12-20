@@ -21,6 +21,7 @@ const { AchievementSystem } = require('./AchievementSystem');
 const { pickRespawnPoint } = require('./Respawn');
 const { TradeStore } = require('./TradeStore');
 const Rules = require('../../shared/worldRules.js');
+const ArcheryRules = require('../../shared/archeryRules.js');
 
 function attachSocketHandlers(io, world, store, clock, players, authLayer, adminStoreInput) {
   const adminStore = adminStoreInput || new AdminStore();
@@ -440,12 +441,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         : null);
       handlePlayerDeath(player.id, player, null, deathCause);
     };
-    world.enemySystem.onEnemyKilled = (enemy, byId) => {
+    world.enemySystem.onEnemyKilled = (enemy, byId, meta) => {
       if (!enemy || !byId) return;
       achievements.recordKillEnemy(byId, {
         name: enemy.name,
         groupId: enemy.groupId,
-        groupSize: enemy.groupSize
+        groupSize: enemy.groupSize,
+        weaponId: meta && meta.weaponId ? meta.weaponId : null
       }, clock);
       void grantXp(byId, 'killEnemy');
       // Düşman ganimeti: tanımdaki "loot" listesi yere serilir ve herkese yayınlanır.
@@ -462,6 +464,49 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
           }
           void persistWorldNow();
         }
+      }
+    };
+    // Okla vurulan hayvanda avcıya ilk av ipucu için animalHit olayı gönder.
+    world.enemySystem.onAnimalArrowHit = (shooterId, hitResult) => {
+      if (!shooterId || !hitResult) return;
+      const sock = socketById(shooterId);
+      if (sock) sock.emit('animalHit', hitResult);
+    };
+    // Okla vurulan başka oyuncu (PvP): zırh, can güncelleme, ölüm ve başarım.
+    world.enemySystem.onPlayerArrowHitPlayer = (projectile, target, rawDamage, distance, sweetSpot) => {
+      if (!target || !projectile) return;
+      let damage = Math.max(1, Number(rawDamage) || 1);
+      if (target.armorUntil && Number(target.armorUntil) > Date.now()) {
+        const armorMult = Number(target.armorMultiplier);
+        if (Number.isFinite(armorMult) && armorMult > 0 && armorMult < 1) {
+          damage = Math.max(1, Math.round(damage * armorMult));
+        }
+      }
+      const maxHealth = Number(target.maxHealth) > 0 ? Number(target.maxHealth) : 100;
+      target.health = Math.max(0, (Number(target.health) || 0) - damage);
+      target.maxHealth = maxHealth;
+      const cause = { kind: 'player', name: projectile.ownerName || null };
+      if (io && typeof io.emit === 'function') {
+        io.emit('playerHealthUpdate', {
+          id: target.id,
+          health: target.health,
+          maxHealth,
+          cause: target.health <= 0 ? cause : undefined
+        });
+        io.emit('arrowHit', {
+          x: Math.round(Number(target.x) || 0),
+          y: Math.round(Number(target.y) || 0),
+          damage,
+          distance: Math.round(distance),
+          sweetSpot: Boolean(sweetSpot),
+          kind: 'player',
+          targetId: target.id,
+          shooterId: projectile.ownerId
+        });
+      }
+      persistPlayerStateNow(target.id, target);
+      if (target.health <= 0) {
+        handlePlayerDeath(target.id, target, projectile.ownerId, cause);
       }
     };
   }
@@ -793,6 +838,50 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     // Oyuncuya yumruk (PvP): hedef ölürse envanteri yarısı yere düşer.
     socket.on('playerAttackPlayer', (data) => {
       handlePlayerAttackPlayer(socket.id, data && (data.targetId || data.id));
+    });
+
+    // Okçuluk: yayla gerilip bırakılan ok sunucuda doğrulanır (yay dayanıklılığı,
+    // ok mühimmatı, enerji ve bekleme süresi).
+    socket.on('playerShootArrow', (data) => {
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      if (player.health !== undefined && player.health <= 0) return;
+      const heldId = player.heldItem;
+      const heldDef = heldId ? GameData.def(heldId) : null;
+      if (!ArcheryRules.isRangedWeapon(heldDef)) return;
+      refreshHeldToolState(socket.id, player);
+      if (heldDef.durability && !store.hasUsableTool(socket.id, heldId)) {
+        socket.emit('bowError', { code: 'broken' });
+        return;
+      }
+      const ammoItem = (heldDef.weapon && heldDef.weapon.ammoItem) || 'arrow';
+      const ammoDef = GameData.def(ammoItem);
+      const trackerId = store.stats.idOf(socket.id);
+      const inv = trackerId ? store.of(trackerId) : null;
+      const hasAmmo = Boolean(inv && inv.slots.some((slot) => slot && slot.itemId === ammoItem && slot.count > 0));
+      if (!hasAmmo) {
+        socket.emit('bowError', { code: 'no_arrows', ammoItem });
+        return;
+      }
+      const projectile = world.shootArrow(players, socket.id, heldDef, ammoDef, data || {});
+      if (!projectile) return;
+      const removed = store.removeItem(socket.id, ammoItem, 1);
+      if (heldDef.durability) {
+        store.wearTool(socket.id, heldId, 1);
+        refreshHeldToolState(socket.id, player);
+      }
+      const snapshot = (removed && removed.snapshot) || store.snapshot(storageKeyOf(socket));
+      socket.emit('inventoryState', snapshot);
+      void persistInventory(socket.id, snapshot);
+      io.emit('arrowShot', {
+        id: projectile.id,
+        shooterId: socket.id,
+        x: projectile.x,
+        y: projectile.y,
+        angle: Math.atan2(projectile.vy, projectile.vx),
+        charge: projectile.charge
+      });
+      world.enemySystem.emitState(io, Date.now());
     });
 
     socket.on('playerHealth', (data) => {

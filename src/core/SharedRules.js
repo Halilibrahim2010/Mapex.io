@@ -3,10 +3,12 @@
 import '../../shared/worldRules.js';
 import '../../shared/timeRules.js';
 import '../../shared/creatureRules.js';
+import '../../shared/archeryRules.js';
 
 const MapexWorldRules = globalThis.MapexWorldRules;
 const MapexTimeRules = globalThis.MapexTimeRules;
 const MapexCreatureRules = globalThis.MapexCreatureRules;
+const MapexArcheryRules = globalThis.MapexArcheryRules;
 
 export const {
   DEFAULT_DAY_LENGTH_MS,
@@ -83,3 +85,15 @@ export const {
 } = MapexCreatureRules;
 
 export const creatureRules = MapexCreatureRules;
+
+export const {
+  isRangedWeapon,
+  chargeFromDrawMs,
+  drawStageTexture,
+  bowRangeBounds,
+  arrowFlightParams,
+  distanceMultiplierAt,
+  arrowDamageAtDistance
+} = MapexArcheryRules;
+
+export const archeryRules = MapexArcheryRules;

@@ -57,24 +57,40 @@ export class EnemySystem {
       const y = Number(data.y) || 0;
       let projectile = this.projectiles.get(data.id);
       if (!projectile) {
-        const radius = Math.max(2, Number(data.radius) || 8);
-        const size = radius * 2;
-        const color = Number.isFinite(Number(data.color))
-          ? Number(data.color)
-          : 0xff5a1f;
-        const outline = Number.isFinite(Number(data.outlineColor))
-          ? Number(data.outlineColor)
-          : 0xffd166;
-        const rect = this.scene.add
-          .rectangle(x, y, size, size, color)
-          .setDepth(PROJECTILE_DEPTH)
-          .setStrokeStyle(2, outline, 1);
+        const vx = Number(data.vx) || 0;
+        const vy = Number(data.vy) || 0;
+        const isArrow = data.kind === 'arrow';
+        let visual;
+        if (isArrow && data.texture && this.scene.textures && this.scene.textures.exists(data.texture)) {
+          const scale = Number(data.scale) > 0 ? Number(data.scale) : 2.2;
+          visual = this.scene.add
+            .sprite(x, y, data.texture)
+            .setDepth(PROJECTILE_DEPTH)
+            .setScale(scale)
+            .setRotation(Math.atan2(vy, vx) + Math.PI / 4);
+        } else {
+          const radius = Math.max(2, Number(data.radius) || 8);
+          const size = radius * 2;
+          const color = Number.isFinite(Number(data.color))
+            ? Number(data.color)
+            : (isArrow ? 0xded2b0 : 0xff5a1f);
+          const outline = Number.isFinite(Number(data.outlineColor))
+            ? Number(data.outlineColor)
+            : (isArrow ? 0x6b4c2a : 0xffd166);
+          visual = this.scene.add
+            .rectangle(x, y, isArrow ? size * 1.4 : size, isArrow ? Math.max(4, size * 0.45) : size, color)
+            .setDepth(PROJECTILE_DEPTH)
+            .setStrokeStyle(2, outline, 1);
+          if (isArrow) visual.setRotation(Math.atan2(vy, vx));
+        }
         projectile = {
-          rect,
+          rect: visual,
+          kind: data.kind || 'enemy',
+          hasTexture: Boolean(isArrow && data.texture && this.scene.textures && this.scene.textures.exists(data.texture)),
           serverX: x,
           serverY: y,
-          vx: Number(data.vx) || 0,
-          vy: Number(data.vy) || 0,
+          vx,
+          vy,
           snapshotAt: now
         };
         this.projectiles.set(data.id, projectile);
@@ -132,7 +148,12 @@ export class EnemySystem {
       const rect = projectile.rect;
       rect.x += (tx - rect.x) * alpha;
       rect.y += (ty - rect.y) * alpha;
-      rect.rotation += dt * 6;
+      if (projectile.kind === 'arrow') {
+        const angle = Math.atan2(projectile.vy, projectile.vx);
+        rect.rotation = projectile.hasTexture ? (angle + Math.PI / 4) : angle;
+      } else {
+        rect.rotation += dt * 6;
+      }
     }
   }
 

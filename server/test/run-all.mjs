@@ -40,6 +40,7 @@ const UNIT_TESTS = [
   'trade-panel.test.mjs',
   'world-content.test.mjs',
   'wildlife.test.mjs',
+  'archery.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];

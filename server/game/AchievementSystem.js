@@ -39,6 +39,7 @@ class AchievementSystem {
     const state = {
       unlocked: new Set(Array.isArray(unlockedIds) ? unlockedIds : []),
       killsByName: {},
+      killsByWeapon: {},
       animalKillsByName: {},
       trees: 0,
       crafts: 0,
@@ -100,6 +101,14 @@ class AchievementSystem {
     const name = enemy.name;
     if (!name) return null;
     state.killsByName[name] = (state.killsByName[name] || 0) + 1;
+    const weaponId = enemy.weaponId || null;
+    if (weaponId) {
+      if (!state.killsByWeapon) state.killsByWeapon = {};
+      const pairKey = `${weaponId}|${name}`;
+      const anyKey = `${weaponId}|*`;
+      state.killsByWeapon[pairKey] = (state.killsByWeapon[pairKey] || 0) + 1;
+      state.killsByWeapon[anyKey] = (state.killsByWeapon[anyKey] || 0) + 1;
+    }
     let unlocked = null;
 
     // Kanlı ay avı: aynı gece içinde öldürülen yaratıklar sayılır.
@@ -137,6 +146,15 @@ class AchievementSystem {
         state.pack.count += 1;
         state.pack.target = Math.max(state.pack.target, groupSize);
         if (state.pack.count >= state.pack.target) {
+          unlocked = this._unlock(socketId, state, def) || unlocked;
+        }
+      } else if (def.trigger === 'kill_enemy_with_weapon') {
+        if (!weaponId) continue;
+        if (def.weapon && def.weapon !== weaponId) continue;
+        if (def.enemy && def.enemy !== name) continue;
+        const key = `${weaponId}|${def.enemy || '*'}`;
+        const count = (state.killsByWeapon && state.killsByWeapon[key]) || 0;
+        if (count >= (Number(def.count) || 1)) {
           unlocked = this._unlock(socketId, state, def) || unlocked;
         }
       }

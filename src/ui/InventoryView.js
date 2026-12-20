@@ -111,7 +111,18 @@ export class InventoryView {
         parts.push(`hasar -%${Math.round((1 - Number(def.consume.damageReduction.multiplier || 1)) * 100)} (${sec} sn)`);
       }
     }
-    if (def.weapon && Number(def.weapon.damageBonus) > 0) parts.push(`+${Number(def.weapon.damageBonus)} hasar`);
+    if (def.weapon) {
+      if (def.weapon.type === 'ranged') {
+        const proj = def.weapon.projectile || {};
+        const minDmg = Math.round(Number(proj.baseDamageMin) || 16);
+        const maxDmg = Math.round(Number(proj.baseDamageMax) || 42);
+        parts.push(`${minDmg}-${maxDmg} ok hasarı (mesafeye bağlı)`);
+        parts.push('sol tıkı basılı tut, bırakınca at');
+      } else if (Number(def.weapon.damageBonus) > 0) {
+        parts.push(`+${Number(def.weapon.damageBonus)} hasar`);
+      }
+    }
+    if (def.ammo) parts.push('yay mühimmatı');
     if (def.tool && def.tool.action === 'chop' && Number(def.tool.speedMultiplier) > 1) {
       parts.push(`kesme x${Number(def.tool.speedMultiplier).toFixed(1)}`);
     }

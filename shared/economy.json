@@ -131,6 +131,16 @@
       "trigger": "kill_animal_type",
       "animal": "Boar",
       "count": 4
+    },
+    {
+      "id": "real_marksman",
+      "name": "Kimmiş Asıl Atıcı ?",
+      "desc": "Ateş Canavarını yay ile öldür.",
+      "gold": 15,
+      "trigger": "kill_enemy_with_weapon",
+      "enemy": "Ateş Canavarı",
+      "weapon": "bow",
+      "count": 1
     }
   ],
   "progression": {
@@ -306,6 +316,18 @@
         "itemId": "cooked_meat",
         "count": 2,
         "price": 52
+      },
+      {
+        "id": "bow",
+        "itemId": "bow",
+        "count": 1,
+        "price": 150
+      },
+      {
+        "id": "arrow_bundle",
+        "itemId": "arrow",
+        "count": 5,
+        "price": 40
       }
     ],
     "sell": [
@@ -440,6 +462,14 @@
       {
         "itemId": "feather_lure",
         "price": 8
+      },
+      {
+        "itemId": "bow",
+        "price": 38
+      },
+      {
+        "itemId": "arrow",
+        "price": 2
       }
     ]
   }

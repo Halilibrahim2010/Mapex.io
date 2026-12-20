@@ -1,6 +1,7 @@
 // Oyun sahnesi: yalnızca sistemleri kurar ve her frame onları çalıştırır.
 // Oyun mantığı sistemlerde (world/, systems/, ui/) yaşar; sahne ince kalır.
 import { getGameData, statsList, getCharacters, getCombatDefs, getEventsDefs, getFishingDefs, getObjectDef as getGameItemDef, getMenuBackgroundSettings } from '../core/ObjectDefs.js';
+import { isRangedWeapon } from '../core/SharedRules.js';
 import { consumeStartRequest } from '../core/StartRequest.js';
 import { WorldGenerator } from '../core/WorldGenerator.js';
 import { safeSpawnPoint } from '../world/SpawnPoint.js';
@@ -251,8 +252,10 @@ export class MainScene extends Phaser.Scene {
   _bindInput() {
     this.input.setDefaultCursor('url(assets/cross.png) 25 25, default');
     this.input.on('pointerdown', (pointer) => this._pointerDown(pointer));
-    this.input.on('pointerup', () => this.interactions.pointerUp());
+    this.input.on('pointerup', (pointer) => this._pointerUp(pointer));
+    this.input.on('pointerupoutside', (pointer) => this._pointerUp(pointer));
     this.input.on('pointermove', (pointer) => this._pointerMove(pointer));
+    this.input.on('wheel', (_pointer, _objects, _deltaX, deltaY) => this._onWheel(deltaY));
     // Tek klavye dinleyicisi: sohbet acikken tuslar sohbete, degilse oyuna gider.
     this.input.keyboard.on('keydown', (event) => this._handleKeydown(event));
   }
@@ -425,12 +428,38 @@ export class MainScene extends Phaser.Scene {
     };
   }
 
+  _heldWeaponDef() {
+    const heldId = this.player && this.player.heldItemId;
+    return heldId ? this.inventoryDefOf(heldId) : null;
+  }
+
+  _isHeldToolBroken(itemId) {
+    if (!itemId || !this.inventory) return false;
+    const def = this.inventoryDefOf(itemId);
+    if (!def || !def.durability || !(Number(def.durability.max) > 0)) return false;
+    const slots = this.inventory.slots || [];
+    const usable = slots.some((slot) =>
+      slot && slot.itemId === itemId && (slot.durability === undefined || Number(slot.durability) > 0)
+    );
+    return !usable;
+  }
+
   _pointerDown(pointer) {
     if (this._isWorldInputBlocked()) return;
+    if (pointer && pointer.button !== undefined && pointer.button !== 0) return;
     const point = this._worldPoint(pointer);
     const cursorX = point.x + CURSOR_TIP_OFFSET_X;
     const cursorY = point.y + CURSOR_TIP_OFFSET_Y;
     this.chopCursor = { x: cursorX, y: cursorY };
+
+    // Elde menzilli silah (yay) varsa sol tık basılı tutarak yayı ger.
+    const heldDef = this._heldWeaponDef();
+    if (isRangedWeapon(heldDef)) {
+      if (this.interactions.holdTarget) this.interactions.cancel();
+      this._startBowDraw(heldDef, point.x, point.y);
+      return;
+    }
+
     // Düşmana tıklandıysa kesme başlatma: yakınsa yumruk at.
     const enemy = this.enemySystem ? this.enemySystem.pickAt(point.x, point.y) : null;
     if (enemy) {
@@ -462,6 +491,160 @@ export class MainScene extends Phaser.Scene {
     if (!this.interactions.holdTarget) {
       this._punchAt(point.x);
     }
+  }
+
+  _onWheel(deltaY) {
+    if (this._isWorldInputBlocked() || !this.player) return;
+    const heldDef = this._heldWeaponDef();
+    if (!isRangedWeapon(heldDef)) return;
+    const dy = Number(deltaY) || 0;
+    if (dy === 0) return;
+    // Yukarı kaydırma menzili büyütür, aşağı kaydırma kısaltır.
+    const step = dy < 0 ? 1 : -1;
+    this.player.adjustBowRange(step, heldDef);
+  }
+
+  _startBowDraw(heldDef, worldX, worldY) {
+    if (!this.player || !heldDef) return false;
+    const heldId = this.player.heldItemId;
+    if (this._isHeldToolBroken(heldId)) {
+      this.onBowError({ code: 'broken' });
+      if (this.sfx && this.sfx.sprintDenied) this.sfx.sprintDenied();
+      return false;
+    }
+    const weapon = heldDef.weapon || {};
+    const ammoItem = weapon.ammoItem || 'arrow';
+    if (this.inventory && this.inventory.count(ammoItem) <= 0) {
+      this.onBowError({ code: 'no_arrows', ammoItem });
+      if (this.sfx && this.sfx.sprintDenied) this.sfx.sprintDenied();
+      return false;
+    }
+    const now = this.time.now;
+    const cooldown = Math.max(80, Number(weapon.cooldownMs) || 320);
+    if (now - this.lastAttackAt < cooldown) return false;
+    const energyCost = Number.isFinite(Number(weapon.energyCost))
+      ? Math.max(0, Number(weapon.energyCost))
+      : 8;
+    if (!this.player.canSpendEnergy(energyCost)) {
+      if (this.sfx && this.sfx.sprintDenied) this.sfx.sprintDenied();
+      return false;
+    }
+    if (this.player.startBowDraw(worldX, worldY)) {
+      if (this.sfx && this.sfx.bowDraw) this.sfx.bowDraw();
+      return true;
+    }
+    return false;
+  }
+
+  _pointerUp(pointer) {
+    this.interactions.pointerUp();
+    if (this.player && this.player.isDrawingBow && this.player.isDrawingBow()) {
+      this._releaseBowDraw(pointer);
+    }
+  }
+
+  _releaseBowDraw(pointer) {
+    if (!this.player || !this.player.isDrawingBow()) return false;
+    if (this._isWorldInputBlocked()) {
+      this.player.cancelBowDraw();
+      return false;
+    }
+    const heldDef = this._heldWeaponDef();
+    if (!isRangedWeapon(heldDef)) {
+      this.player.cancelBowDraw();
+      return false;
+    }
+    const weapon = heldDef.weapon || {};
+    const ammoItem = weapon.ammoItem || 'arrow';
+    const point = pointer ? this._worldPoint(pointer) : {
+      x: this.player.bowDraw.targetX,
+      y: this.player.bowDraw.targetY
+    };
+    const charge = this.player.getBowCharge();
+    const rangeLimit = this.player.getBowRangeLimit ? this.player.getBowRangeLimit(heldDef) : null;
+    this.player.cancelBowDraw();
+
+    if (this._isHeldToolBroken(this.player.heldItemId)) {
+      this.onBowError({ code: 'broken' });
+      return false;
+    }
+    if (this.inventory && this.inventory.count(ammoItem) <= 0) {
+      this.onBowError({ code: 'no_arrows', ammoItem });
+      return false;
+    }
+    const energyCost = Number.isFinite(Number(weapon.energyCost))
+      ? Math.max(0, Number(weapon.energyCost))
+      : 8;
+    if (!this.player.canSpendEnergy(energyCost)) return false;
+    if (!this.player.spendEnergy(energyCost)) return false;
+
+    this.lastAttackAt = this.time.now;
+    this.player.faceToward(point.x);
+    this.player.triggerBowRelease();
+    if (this.sfx && this.sfx.bowShoot) this.sfx.bowShoot(charge);
+    if (this.network && this.network.sendShootArrow) {
+      this.network.sendShootArrow(point.x, point.y, charge, rangeLimit);
+    }
+    return true;
+  }
+
+  onArrowShot(data) {
+    if (!data) return;
+    const selfId = this.network && this.network.socket && this.network.socket.id;
+    if (data.shooterId && data.shooterId === selfId) return;
+    if (this.sfx && this.sfx.bowShoot) this.sfx.bowShoot(Number(data.charge) || 0.6);
+  }
+
+  onArrowHit(data) {
+    if (!data) return;
+    const x = Number(data.x) || 0;
+    const y = Number(data.y) || 0;
+    if (this.sfx && this.sfx.arrowHit) this.sfx.arrowHit(Boolean(data.sweetSpot));
+    this.spawnClickEffect(x, y);
+    // Düşman tek okta/son okla öldüyse Enemy.js health farkını çizemeden
+    // silineceği için hasar sayısını burada göster.
+    if (data.kind === 'enemy' && this.enemySystem && this.enemySystem.enemies) {
+      const target = this.enemySystem.enemies.get(data.targetId);
+      if (!target || target.health <= (Number(data.damage) || 0)) {
+        this.spawnDamageText(x, y - 52, data.damage, data.sweetSpot ? 'crit' : 'enemy');
+      }
+    }
+    if (data.sweetSpot && this.add && this.tweens) {
+      const tag = this.add.text(x, y - 72, 'TAM İSABET!', {
+        fontFamily: 'Monocraft',
+        fontSize: '13px',
+        fontStyle: 'bold',
+        color: '#9cff8f',
+        stroke: '#000000',
+        strokeThickness: 3
+      }).setOrigin(0.5).setDepth(9001);
+      this.tweens.add({
+        targets: tag,
+        y: y - 102,
+        alpha: 0,
+        duration: 720,
+        ease: 'Cubic.easeOut',
+        onComplete: () => { if (tag && tag.destroy) tag.destroy(); }
+      });
+    }
+  }
+
+  onBowError(data) {
+    if (!data || !this.eventBanner) return;
+    const defs = getEventsDefs() || {};
+    if (data.code === 'broken') {
+      const def = defs.bowBroken || {
+        id: 'bowBroken', kind: 'notice', title: 'Yay',
+        text: 'Yayın körelmiş; üretimden odunla onarabilirsin.', durationMs: 3200
+      };
+      this.eventBanner.push({ ...def });
+      return;
+    }
+    const def = defs.bowNoArrows || {
+      id: 'bowNoArrows', kind: 'notice', title: 'Yay',
+      text: 'Okun kalmadı! (1 Sopa + 1 Taş + 1 Tüy = 4 Ok)', durationMs: 3200
+    };
+    this.eventBanner.push({ ...def });
   }
 
   _punchEnergyCost() {
@@ -704,6 +887,9 @@ export class MainScene extends Phaser.Scene {
   _pointerMove(pointer) {
     const point = this._worldPoint(pointer);
     this.chopCursor = { x: point.x + CURSOR_TIP_OFFSET_X, y: point.y + CURSOR_TIP_OFFSET_Y };
+    if (this.player && this.player.isDrawingBow && this.player.isDrawingBow()) {
+      this.player.updateBowAim(point.x, point.y);
+    }
     this.interactions.pointerMove(this.chopCursor.x, this.chopCursor.y);
   }
 
@@ -959,11 +1145,13 @@ export class MainScene extends Phaser.Scene {
     const cfg = effects.damageText || {};
     if (cfg.enabled === false) return;
     if (!this.add || !this.tweens) return;
-    const text = this.add.text(x, y, `-${value}`, {
+    const text = this.add.text(x, y, kind === 'crit' ? `-${value}!` : `-${value}`, {
       fontFamily: 'Monocraft',
-      fontSize: cfg.fontSize || '16px',
+      fontSize: kind === 'crit' ? '19px' : (cfg.fontSize || '16px'),
       fontStyle: 'bold',
-      color: kind === 'player' ? (cfg.playerColor || '#ff6b6b') : (cfg.enemyColor || '#ffe066'),
+      color: kind === 'player'
+        ? (cfg.playerColor || '#ff6b6b')
+        : (kind === 'crit' ? '#9cff8f' : (cfg.enemyColor || '#ffe066')),
       stroke: '#000000',
       strokeThickness: 3
     }).setOrigin(0.5).setDepth(9000);
@@ -1612,6 +1800,9 @@ export class MainScene extends Phaser.Scene {
 
   update(time, delta) {
     if (this.isStarted && this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen && !this.achievementsOpen) {
+      if (this._isWorldInputBlocked() && this.player.isDrawingBow && this.player.isDrawingBow()) {
+        this.player.cancelBowDraw();
+      }
       // Katmanlar önce tazelenir: çarpışma çözümü güncel collider'larla yapılmalı.
       this._updateLayers();
       this.player.update(delta);
@@ -1619,6 +1810,8 @@ export class MainScene extends Phaser.Scene {
       this.interactions.update(delta);
       this._syncNetwork();
       this._updateDepth();
+    } else if (this.player && this.player.isDrawingBow && this.player.isDrawingBow()) {
+      this.player.cancelBowDraw();
     }
     if (this.network && this.network.socket && typeof this.network.socket.tick === 'function') {
       this.network.socket.tick(delta);

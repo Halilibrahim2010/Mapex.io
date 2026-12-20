@@ -12,7 +12,8 @@ import {
   pickRespawnPoint, PICKUP_RANGE, PICKUP_TARGET_RANGE, isPointBlocked,
   dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt,
   steerDirection, chooseFleeTarget, pickWanderTarget, findWaterEdge,
-  chooseDetour, spawnAllowed
+  chooseDetour, spawnAllowed,
+  isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt
 } from '../core/SharedRules.js';
 import {
   parseCommand,
@@ -57,6 +58,8 @@ export class LocalServer {
     this.debugState = { hitbox: false, grid: false, ray: false, ai: false };
     this.localEnemies = [];
     this.localEnemySeq = 0;
+    this.localProjectiles = [];
+    this.localProjectileSeq = 0;
     // Vahşi hayat (offline): sunucudaki AnimalSystem'in yerel karşılığı.
     this.localAnimals = [];
     this.localAnimalSeq = 0;
@@ -75,6 +78,7 @@ export class LocalServer {
     // Başarımlar (offline): sunucudaki AchievementSystem'in hafif karşılığı.
     this.achievements = new Set();
     this.killsByName = {};
+    this.killsByWeapon = {};
     this.treesChopped = 0;
     this.craftsMade = 0;
     this.craftedItems = {};
@@ -143,7 +147,7 @@ export class LocalServer {
           drops: this.drops,
           placed: this.placed,
           enemies: this.localEnemies.map((enemy) => ({ ...enemy })),
-          projectiles: []
+          projectiles: this._serializeLocalProjectiles()
         });
         this._emitTimeState();
         this._fire('debugState', { ...this.debugState });
@@ -228,6 +232,9 @@ export class LocalServer {
         break;
       case 'animalAttack':
         this._animalAttack(data);
+        break;
+      case 'playerShootArrow':
+        this._shootArrow(data);
         break;
       case 'objectRemoved':
         this._fire('inventoryState', this._snapshot());
@@ -809,6 +816,7 @@ export class LocalServer {
     this._updateCampfireHeal(Number(deltaMs) || 0);
     this._updateRuinGuardians(Number(deltaMs) || 0);
     this._updateLocalEnemies(Number(deltaMs) || 0);
+    this._updateLocalProjectiles(Number(deltaMs) || 0);
     this._updateLocalAnimals(Number(deltaMs) || 0);
     // Sunucu yetkili saat/hava/kanlı ay değişimini istemciye yayınla.
     const previousKey = this._lastTimeStateKey;
@@ -1006,9 +1014,214 @@ export class LocalServer {
       this._fire('enemiesUpdate', {
         t: now,
         enemies: this.localEnemies.map((entry) => ({ ...entry })),
-        projectiles: []
+        projectiles: this._serializeLocalProjectiles()
       });
     }
+  }
+
+  _serializeLocalProjectiles() {
+    return this.localProjectiles.map((p) => ({
+      id: p.id,
+      kind: p.kind || 'arrow',
+      x: Math.round(p.x * 100) / 100,
+      y: Math.round(p.y * 100) / 100,
+      vx: Math.round(p.vx * 100) / 100,
+      vy: Math.round(p.vy * 100) / 100,
+      radius: p.radius,
+      texture: p.texture || null,
+      scale: p.scale || null
+    }));
+  }
+
+  _shootArrow(data) {
+    if (this.dead) return;
+    const player = this.scene && this.scene.player;
+    if (!player) return;
+    const heldId = player.heldItemId;
+    const heldDef = heldId ? getObjectDef(heldId) : null;
+    if (!isRangedWeapon(heldDef)) return;
+    if (heldDef.durability && !this._toolUsable(heldId)) {
+      this._fire('bowError', { code: 'broken' });
+      return;
+    }
+    const weapon = heldDef.weapon || {};
+    const ammoItem = weapon.ammoItem || 'arrow';
+    const hasAmmo = this.inventory.some((slot) => slot && slot.itemId === ammoItem && slot.count > 0);
+    if (!hasAmmo) {
+      this._fire('bowError', { code: 'no_arrows', ammoItem });
+      return;
+    }
+    const now = Date.now();
+    const cooldown = Math.max(80, Number(weapon.cooldownMs) || 320);
+    if (now - (this._lastAttackAt || 0) < cooldown) return;
+
+    const px = Number(player.x) || 0;
+    const py = Number(player.y) || 0;
+    const targetX = Number.isFinite(Number(data && data.targetX)) ? Number(data.targetX) : (px + (player.facingLeft ? -100 : 100));
+    const targetY = Number.isFinite(Number(data && data.targetY)) ? Number(data.targetY) : py;
+    const dx = targetX - px;
+    const dy = targetY - py;
+    const len = Math.hypot(dx, dy);
+    const dirX = len > 1e-3 ? dx / len : (player.facingLeft ? -1 : 1);
+    const dirY = len > 1e-3 ? dy / len : 0;
+
+    const charge = Math.max(0, Math.min(1, Number(data && data.charge) || 0));
+    const ammoDef = getObjectDef(ammoItem);
+    const rangeLimit = data && data.rangeLimit !== undefined ? data.rangeLimit : null;
+    const params = arrowFlightParams(heldDef, ammoDef, charge, rangeLimit);
+
+    this._lastAttackAt = now;
+    this._remove(ammoItem, 1);
+    if (heldDef.durability) this._wearTool(heldId, 1);
+    this._fire('inventoryState', this._snapshot());
+
+    const proj = {
+      id: `la${++this.localProjectileSeq}`,
+      kind: 'arrow',
+      weaponId: heldId || 'bow',
+      startX: px,
+      startY: py,
+      x: px + dirX * params.originOffset,
+      y: py + 6 + dirY * params.originOffset,
+      vx: dirX * params.speed,
+      vy: dirY * params.speed,
+      radius: params.radius,
+      hitRadius: params.hitRadius,
+      baseDamage: params.baseDamage,
+      distanceDamage: params.distanceDamage,
+      maxRange: params.maxRange,
+      texture: params.texture,
+      scale: params.scale,
+      charge: params.charge,
+      expiresAt: now + params.lifespanMs
+    };
+    this.localProjectiles.push(proj);
+    this._fire('arrowShot', {
+      id: proj.id,
+      shooterId: 'local',
+      x: proj.x,
+      y: proj.y,
+      angle: Math.atan2(proj.vy, proj.vx),
+      charge: proj.charge
+    });
+    this._fire('enemiesUpdate', {
+      t: now,
+      enemies: this.localEnemies.map((entry) => ({ ...entry })),
+      projectiles: this._serializeLocalProjectiles()
+    });
+  }
+
+  _segDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+    return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+  }
+
+  _updateLocalProjectiles(deltaMs) {
+    if (!this.localProjectiles.length) return;
+    const dt = Math.max(0, Math.min(120, Number(deltaMs) || 16.7)) / 1000;
+    const now = Date.now();
+    let animalsChanged = false;
+    for (let i = this.localProjectiles.length - 1; i >= 0; i--) {
+      const p = this.localProjectiles[i];
+      const prevX = p.x;
+      const prevY = p.y;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      const traveled = Math.hypot(p.x - p.startX, p.y - p.startY);
+      if (traveled >= p.maxRange || now >= p.expiresAt) {
+        this.localProjectiles.splice(i, 1);
+        continue;
+      }
+      const hitPad = Math.max(10, Number(p.hitRadius) || 20);
+      let hit = false;
+
+      // Düşman isabeti
+      for (let ei = this.localEnemies.length - 1; ei >= 0; ei--) {
+        const enemy = this.localEnemies[ei];
+        if (!enemy || (Number(enemy.health) || 0) <= 0) continue;
+        if (this._segDist(enemy.x, enemy.y, prevX, prevY, p.x, p.y) > hitPad + 24) continue;
+        const hitDist = Math.hypot(enemy.x - p.startX, enemy.y - p.startY);
+        const damage = arrowDamageAtDistance(p.baseDamage, hitDist, p.distanceDamage);
+        const mult = distanceMultiplierAt(hitDist, p.distanceDamage);
+        enemy.health = Math.max(0, (Number(enemy.health) || 0) - damage);
+        this._fire('arrowHit', {
+          x: enemy.x,
+          y: enemy.y,
+          damage,
+          distance: Math.round(hitDist),
+          sweetSpot: mult >= 1.15,
+          kind: 'enemy',
+          targetId: enemy.id,
+          shooterId: 'local'
+        });
+        if (enemy.health <= 0) {
+          this.localEnemies.splice(ei, 1);
+          this._recordEnemyKill(enemy, p.weaponId || 'bow');
+          this._grantXp('killEnemy');
+        }
+        hit = true;
+        break;
+      }
+      if (hit) {
+        this.localProjectiles.splice(i, 1);
+        continue;
+      }
+
+      // Hayvan isabeti
+      for (const animal of this.localAnimals) {
+        if (!animal || animal.dead || animal.health <= 0) continue;
+        if (this._segDist(animal.x, animal.y - 4, prevX, prevY, p.x, p.y) > hitPad + 22) continue;
+        const hitDist = Math.hypot(animal.x - p.startX, animal.y - p.startY);
+        const damage = arrowDamageAtDistance(p.baseDamage, hitDist, p.distanceDamage);
+        const mult = distanceMultiplierAt(hitDist, p.distanceDamage);
+        animal.health = Math.max(0, animal.health - damage);
+        animal.panicUntil = now + 3000;
+        let killed = false;
+        if (animal.health <= 0) {
+          animal.dead = true;
+          animal.anim = 'death';
+          animal.deadUntil = now + 2200;
+          killed = true;
+          this._recordAnimalKill(animal);
+        }
+        animalsChanged = true;
+        this._fire('animalHit', {
+          targetId: animal.id,
+          kind: 'animal',
+          damage,
+          health: animal.health,
+          killed
+        });
+        this._fire('arrowHit', {
+          x: animal.x,
+          y: animal.y,
+          damage,
+          distance: Math.round(hitDist),
+          sweetSpot: mult >= 1.15,
+          kind: 'animal',
+          targetId: animal.id,
+          shooterId: 'local'
+        });
+        hit = true;
+        break;
+      }
+      if (hit) {
+        this.localProjectiles.splice(i, 1);
+      }
+    }
+
+    if (animalsChanged) {
+      this._fire('animalsState', { t: now, animals: this._animalSnapshot() });
+    }
+    this._fire('enemiesUpdate', {
+      t: now,
+      enemies: this.localEnemies.map((entry) => ({ ...entry })),
+      projectiles: this._serializeLocalProjectiles()
+    });
   }
 
   // --- Vahşi hayat (offline) ----------------------------------------------
@@ -1836,7 +2049,7 @@ export class LocalServer {
     }
   }
 
-  _recordEnemyKill(enemy) {
+  _recordEnemyKill(enemy, weaponId = null) {
     if (!enemy || !enemy.name) return;
     const name = enemy.name;
     // Düşman ganimeti (offline): creatures.json "loot" listesi yere serilir.
@@ -1872,6 +2085,21 @@ export class LocalServer {
     }
     if (enemy.ruinId) this._ruinGuardianCooldown.set(enemy.ruinId, Date.now() + 90000);
     this.killsByName[name] = (this.killsByName[name] || 0) + 1;
+    if (weaponId) {
+      const pairKey = `${weaponId}|${name}`;
+      const anyKey = `${weaponId}|*`;
+      this.killsByWeapon[pairKey] = (this.killsByWeapon[pairKey] || 0) + 1;
+      this.killsByWeapon[anyKey] = (this.killsByWeapon[anyKey] || 0) + 1;
+      for (const def of getAchievementsDefs()) {
+        if (!def || def.trigger !== 'kill_enemy_with_weapon' || this.achievements.has(def.id)) continue;
+        if (def.weapon && def.weapon !== weaponId) continue;
+        if (def.enemy && def.enemy !== name) continue;
+        const key = `${weaponId}|${def.enemy || '*'}`;
+        if ((this.killsByWeapon[key] || 0) >= (Number(def.count) || 1)) {
+          this._unlockAchievement(def);
+        }
+      }
+    }
     if (this._timeState().bloodMoon) {
       this.bloodMoonKills += 1;
       this._unlockByTrigger('kill_blood_moon');
@@ -2031,7 +2259,7 @@ export class LocalServer {
     this._fire('enemiesUpdate', {
       t: Date.now(),
       enemies: this.localEnemies.map((enemy) => ({ ...enemy })),
-      projectiles: []
+      projectiles: this._serializeLocalProjectiles()
     });
     return created;
   }
@@ -2353,7 +2581,7 @@ export class LocalServer {
     this._fire('enemiesUpdate', {
       t: now,
       enemies: this.localEnemies.map((entry) => ({ ...entry })),
-      projectiles: []
+      projectiles: this._serializeLocalProjectiles()
     });
   }
 

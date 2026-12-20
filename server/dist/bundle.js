@@ -40472,12 +40472,138 @@ var require_timeRules = __commonJS({
   }
 });
 
+// ../shared/archeryRules.js
+var require_archeryRules = __commonJS({
+  "../shared/archeryRules.js"(exports2, module2) {
+    (function(root, factory) {
+      const api = factory();
+      if (typeof module2 === "object" && module2.exports) module2.exports = api;
+      if (root) root.MapexArcheryRules = api;
+    })(typeof globalThis !== "undefined" ? globalThis : exports2, function() {
+      "use strict";
+      function clamp(value, min, max) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return min;
+        return Math.min(max, Math.max(min, n));
+      }
+      function lerp(a, b, t) {
+        return a + (b - a) * clamp(t, 0, 1);
+      }
+      function isRangedWeapon(def) {
+        return Boolean(def && def.weapon && def.weapon.type === "ranged");
+      }
+      function chargeFromDrawMs(drawMs, weaponCfg) {
+        const cfg = weaponCfg && weaponCfg.weapon ? weaponCfg.weapon : weaponCfg || {};
+        const drawTimeMs = Math.max(100, Number(cfg.drawTimeMs) || 750);
+        return clamp((Number(drawMs) || 0) / drawTimeMs, 0, 1);
+      }
+      function drawStageTexture(def, charge, drawing) {
+        if (!def) return null;
+        const base = def.textures && def.textures[0] || def.sprite && def.sprite.textures && def.sprite.textures[0] || null;
+        const weapon = def.weapon || {};
+        const stages = Array.isArray(weapon.drawTextures) ? weapon.drawTextures : [];
+        if (!stages.length) return base;
+        if (!drawing) return stages[0] || base;
+        if (stages.length === 1) return stages[0];
+        const ratio = clamp(charge, 0, 1);
+        const drawFrames = stages.length - 1;
+        const step = Math.min(drawFrames, 1 + Math.floor(ratio * drawFrames * 0.999));
+        return stages[step] || base;
+      }
+      function bowRangeBounds(weaponDef) {
+        const proj = weaponDef && weaponDef.weapon && weaponDef.weapon.projectile || {};
+        const max = Math.max(80, Number(proj.rangeMax) || 580);
+        const min = clamp(Number(proj.scrollRangeMin) || 120, 60, max);
+        const defaultRange = clamp(
+          Number.isFinite(Number(proj.scrollRangeDefault)) ? Number(proj.scrollRangeDefault) : Math.min(220, max),
+          min,
+          max
+        );
+        const step = Math.max(10, Number(proj.scrollRangeStep) || 45);
+        return { min, defaultRange, max, step };
+      }
+      function arrowFlightParams(weaponDef, ammoDef, rawCharge, rangeLimit = null) {
+        const weapon = weaponDef && weaponDef.weapon || {};
+        const proj = weapon.projectile || {};
+        const ammo = ammoDef && ammoDef.ammo || {};
+        const charge = clamp(rawCharge, 0, 1);
+        const speedMin = Math.max(60, Number(proj.speedMin) || 340);
+        const speedMax = Math.max(speedMin, Number(proj.speedMax) || 700);
+        const speedMult = Number(ammo.speedMultiplier) > 0 ? Number(ammo.speedMultiplier) : 1;
+        const speed = lerp(speedMin, speedMax, charge) * speedMult;
+        const bounds = bowRangeBounds(weaponDef);
+        const rangeMin = Math.max(60, Number(proj.rangeMin) || 180);
+        const rangeMax = bounds.max;
+        const hasLimit = rangeLimit !== null && rangeLimit !== void 0 && Number.isFinite(Number(rangeLimit)) && Number(rangeLimit) > 0;
+        const cappedMax = hasLimit ? clamp(Number(rangeLimit), bounds.min, rangeMax) : rangeMax;
+        const effectiveMin = Math.min(rangeMin, cappedMax * 0.65);
+        const maxRange = lerp(effectiveMin, cappedMax, charge);
+        const baseMin = Math.max(1, Number(proj.baseDamageMin) || 16);
+        const baseMax = Math.max(baseMin, Number(proj.baseDamageMax) || 42);
+        const ammoBonus = Number(ammo.damageBonus) || 0;
+        const baseDamage = lerp(baseMin, baseMax, charge) + ammoBonus;
+        const lifespanMs = Math.max(200, Math.round(maxRange / Math.max(1, speed) * 1e3) + 80);
+        const texture = ammo.projectileTexture || proj.texture || ammoDef && (ammoDef.textures && ammoDef.textures[0] || ammoDef.sprite && ammoDef.sprite.textures && ammoDef.sprite.textures[0]) || "assets/weapons/105.png";
+        const scale = Number(ammo.projectileScale) > 0 ? Number(ammo.projectileScale) : Number(proj.scale) > 0 ? Number(proj.scale) : 2.2;
+        return {
+          charge,
+          speed,
+          maxRange,
+          lifespanMs,
+          baseDamage,
+          radius: Math.max(4, Number(proj.radius) || 10),
+          hitRadius: Math.max(8, Number(proj.hitRadius) || 20),
+          originOffset: Math.max(0, Number(proj.originOffset) || 28),
+          texture,
+          scale,
+          distanceDamage: proj.distanceDamage || null
+        };
+      }
+      function distanceMultiplierAt(distancePx, distanceConfig) {
+        const cfg = distanceConfig || {};
+        const dist = Math.max(0, Number(distancePx) || 0);
+        const minDist = Math.max(0, Number.isFinite(Number(cfg.minDistance)) ? Number(cfg.minDistance) : 60);
+        const optDist = Math.max(minDist + 1, Number.isFinite(Number(cfg.optimalDistance)) ? Number(cfg.optimalDistance) : 320);
+        const maxDist = Math.max(optDist + 1, Number.isFinite(Number(cfg.maxDistance)) ? Number(cfg.maxDistance) : 580);
+        const nearMult = Number.isFinite(Number(cfg.nearMultiplier)) ? Math.max(0.1, Number(cfg.nearMultiplier)) : 0.65;
+        const optMult = Number.isFinite(Number(cfg.optimalMultiplier)) ? Math.max(0.1, Number(cfg.optimalMultiplier)) : 1.35;
+        const farMult = Number.isFinite(Number(cfg.farMultiplier)) ? Math.max(0.1, Number(cfg.farMultiplier)) : 0.85;
+        if (dist <= minDist) return nearMult;
+        if (dist <= optDist) {
+          const t = (dist - minDist) / (optDist - minDist);
+          return lerp(nearMult, optMult, t);
+        }
+        if (dist <= maxDist) {
+          const t = (dist - optDist) / (maxDist - optDist);
+          return lerp(optMult, farMult, t);
+        }
+        return farMult;
+      }
+      function arrowDamageAtDistance(baseDamage, distancePx, distanceConfig) {
+        const base = Math.max(1, Number(baseDamage) || 1);
+        const mult = distanceMultiplierAt(distancePx, distanceConfig);
+        return Math.max(1, Math.round(base * mult));
+      }
+      return {
+        isRangedWeapon,
+        chargeFromDrawMs,
+        drawStageTexture,
+        bowRangeBounds,
+        arrowFlightParams,
+        distanceMultiplierAt,
+        arrowDamageAtDistance
+      };
+    });
+  }
+});
+
 // game/EnemySystem.js
 var require_EnemySystem = __commonJS({
   "game/EnemySystem.js"(exports2, module2) {
     var GameData2 = require_GameData();
     var { WorldCollision } = require_WorldCollision();
     var { bloodMoonPressure, DEFAULT_DAY_LENGTH_MS } = require_timeRules();
+    var ArcheryRules = require_archeryRules();
     var TWO_PI = Math.PI * 2;
     var BLOOD_MOON_RATE_MULT = 1.5;
     var BLOOD_MOON_MAX_ALIVE_MULT = 1.4;
@@ -40498,6 +40624,14 @@ var require_EnemySystem = __commonJS({
       const len = Math.hypot(x, y);
       if (len < 1e-6) return { x: 0, y: 0, len: 0 };
       return { x: x / len, y: y / len, len };
+    }
+    function pointToSegmentDist(px, py, ax, ay, bx, by) {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+      const t = clamp(((px - ax) * dx + (py - ay) * dy) / lenSq, 0, 1);
+      return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
     }
     function timeToMinutes(value) {
       if (!value || typeof value !== "string") return 0;
@@ -40612,6 +40746,9 @@ var require_EnemySystem = __commonJS({
         this.onPlayerHealthChanged = null;
         this.onPlayerDied = null;
         this.onEnemyKilled = null;
+        this.animalSystem = null;
+        this.onPlayerArrowHitPlayer = null;
+        this.onAnimalArrowHit = null;
       }
       globalConfig() {
         return GameData2.enemiesGlobal() || {};
@@ -41901,8 +42038,198 @@ var require_EnemySystem = __commonJS({
         const dist = Math.hypot(player.x - projectile.x, player.y - projectile.y);
         return dist <= hitRadius;
       }
+      // Oyuncu ok atışı: enerji/bekleme doğrulanır, mermi sunucu dünyasına eklenir.
+      spawnPlayerArrow(players2, socketId, weaponDef, ammoDef, data, now = Date.now()) {
+        if (!players2 || !weaponDef || !ArcheryRules.isRangedWeapon(weaponDef)) return null;
+        const player = players2.get ? players2.get(socketId) : null;
+        if (!player) return null;
+        if (player.health !== void 0 && player.health <= 0) return null;
+        const weapon = weaponDef.weapon || {};
+        const combat = GameData2.combatDefs() || {};
+        const energyCfg = combat.player && combat.player.energy || {};
+        const cooldown = Math.max(80, Number(weapon.cooldownMs) || 320);
+        if (now - (Number(player.lastAttackAt) || 0) < cooldown) return null;
+        const energyCost = Number.isFinite(Number(weapon.energyCost)) ? Math.max(0, Number(weapon.energyCost)) : 8;
+        const maxEnergy = Number(player.maxEnergy) > 0 ? Number(player.maxEnergy) : Number(energyCfg.max) > 0 ? Number(energyCfg.max) : 100;
+        if (!Number.isFinite(Number(player.energy))) player.energy = maxEnergy;
+        const regenDelay = Number(energyCfg.regenDelayMs ?? energyCfg.regenDelay);
+        const delayMs = Number.isFinite(regenDelay) && regenDelay >= 0 ? regenDelay : 4e3;
+        const lastUse = Number(player.lastEnergyUseAt) || 0;
+        if (lastUse > 0 && player.energy < maxEnergy && now - lastUse >= delayMs) {
+          const regen = Number(energyCfg.idleRegenPerSecond ?? energyCfg.idleRegen);
+          const regenPerSecond = Number.isFinite(regen) ? regen : 4;
+          player.energy = Math.min(
+            maxEnergy,
+            player.energy + regenPerSecond * ((now - lastUse - delayMs) / 1e3)
+          );
+        }
+        if (player.energy < energyCost) return null;
+        const px = Number(player.x) || 0;
+        const py = Number(player.y) || 0;
+        const targetX = Number.isFinite(Number(data && data.targetX)) ? Number(data.targetX) : px + (player.facingLeft ? -100 : 100);
+        const targetY = Number.isFinite(Number(data && data.targetY)) ? Number(data.targetY) : py;
+        let dir = normalize(targetX - px, targetY - py);
+        if (dir.len < 1e-3) {
+          dir = { x: player.facingLeft ? -1 : 1, y: 0, len: 1 };
+        }
+        const charge = clamp(Number(data && data.charge), 0, 1);
+        const rangeLimit = data && data.rangeLimit !== void 0 ? data.rangeLimit : null;
+        const params = ArcheryRules.arrowFlightParams(weaponDef, ammoDef, charge, rangeLimit);
+        player.energy = Math.max(0, player.energy - energyCost);
+        player.lastEnergyUseAt = now;
+        player.lastAttackAt = now;
+        const startX = px + dir.x * params.originOffset;
+        const startY = py + 6 + dir.y * params.originOffset;
+        const id = `a${++this.projectileSeq}`;
+        const projectile = {
+          id,
+          kind: "arrow",
+          ownerType: "player",
+          ownerId: socketId,
+          ownerName: player.name || null,
+          weaponId: player.heldItem || "bow",
+          startX: px,
+          startY: py,
+          x: startX,
+          y: startY,
+          vx: dir.x * params.speed,
+          vy: dir.y * params.speed,
+          radius: params.radius,
+          hitRadius: params.hitRadius,
+          baseDamage: params.baseDamage,
+          distanceDamage: params.distanceDamage,
+          maxRange: params.maxRange,
+          texture: params.texture,
+          scale: params.scale,
+          charge: params.charge,
+          createdAt: now,
+          expiresAt: now + params.lifespanMs
+        };
+        this.projectiles.set(id, projectile);
+        return projectile;
+      }
+      // Düşmanlar kapalıyken bile oyuncu oklarını ilerletir.
+      updatePlayerProjectilesOnly(io2, players2, dtMs, now) {
+        let hasPlayerProj = false;
+        for (const proj of this.projectiles.values()) {
+          if (proj.ownerType === "player") {
+            hasPlayerProj = true;
+            break;
+          }
+        }
+        if (!hasPlayerProj) return;
+        const dt = Math.max(0, Math.min(Number(dtMs) || 0, 250)) / 1e3;
+        const playersArr = players2 && players2.all ? Object.values(players2.all()) : [];
+        if (dt > 0) this.updateProjectiles(io2, playersArr, dt, now);
+        this.emitState(io2, now);
+      }
+      _updatePlayerArrow(io2, id, projectile, playersArr, dt, now) {
+        const prevX = projectile.x;
+        const prevY = projectile.y;
+        projectile.x += projectile.vx * dt;
+        projectile.y += projectile.vy * dt;
+        const traveled = Math.hypot(projectile.x - projectile.startX, projectile.y - projectile.startY);
+        if (traveled >= projectile.maxRange || now >= projectile.expiresAt) {
+          this.projectiles.delete(id);
+          return;
+        }
+        const hitPad = Math.max(10, Number(projectile.hitRadius) || 20);
+        for (const enemy of Array.from(this.enemies.values())) {
+          if (!enemy || enemy.health <= 0) continue;
+          const d = pointToSegmentDist(enemy.x, enemy.y, prevX, prevY, projectile.x, projectile.y);
+          if (d > hitPad + 24) continue;
+          const hitDist = Math.hypot(enemy.x - projectile.startX, enemy.y - projectile.startY);
+          const damage = ArcheryRules.arrowDamageAtDistance(
+            projectile.baseDamage,
+            hitDist,
+            projectile.distanceDamage
+          );
+          const mult = ArcheryRules.distanceMultiplierAt(hitDist, projectile.distanceDamage);
+          enemy.health -= damage;
+          enemy.aggro = true;
+          enemy.fitness = (enemy.fitness || 0) + 0.05;
+          if (io2 && typeof io2.emit === "function") {
+            io2.emit("arrowHit", {
+              x: round2(enemy.x),
+              y: round2(enemy.y),
+              damage,
+              distance: Math.round(hitDist),
+              sweetSpot: mult >= 1.15,
+              kind: "enemy",
+              targetId: enemy.id,
+              shooterId: projectile.ownerId
+            });
+          }
+          if (enemy.health <= 0) {
+            this.killEnemy(io2, enemy, projectile.ownerId, { weaponId: projectile.weaponId || "bow" });
+          }
+          this.projectiles.delete(id);
+          return;
+        }
+        if (this.animalSystem && this.animalSystem.animals) {
+          for (const animal of Array.from(this.animalSystem.animals.values())) {
+            if (!animal || animal.state === "dead" || animal.health <= 0) continue;
+            const d = pointToSegmentDist(animal.x, animal.y - 4, prevX, prevY, projectile.x, projectile.y);
+            if (d > hitPad + 22) continue;
+            const hitDist = Math.hypot(animal.x - projectile.startX, animal.y - projectile.startY);
+            const damage = ArcheryRules.arrowDamageAtDistance(
+              projectile.baseDamage,
+              hitDist,
+              projectile.distanceDamage
+            );
+            const mult = ArcheryRules.distanceMultiplierAt(hitDist, projectile.distanceDamage);
+            const hitResult = this.animalSystem.applyDamage(animal, damage, projectile.ownerId, now);
+            if (typeof this.onAnimalArrowHit === "function") {
+              try {
+                this.onAnimalArrowHit(projectile.ownerId, hitResult);
+              } catch (error) {
+              }
+            }
+            if (io2 && typeof io2.emit === "function") {
+              io2.emit("arrowHit", {
+                x: round2(animal.x),
+                y: round2(animal.y),
+                damage,
+                distance: Math.round(hitDist),
+                sweetSpot: mult >= 1.15,
+                kind: "animal",
+                targetId: animal.id,
+                shooterId: projectile.ownerId
+              });
+            }
+            this.projectiles.delete(id);
+            return;
+          }
+        }
+        for (const player of playersArr) {
+          if (!player || player.id === projectile.ownerId) continue;
+          if (player.health !== void 0 && player.health <= 0) continue;
+          if (player.invincible) continue;
+          const segDist = pointToSegmentDist(player.x, player.y - 4, prevX, prevY, projectile.x, projectile.y);
+          if (!this.projectileHitsPlayer(projectile, player) && segDist > hitPad + 16) continue;
+          const hitDist = Math.hypot(player.x - projectile.startX, player.y - projectile.startY);
+          const damage = ArcheryRules.arrowDamageAtDistance(
+            projectile.baseDamage,
+            hitDist,
+            projectile.distanceDamage
+          );
+          const mult = ArcheryRules.distanceMultiplierAt(hitDist, projectile.distanceDamage);
+          if (typeof this.onPlayerArrowHitPlayer === "function") {
+            try {
+              this.onPlayerArrowHitPlayer(projectile, player, damage, hitDist, mult >= 1.15, now);
+            } catch (error) {
+            }
+          }
+          this.projectiles.delete(id);
+          return;
+        }
+      }
       updateProjectiles(io2, playersArr, dt, now) {
-        for (const [id, projectile] of this.projectiles) {
+        for (const [id, projectile] of Array.from(this.projectiles)) {
+          if (projectile.ownerType === "player") {
+            this._updatePlayerArrow(io2, id, projectile, playersArr, dt, now);
+            continue;
+          }
           projectile.x += projectile.vx * dt;
           projectile.y += projectile.vy * dt;
           if (now >= projectile.expiresAt) {
@@ -41975,12 +42302,12 @@ var require_EnemySystem = __commonJS({
         this.recordGenome(enemy);
         this.enemies.delete(enemy.id);
       }
-      killEnemy(io2, enemy, byId) {
+      killEnemy(io2, enemy, byId, meta = null) {
         this.recordGenome(enemy);
         this.enemies.delete(enemy.id);
         if (typeof this.onEnemyKilled === "function") {
           try {
-            this.onEnemyKilled(enemy, byId);
+            this.onEnemyKilled(enemy, byId, meta);
           } catch (error) {
           }
         }
@@ -42039,7 +42366,7 @@ var require_EnemySystem = __commonJS({
         enemy.health -= damage;
         enemy.fitness = (enemy.fitness || 0) + 0.05;
         if (enemy.health <= 0) {
-          this.killEnemy(io2, enemy, socketId);
+          this.killEnemy(io2, enemy, socketId, { weaponId: player.heldItem || null });
         }
         return true;
       }
@@ -42066,13 +42393,16 @@ var require_EnemySystem = __commonJS({
       serializeProjectiles() {
         return Array.from(this.projectiles.values()).map((projectile) => ({
           id: projectile.id,
+          kind: projectile.kind || "enemy",
           x: round2(projectile.x),
           y: round2(projectile.y),
           vx: round2(projectile.vx),
           vy: round2(projectile.vy),
           radius: projectile.radius,
           color: projectile.color,
-          outlineColor: projectile.outlineColor
+          outlineColor: projectile.outlineColor,
+          texture: projectile.texture || null,
+          scale: projectile.scale || null
         }));
       }
       snapshot() {
@@ -42958,6 +43288,7 @@ var require_GameWorld = __commonJS({
         this.placedSeq = 0;
         this.enemySystem = new EnemySystem();
         this.animalSystem = new AnimalSystem(this.enemySystem.worldCollision);
+        this.enemySystem.animalSystem = this.animalSystem;
         this.lastUpdate = 0;
         this._disabledBroadcast = false;
         this._wildlifeOffBroadcast = false;
@@ -43047,6 +43378,8 @@ var require_GameWorld = __commonJS({
             this.enemySystem.clear();
             this.enemySystem.emitState(io2, now);
             this._disabledBroadcast = true;
+          } else {
+            this.enemySystem.updatePlayerProjectilesOnly(io2, players2, dt, now);
           }
         } else {
           this._disabledBroadcast = false;
@@ -43077,6 +43410,10 @@ var require_GameWorld = __commonJS({
       // İstemciden gelen oyuncu saldırısı: sunucu mesafe/bekleme süresini doğrular.
       playerAttack(io2, players2, socketId, data) {
         return this.enemySystem.handlePlayerAttack(io2, players2, socketId, data);
+      }
+      // İstemciden gelen ok atışı: enerji/bekleme doğrulanır ve ok mermisi oluşturulur.
+      shootArrow(players2, socketId, weaponDef, ammoDef, data) {
+        return this.enemySystem.spawnPlayerArrow(players2, socketId, weaponDef, ammoDef, data);
       }
       snapshot() {
         const removed = [];
@@ -43190,6 +43527,7 @@ var require_GameClock = __commonJS({
       anim: 0,
       hold: null,
       heldItem: null,
+      bow: null,
       health: 100,
       maxHealth: 100,
       invincible: false,
@@ -43290,6 +43628,9 @@ var require_GameClock = __commonJS({
         if (data.heldItem !== void 0) {
           player.heldItem = data.heldItem ? String(data.heldItem).slice(0, 64) : null;
         }
+        if (data.bow !== void 0) {
+          player.bow = this.sanitizeBow(data.bow);
+        }
         if (data.energy !== void 0 && Number.isFinite(Number(data.energy))) {
           const energy = Number(data.energy);
           player.energy = Math.max(0, Math.min(player.maxEnergy, energy));
@@ -43304,6 +43645,17 @@ var require_GameClock = __commonJS({
           progress: Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0,
           x: Number(hold.x) || 0,
           y: Number(hold.y) || 0
+        };
+      }
+      // Yay germe bilgisini güvenli aralıklara sıkıştırır.
+      sanitizeBow(bow) {
+        if (!bow || !bow.drawing) return null;
+        const charge = Number(bow.charge);
+        const angle = Number(bow.angle);
+        return {
+          drawing: true,
+          charge: Number.isFinite(charge) ? Math.max(0, Math.min(1, charge)) : 0,
+          angle: Number.isFinite(angle) ? angle : 0
         };
       }
       remove(socketId) {
@@ -45240,6 +45592,7 @@ var require_AchievementSystem = __commonJS({
         const state = {
           unlocked: new Set(Array.isArray(unlockedIds) ? unlockedIds : []),
           killsByName: {},
+          killsByWeapon: {},
           animalKillsByName: {},
           trees: 0,
           crafts: 0,
@@ -45298,6 +45651,14 @@ var require_AchievementSystem = __commonJS({
         const name = enemy.name;
         if (!name) return null;
         state.killsByName[name] = (state.killsByName[name] || 0) + 1;
+        const weaponId = enemy.weaponId || null;
+        if (weaponId) {
+          if (!state.killsByWeapon) state.killsByWeapon = {};
+          const pairKey = `${weaponId}|${name}`;
+          const anyKey = `${weaponId}|*`;
+          state.killsByWeapon[pairKey] = (state.killsByWeapon[pairKey] || 0) + 1;
+          state.killsByWeapon[anyKey] = (state.killsByWeapon[anyKey] || 0) + 1;
+        }
         let unlocked = null;
         if (bloodMoonNow(clock2)) {
           state.bloodMoonKills += 1;
@@ -45331,6 +45692,15 @@ var require_AchievementSystem = __commonJS({
             state.pack.count += 1;
             state.pack.target = Math.max(state.pack.target, groupSize);
             if (state.pack.count >= state.pack.target) {
+              unlocked = this._unlock(socketId, state, def) || unlocked;
+            }
+          } else if (def.trigger === "kill_enemy_with_weapon") {
+            if (!weaponId) continue;
+            if (def.weapon && def.weapon !== weaponId) continue;
+            if (def.enemy && def.enemy !== name) continue;
+            const key = `${weaponId}|${def.enemy || "*"}`;
+            const count = state.killsByWeapon && state.killsByWeapon[key] || 0;
+            if (count >= (Number(def.count) || 1)) {
               unlocked = this._unlock(socketId, state, def) || unlocked;
             }
           }
@@ -45800,6 +46170,7 @@ var require_SocketHandlers = __commonJS({
     var { pickRespawnPoint } = require_Respawn();
     var { TradeStore } = require_TradeStore();
     var Rules = require_worldRules();
+    var ArcheryRules = require_archeryRules();
     function attachSocketHandlers2(io2, world2, store2, clock2, players2, authLayer2, adminStoreInput) {
       const adminStore2 = adminStoreInput || new AdminStore2();
       const repository = authLayer2 && authLayer2.repository || null;
@@ -46129,12 +46500,13 @@ var require_SocketHandlers = __commonJS({
           const deathCause = cause || (sourceEnemy ? { kind: "enemy", name: sourceEnemy.name || null } : null);
           handlePlayerDeath(player.id, player, null, deathCause);
         };
-        world2.enemySystem.onEnemyKilled = (enemy, byId) => {
+        world2.enemySystem.onEnemyKilled = (enemy, byId, meta) => {
           if (!enemy || !byId) return;
           achievements.recordKillEnemy(byId, {
             name: enemy.name,
             groupId: enemy.groupId,
-            groupSize: enemy.groupSize
+            groupSize: enemy.groupSize,
+            weaponId: meta && meta.weaponId ? meta.weaponId : null
           }, clock2);
           void grantXp(byId, "killEnemy");
           const enemyDef = GameData2.enemyDef(enemy.name);
@@ -46150,6 +46522,47 @@ var require_SocketHandlers = __commonJS({
               }
               void persistWorldNow();
             }
+          }
+        };
+        world2.enemySystem.onAnimalArrowHit = (shooterId, hitResult) => {
+          if (!shooterId || !hitResult) return;
+          const sock = socketById(shooterId);
+          if (sock) sock.emit("animalHit", hitResult);
+        };
+        world2.enemySystem.onPlayerArrowHitPlayer = (projectile, target, rawDamage, distance, sweetSpot) => {
+          if (!target || !projectile) return;
+          let damage = Math.max(1, Number(rawDamage) || 1);
+          if (target.armorUntil && Number(target.armorUntil) > Date.now()) {
+            const armorMult = Number(target.armorMultiplier);
+            if (Number.isFinite(armorMult) && armorMult > 0 && armorMult < 1) {
+              damage = Math.max(1, Math.round(damage * armorMult));
+            }
+          }
+          const maxHealth = Number(target.maxHealth) > 0 ? Number(target.maxHealth) : 100;
+          target.health = Math.max(0, (Number(target.health) || 0) - damage);
+          target.maxHealth = maxHealth;
+          const cause = { kind: "player", name: projectile.ownerName || null };
+          if (io2 && typeof io2.emit === "function") {
+            io2.emit("playerHealthUpdate", {
+              id: target.id,
+              health: target.health,
+              maxHealth,
+              cause: target.health <= 0 ? cause : void 0
+            });
+            io2.emit("arrowHit", {
+              x: Math.round(Number(target.x) || 0),
+              y: Math.round(Number(target.y) || 0),
+              damage,
+              distance: Math.round(distance),
+              sweetSpot: Boolean(sweetSpot),
+              kind: "player",
+              targetId: target.id,
+              shooterId: projectile.ownerId
+            });
+          }
+          persistPlayerStateNow(target.id, target);
+          if (target.health <= 0) {
+            handlePlayerDeath(target.id, target, projectile.ownerId, cause);
           }
         };
       }
@@ -46421,6 +46834,47 @@ var require_SocketHandlers = __commonJS({
         });
         socket.on("playerAttackPlayer", (data) => {
           handlePlayerAttackPlayer(socket.id, data && (data.targetId || data.id));
+        });
+        socket.on("playerShootArrow", (data) => {
+          const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          if (player.health !== void 0 && player.health <= 0) return;
+          const heldId = player.heldItem;
+          const heldDef = heldId ? GameData2.def(heldId) : null;
+          if (!ArcheryRules.isRangedWeapon(heldDef)) return;
+          refreshHeldToolState(socket.id, player);
+          if (heldDef.durability && !store2.hasUsableTool(socket.id, heldId)) {
+            socket.emit("bowError", { code: "broken" });
+            return;
+          }
+          const ammoItem = heldDef.weapon && heldDef.weapon.ammoItem || "arrow";
+          const ammoDef = GameData2.def(ammoItem);
+          const trackerId = store2.stats.idOf(socket.id);
+          const inv = trackerId ? store2.of(trackerId) : null;
+          const hasAmmo = Boolean(inv && inv.slots.some((slot) => slot && slot.itemId === ammoItem && slot.count > 0));
+          if (!hasAmmo) {
+            socket.emit("bowError", { code: "no_arrows", ammoItem });
+            return;
+          }
+          const projectile = world2.shootArrow(players2, socket.id, heldDef, ammoDef, data || {});
+          if (!projectile) return;
+          const removed = store2.removeItem(socket.id, ammoItem, 1);
+          if (heldDef.durability) {
+            store2.wearTool(socket.id, heldId, 1);
+            refreshHeldToolState(socket.id, player);
+          }
+          const snapshot = removed && removed.snapshot || store2.snapshot(storageKeyOf(socket));
+          socket.emit("inventoryState", snapshot);
+          void persistInventory(socket.id, snapshot);
+          io2.emit("arrowShot", {
+            id: projectile.id,
+            shooterId: socket.id,
+            x: projectile.x,
+            y: projectile.y,
+            angle: Math.atan2(projectile.vy, projectile.vx),
+            charge: projectile.charge
+          });
+          world2.enemySystem.emitState(io2, Date.now());
         });
         socket.on("playerHealth", (data) => {
           if (!data) return;

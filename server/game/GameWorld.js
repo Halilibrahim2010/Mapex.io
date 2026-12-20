@@ -13,6 +13,8 @@ class GameWorld {
     this.enemySystem = new EnemySystem();
     // Vahşi hayat: aynı çarpışma katmanını paylaşır (su/engel kuralları tek).
     this.animalSystem = new AnimalSystem(this.enemySystem.worldCollision);
+    // Okçuluk: oyuncu okları hem düşmanlara hem hayvanlara çarpabilir.
+    this.enemySystem.animalSystem = this.animalSystem;
     this.lastUpdate = 0;
     this._disabledBroadcast = false;
     this._wildlifeOffBroadcast = false;
@@ -115,6 +117,8 @@ class GameWorld {
         this.enemySystem.clear();
         this.enemySystem.emitState(io, now);
         this._disabledBroadcast = true;
+      } else {
+        this.enemySystem.updatePlayerProjectilesOnly(io, players, dt, now);
       }
     } else {
       this._disabledBroadcast = false;
@@ -148,6 +152,11 @@ class GameWorld {
   // İstemciden gelen oyuncu saldırısı: sunucu mesafe/bekleme süresini doğrular.
   playerAttack(io, players, socketId, data) {
     return this.enemySystem.handlePlayerAttack(io, players, socketId, data);
+  }
+
+  // İstemciden gelen ok atışı: enerji/bekleme doğrulanır ve ok mermisi oluşturulur.
+  shootArrow(players, socketId, weaponDef, ammoDef, data) {
+    return this.enemySystem.spawnPlayerArrow(players, socketId, weaponDef, ammoDef, data);
   }
 
   snapshot() {
