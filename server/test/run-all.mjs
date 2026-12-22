@@ -50,6 +50,7 @@ const UNIT_TESTS = [
   'shop-paging.test.mjs',
   'achievements-paging.test.mjs',
   'help-paging.test.mjs',
+  'durability-ui.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];

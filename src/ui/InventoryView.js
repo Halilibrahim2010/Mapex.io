@@ -25,6 +25,14 @@ function ensureIconPlaceholder(scene) {
   g.destroy();
 }
 
+// Dayanıklılık çubuğu rengi: yeşil → turuncu → kırmızı; kırıkta boş.
+export function durabilityBarColor(ratio) {
+  if (ratio <= 0) return 0x6b6b6b;
+  if (ratio <= 0.25) return 0xff5c5c;
+  if (ratio <= 0.5) return 0xffb347;
+  return 0x7ee081;
+}
+
 export class InventoryView {
   constructor(scene) {
     this.scene = scene;
@@ -276,7 +284,24 @@ export class InventoryView {
           this.scene.player.setHeldItem(this.selectedHotbarItem);
         }
       });
-      slots.push({ bg, icon, countText, keyText });
+      // Mini dayanıklılık çubuğu (slotu üst kenarı): yalnızca dayanıklılığı
+      // olan alet/silahlarda görünür, azalınca turuncu/kırmızıya döner.
+      const barW = slot - 18;
+      const barBg = this.scene.add
+        .rectangle(x - barW / 2, startY - slot / 2 + 5, barW, 4, 0x14100c, 0.92)
+        .setOrigin(0, 0.5)
+        .setDepth(depth + 1)
+        .setScrollFactor(0)
+        .setVisible(false);
+      const barFill = this.scene.add
+        .rectangle(x - barW / 2, startY - slot / 2 + 5, barW, 3, 0x7ee081, 1)
+        .setOrigin(0, 0.5)
+        .setDepth(depth + 2)
+        .setScrollFactor(0)
+        .setVisible(false);
+      group.add(barBg);
+      group.add(barFill);
+      slots.push({ bg, icon, countText, keyText, durabilityBg: barBg, durabilityFill: barFill, barW });
     }
 
     group.add(this._createHoverText(depth + 1));
@@ -338,6 +363,10 @@ export class InventoryView {
         s.countText.setPosition(x + slot / 2 - 4, startY + slot / 2 - 6);
       if (s.keyText)
         s.keyText.setPosition(x - slot / 2 + 5, startY - slot / 2 + 4);
+      if (s.durabilityBg)
+        s.durabilityBg.setPosition(x - s.barW / 2, startY - slot / 2 + 5);
+      if (s.durabilityFill)
+        s.durabilityFill.setPosition(x - s.barW / 2, startY - slot / 2 + 5);
     }
     // Arka plan her zaman slot dizisinin ortasında durur.
     if (this.hotbar.bg) this.hotbar.bg.setPosition(w / 2, startY);
@@ -365,6 +394,8 @@ export class InventoryView {
     for (let i = 0; i < slots.length; i++) {
       slots[i].icon.setVisible(false);
       slots[i].countText.setVisible(false);
+      if (slots[i].durabilityBg) slots[i].durabilityBg.setVisible(false);
+      if (slots[i].durabilityFill) slots[i].durabilityFill.setVisible(false);
     }
     // Dolu slotları yerleştir
     for (const entry of items) {
@@ -379,7 +410,33 @@ export class InventoryView {
       s.icon.setVisible(true);
       s.countText.setText(String(slotData.count)).setVisible(true);
       s.icon.setPosition(startX + i * (slot + gap), startY - 4);
+      this._updateDurabilityBar(s, slotData);
     }
+  }
+
+  // Dayanıklılık çubuğunu günceller: alet/silah dışında gizler.
+  _updateDurabilityBar(slotObj, slotData) {
+    if (!slotObj || !slotObj.durabilityBg || !slotObj.durabilityFill) return null;
+    const def = slotData && getObjectDef(slotData.itemId);
+    const dur = def && def.durability;
+    const max = dur ? Number(dur.max) : 0;
+    if (!(max > 0)) {
+      slotObj.durabilityBg.setVisible(false);
+      slotObj.durabilityFill.setVisible(false);
+      return null;
+    }
+    const raw = slotData.durability !== undefined ? Number(slotData.durability) : max;
+    const current = Number.isFinite(raw) ? Math.max(0, Math.min(max, raw)) : max;
+    const ratio = max > 0 ? current / max : 0;
+    slotObj.durabilityBg.setVisible(true);
+    if (ratio <= 0) {
+      slotObj.durabilityFill.setVisible(false);
+    } else {
+      slotObj.durabilityFill.setVisible(true);
+      slotObj.durabilityFill.setFillStyle(durabilityBarColor(ratio));
+      slotObj.durabilityFill.setScale(Math.max(0.04, ratio), 1);
+    }
+    return { ratio, current, max };
   }
 
   selectHotbar(index) {
@@ -785,11 +842,28 @@ export class InventoryView {
       .setVisible(false);
     group.add(label);
 
+    // Envanter hücresinde de ince dayanıklılık çubuğu (üst kenar).
+    const barW = slot - 20;
+    const durabilityBg = this.scene.add
+      .rectangle(x - barW / 2, y - slot / 2 + 6, barW, 5, 0x14100c, 0.92)
+      .setOrigin(0, 0.5)
+      .setDepth(d + 1)
+      .setScrollFactor(0)
+      .setVisible(false);
+    const durabilityFill = this.scene.add
+      .rectangle(x - barW / 2, y - slot / 2 + 6, barW, 3, 0x7ee081, 1)
+      .setOrigin(0, 0.5)
+      .setDepth(d + 1)
+      .setScrollFactor(0)
+      .setVisible(false);
+    group.add(durabilityBg);
+    group.add(durabilityFill);
+
     bg.on("pointerdown", (pointer, localX, localY, event) => {
       if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
       this._handleCellPointerDown(index, bg, pointer, event);
     });
-    return { bg, icon, countText, label };
+    return { bg, icon, countText, label, durabilityBg, durabilityFill, barW };
   }
 
   // Panel dışına bırakma: sunucu yetkili modda imleçteki yığın yere düşer.
@@ -1102,6 +1176,8 @@ export class InventoryView {
         cell.icon.setVisible(false);
         cell.countText.setVisible(false);
         cell.label.setVisible(false);
+        if (cell.durabilityBg) cell.durabilityBg.setVisible(false);
+        if (cell.durabilityFill) cell.durabilityFill.setVisible(false);
         cell.bg.off("pointerover");
         cell.bg.off("pointerout");
         if (this.selectedIndex !== i) cell.bg.setStrokeStyle(0);
@@ -1112,6 +1188,7 @@ export class InventoryView {
       cell.icon.setVisible(true);
       cell.countText.setText(String(slotData.count)).setVisible(true);
       cell.label.setText(this.labelOf(slotData.itemId)).setVisible(true);
+      this._updateDurabilityBar(cell, slotData);
       this._bindHover(cell, i, slotData);
     }
   }
