@@ -345,6 +345,8 @@ export class CraftingView {
         if (!input) continue;
         parts.push(input.itemId, this.inventoryView.labelOf(input.itemId));
       }
+      // İstasyon şartı (ör. "kamp ateşi") aramada da bulunabilsin.
+      if (recipe.station) parts.push(recipe.station, this._itemLabel(recipe.station));
       const hay = parts.filter(Boolean).join(' ').toLowerCase();
       return terms.every((term) => hay.includes(term));
     });

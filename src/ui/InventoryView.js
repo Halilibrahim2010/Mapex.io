@@ -2,6 +2,7 @@
 // ikonlar JSON'daki nesne tanımından okunur. Yeni nesne eklenince UI
 // kendiliğinden gösterir — burada tür adı geçmez.
 import { getObjectDef } from "../core/ObjectDefs.js";
+import { craftingRecipes } from "../core/Crafting.js";
 import { UI_DEPTH } from "./uiDepth.js";
 
 const SLOT_SRC = 16;
@@ -148,7 +149,30 @@ export class InventoryView {
       if (def.placeable.respawnAnchor) parts.push('ölünce burada yeniden doğarsın');
       parts.push('F ile yerleştir');
     }
+    // İstasyon isteyen tariflerin çıktısı için hangi istasyonun gerektiğini söyle.
+    const station = this._craftStationOf(itemId);
+    if (station) {
+      const stationDef = getObjectDef(station);
+      const stationName = stationDef && stationDef.name ? stationDef.name : station;
+      parts.push(`${stationName} yakınında üretilir`);
+    }
     return parts.join(', ');
+  }
+
+  // Eşya kamptaki bir istasyon tarifinin çıktısıysa istasyon kimliğini döndürür.
+  _craftStationOf(itemId) {
+    if (!itemId) return null;
+    let recipes = [];
+    try {
+      recipes = craftingRecipes() || [];
+    } catch (error) {
+      return null;
+    }
+    for (const recipe of recipes) {
+      if (!recipe || !recipe.station || recipe.repair) continue;
+      if (recipe.output && recipe.output.itemId === itemId) return recipe.station;
+    }
+    return null;
   }
 
   _createHoverText(depth) {

@@ -197,6 +197,31 @@ const Rules = require('../../shared/worldRules.js');
   view.tryCraft();
   check('kamp ateşi yakınında Üret tıklanınca istek gönderilir', crafted === 1, crafted);
   check('kamp yemeği tüketim değerleri güçlü', fishSoup.consume.health === 58 && fishSoup.consume.energy === 42);
+
+  // İstasyon adıyla arama: "kamp" yazınca kamp yemekleri listelenir.
+  view.recipeList = gameplaySource.crafting.recipes;
+  view.searchText = 'kamp ateşi';
+  const matches = view._filteredRecipes();
+  check('tarif araması istasyon adıyla kamp yemeklerini bulur',
+    matches.some((entry) => entry.id === 'fish_soup')
+      && matches.some((entry) => entry.id === 'camp_feast')
+      && !matches.some((entry) => entry.id === 'wood_spear'),
+    matches.map((entry) => entry.id));
+}
+
+// --- 5. Envanter ipucu istasyon şartını gösterir ---------------------------
+{
+  const { InventoryView } = await import(new URL('../../src/ui/InventoryView.js', import.meta.url).href);
+  const proto = InventoryView.prototype;
+  const fake = { _craftStationOf: proto._craftStationOf };
+  const soupDesc = proto.describeOf.call(fake, 'fish_soup');
+  const feastDesc = proto.describeOf.call(fake, 'camp_feast');
+  const rodDesc = proto.describeOf.call(fake, 'fishing_rod');
+  check('kamp yemeği ipucu Kamp Ateşi yakınında üretildiğini söyler',
+    soupDesc.includes('Kamp Ateşi yakınında üretilir') && feastDesc.includes('Kamp Ateşi yakınında üretilir'),
+    { soupDesc, feastDesc });
+  check('istasyonsuz eşya ipucunda istasyon şartı görünmez',
+    !rodDesc.includes('yakınında üretilir'), rodDesc);
 }
 
 console.log(failed === 0 ? '\nKamp yemekleri testi geçti' : `\nKamp yemekleri testi BAŞARISIZ (${failed})`);

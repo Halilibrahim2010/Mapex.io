@@ -118,6 +118,19 @@ const Rules = require('../../shared/worldRules.js');
   check('sıradan bıçak Buz Ustası başarımını açmaz', !unlocked.includes('frost_smith'));
   ach.recordCraft('p1', 'frost_dagger');
   check('Buz Hançeri üretimi Buz Ustası başarımını açar', unlocked.includes('frost_smith'));
+
+  // Kar yağarken balık tutma: Kar Balıkçısı başarımı.
+  const snowAch = new AchievementSystem();
+  const snowUnlocked = [];
+  snowAch.onUnlock = (socketId, defn) => snowUnlocked.push(defn.id);
+  snowAch.register('p2', { now: () => Date.now() });
+  snowAch.recordFish('p2', 'fish', 'clear');
+  snowAch.recordFish('p2', 'fish', 'rain');
+  check("açık havada/yağmurda tutulan balık Kar Balıkçısı'nı açmaz",
+    !snowUnlocked.includes('snow_angler'));
+  snowAch.recordFish('p2', 'fish', 'snow');
+  check('kar yağarken tutulan balık Kar Balıkçısı başarımını açar',
+    snowUnlocked.includes('snow_angler'), snowUnlocked);
 }
 
 // --- 2. Silah profili --------------------------------------------------------

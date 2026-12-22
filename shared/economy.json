@@ -91,6 +91,14 @@
       "itemId": "golden_fish"
     },
     {
+      "id": "snow_angler",
+      "name": "Kar Balıkçısı",
+      "desc": "Kar yağarken sabırla oltanı attın ve balıksız dönmedin. Ayaz seni yıldıramadı.",
+      "gold": 85,
+      "trigger": "fish_catch",
+      "weather": "snow"
+    },
+    {
       "id": "alchemist",
       "name": "Efsanevi Simyacı",
       "desc": "Nadir parçaları birleştirip Kahraman İksiri ürettin. Bu tarif herkese nasip olmaz.",
