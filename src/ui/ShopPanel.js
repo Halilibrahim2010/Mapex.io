@@ -27,12 +27,16 @@ export class ShopPanel {
     this.onClose = null;
     this._escHandler = null;
     this._layout = null;
+    this.page = 0;
+    this.nav = null;
+    this._onWheel = null;
   }
 
   show() {
     if (this.isOpen) return;
     this.isOpen = true;
     this.mode = 'buy';
+    this.page = 0;
     this.scene.shopOpen = true;
     this._build();
     this.refresh();
@@ -45,6 +49,23 @@ export class ShopPanel {
       }
     };
     window.addEventListener('keydown', this._escHandler, true);
+    // Fare tekerleği dükkan listesini sayfa sayfa kaydırır.
+    this._onWheel = (pointer, gameObjects, deltaX, deltaY) => {
+      if (!this.isOpen || !(Number(deltaY) !== 0)) return;
+      const layout = this._layout;
+      if (!layout) return;
+      if (pointer && pointer.x !== undefined) {
+        const left = layout.cx - layout.w / 2;
+        const right = layout.cx + layout.w / 2;
+        const top = layout.cy - layout.h / 2;
+        const bottom = layout.cy + layout.h / 2;
+        if (pointer.x < left || pointer.x > right || pointer.y < top || pointer.y > bottom) return;
+      }
+      this.setPage(this.page + (deltaY > 0 ? 1 : -1));
+    };
+    if (this.scene.input && typeof this.scene.input.on === 'function') {
+      this.scene.input.on('wheel', this._onWheel);
+    }
   }
 
   _build() {
@@ -106,6 +127,34 @@ export class ShopPanel {
     }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
     group.add(this.messageText);
 
+    // Sayfalama: 14 kart/sayfa; ok düğmeleri ve fare tekerleği ile gezilir.
+    const navY = top + h - 52;
+    const prev = scene.add.rectangle(cx - 78, navY, 34, 28, 0x2a2d33)
+      .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive();
+    const prevTxt = scene.add.text(cx - 78, navY, '‹', {
+      fontFamily: 'Monocraft', fontSize: '20px', fontStyle: 'bold', color: '#ffe9a8'
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+    const pageTxt = scene.add.text(cx, navY, '1 / 1', {
+      fontFamily: 'Monocraft', fontSize: '14px', color: '#c8c8c8'
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+    const next = scene.add.rectangle(cx + 78, navY, 34, 28, 0x2a2d33)
+      .setDepth(UI_DEPTH + 2).setScrollFactor(0).setInteractive();
+    const nextTxt = scene.add.text(cx + 78, navY, '›', {
+      fontFamily: 'Monocraft', fontSize: '20px', fontStyle: 'bold', color: '#ffe9a8'
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
+    group.add(prev);
+    group.add(prevTxt);
+    group.add(pageTxt);
+    group.add(next);
+    group.add(nextTxt);
+    prev.on('pointerup', () => this.setPage(this.page - 1));
+    next.on('pointerup', () => this.setPage(this.page + 1));
+    prev.on('pointerover', () => prev.setFillStyle(0x4a4f58));
+    prev.on('pointerout', () => prev.setFillStyle(0x2a2d33));
+    next.on('pointerover', () => next.setFillStyle(0x4a4f58));
+    next.on('pointerout', () => next.setFillStyle(0x2a2d33));
+    this.nav = { prev, prevTxt, next, nextTxt, pageTxt };
+
     this._renderList();
   }
 
@@ -114,8 +163,30 @@ export class ShopPanel {
     const next = mode === 'sell' ? 'sell' : 'buy';
     if (next === this.mode) return;
     this.mode = next;
+    this.page = 0;
     this.setMessage('', '#c8f7bf');
     this._renderList();
+  }
+
+  // Sayfayı değiştirir ve listeyi yeniden çizer.
+  setPage(page) {
+    const next = Math.max(0, Math.floor(Number(page) || 0));
+    if (next === this.page) return;
+    this.page = next;
+    this._renderList();
+  }
+
+  _updateNav(totalPages) {
+    const nav = this.nav;
+    if (!nav) return;
+    const pages = Math.max(1, totalPages);
+    if (nav.pageTxt) nav.pageTxt.setText(`${this.page + 1} / ${pages}`);
+    const canPrev = this.page > 0;
+    const canNext = this.page < pages - 1;
+    if (nav.prevTxt) nav.prevTxt.setColor(canPrev ? '#ffe9a8' : '#5c5c5c');
+    if (nav.nextTxt) nav.nextTxt.setColor(canNext ? '#ffe9a8' : '#5c5c5c');
+    if (nav.prev) nav.prev.setAlpha(canPrev ? 1 : 0.45);
+    if (nav.next) nav.next.setAlpha(canNext ? 1 : 0.45);
   }
 
   _clearList() {
@@ -179,9 +250,13 @@ export class ShopPanel {
       if (tab && tab.txt) tab.txt.setColor(active ? '#ffe9a8' : '#c8c8c8');
     }
 
+    const perPage = ROWS * 2;
     if (this.mode === 'buy') {
       const entries = getShopDefs();
-      entries.slice(0, ROWS * 2).forEach((entry, index) => {
+      const totalPages = Math.max(1, Math.ceil(entries.length / perPage));
+      this.page = Math.max(0, Math.min(totalPages - 1, this.page));
+      this._updateNav(totalPages);
+      entries.slice(this.page * perPage, (this.page + 1) * perPage).forEach((entry, index) => {
         const col = index % 2;
         const row = Math.floor(index / 2);
         const x = startX + col * (CARD_W + COL_GAP);
@@ -209,6 +284,8 @@ export class ShopPanel {
       if (count > 0) owned.push({ ...entry, owned: count });
     }
     if (!owned.length) {
+      this.page = 0;
+      this._updateNav(1);
       const empty = this.scene.add.text(cx, startY + 100, 'Satılacak eşyan yok.', {
         fontFamily: 'Monocraft', fontSize: '17px', color: '#9fbf9f'
       }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0);
@@ -216,7 +293,10 @@ export class ShopPanel {
       this.listObjects.push(empty);
       return;
     }
-    owned.slice(0, ROWS * 2).forEach((entry, index) => {
+    const totalPages = Math.max(1, Math.ceil(owned.length / perPage));
+    this.page = Math.max(0, Math.min(totalPages - 1, this.page));
+    this._updateNav(totalPages);
+    owned.slice(this.page * perPage, (this.page + 1) * perPage).forEach((entry, index) => {
       const col = index % 2;
       const row = Math.floor(index / 2);
       const x = startX + col * (CARD_W + COL_GAP);
@@ -292,6 +372,11 @@ export class ShopPanel {
     this.messageText = null;
     this.tabButtons = {};
     this._layout = null;
+    this.nav = null;
+    if (this._onWheel && this.scene.input && typeof this.scene.input.off === 'function') {
+      this.scene.input.off('wheel', this._onWheel);
+    }
+    this._onWheel = null;
     if (this._escHandler) {
       window.removeEventListener('keydown', this._escHandler, true);
       this._escHandler = null;

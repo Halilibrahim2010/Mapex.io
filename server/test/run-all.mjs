@@ -47,6 +47,7 @@ const UNIT_TESTS = [
   'golden-fish.test.mjs',
   'minimap.test.mjs',
   'frost.test.mjs',
+  'shop-paging.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];
