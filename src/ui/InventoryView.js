@@ -151,6 +151,10 @@ export class InventoryView {
         parts.push(`yakındaki oyuncuları iyileştirir (+${Number(def.placeable.healPerSecond)}/sn)`);
       }
       if (def.placeable.respawnAnchor) parts.push('ölünce burada yeniden doğarsın');
+      if (def.placeable.aura && def.placeable.aura.kind === 'slowEnemies') {
+        const pct = Math.round((1 - Number(def.placeable.aura.slow && def.placeable.aura.slow.multiplier || 1)) * 100);
+        parts.push(`çevresindeki düşmanları %${pct} yavaşlatır (${Math.round(Number(def.placeable.aura.radius) || 0)}px)`);
+      }
       parts.push('F ile yerleştir');
     }
     // İstasyon isteyen tariflerin çıktısı için hangi istasyonun gerektiğini söyle.

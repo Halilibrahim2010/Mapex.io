@@ -41389,6 +41389,7 @@ var require_EnemySystem = __commonJS({
           this.updateRuinGuardians(playersArr, now);
           this.updateSpawning(playersArr, dt, now);
           this.updatePackTargets(now);
+          this.applyPlacedAuras(now);
           this.updateEnemies(io2, playersArr, dt, now);
           this.updateProjectiles(io2, playersArr, dt, now);
           const beforeSep = /* @__PURE__ */ new Map();
@@ -41401,6 +41402,31 @@ var require_EnemySystem = __commonJS({
           this.cleanupPacks();
         }
         this.emitState(io2, now);
+      }
+      // Yere konan aura nesneleri (world.json -> placeable.aura, ör. Kırağı
+      // Totemi): menzildeki düşmanlara yavaşlatma uygular. Süre her tick tazelenir;
+      // düşman menzilden çıkınca kısa sürede normale döner.
+      applyPlacedAuras(now) {
+        const placed = this.placed;
+        if (!Array.isArray(placed) || !placed.length) return;
+        const auras = [];
+        for (const entry of placed) {
+          if (!entry || !entry.itemId) continue;
+          const def = GameData2.def(entry.itemId);
+          const aura = def && def.placeable && def.placeable.aura;
+          if (!aura || aura.kind !== "slowEnemies") continue;
+          const radius = Math.max(16, Number(aura.radius) || 160);
+          auras.push({ x: Number(entry.x) || 0, y: Number(entry.y) || 0, radius, slow: aura.slow });
+        }
+        if (!auras.length) return;
+        for (const enemy of this.enemies.values()) {
+          for (const aura of auras) {
+            if (Math.hypot(enemy.x - aura.x, enemy.y - aura.y) <= aura.radius) {
+              Rules.applySlowEffect(aura.slow, now, enemy);
+              break;
+            }
+          }
+        }
       }
       // Her tick'te oyuncuların son konumlarını saklar (en fazla ~1.2 sn).
       recordPlayerHistory(playersArr, now) {
@@ -42506,7 +42532,7 @@ var require_EnemySystem = __commonJS({
           aiState: enemy.aiState || "IDLE",
           targetId: enemy.targetId || null,
           targetName: enemy.targetName || null,
-          slowed: Boolean(enemy.slowUntil && Number(enemy.slowUntil) > Date.now())
+          slowed: Boolean(enemy.slowUntil && Number(enemy.slowUntil) > (this.lastServerTime || Date.now()))
         }));
       }
       serializeProjectiles() {
@@ -43493,6 +43519,7 @@ var require_GameWorld = __commonJS({
         const defaultTick = Number(GameData2.enemiesGlobal().tickRateMs) || 50;
         const dt = this.lastUpdate ? now - this.lastUpdate : defaultTick;
         this.lastUpdate = now;
+        this.enemySystem.placed = this.placed;
         const enabled = !settings || settings.enableEnemies !== false;
         if (!enabled) {
           if (!this._disabledBroadcast) {

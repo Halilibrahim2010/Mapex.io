@@ -199,6 +199,56 @@
       },
       "stackLabel": "Çadır"
     },
+    "frost_totem": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "none",
+      "kind": "decor",
+      "name": "Kırağı Totemi",
+      "light": {
+        "radius": 160,
+        "strength": 0.75
+      },
+      "placeable": {
+        "range": 90,
+        "aura": {
+          "kind": "slowEnemies",
+          "radius": 210,
+          "slow": {
+            "multiplier": 0.68,
+            "durationMs": 700
+          }
+        },
+        "collider": {
+          "w": 26,
+          "h": 18,
+          "offsetY": -6
+        }
+      },
+      "shadow": {
+        "alpha": 0.34,
+        "atlas": "assets/Objects/Shadow/{n}.png",
+        "height": 12,
+        "n": 2,
+        "offsetY": 0,
+        "width": 38
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 40,
+        "groundOffset": -4,
+        "originY": 0.86,
+        "scale": 3,
+        "textures": [
+          "assets/Objects/Decor/FrostTotem.png"
+        ]
+      },
+      "stackLabel": "Kırağı Totemi"
+    },
     "log": {
       "drop": {
         "count": 1,

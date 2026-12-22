@@ -292,6 +292,12 @@
         "price": 220
       },
       {
+        "id": "frost_totem",
+        "itemId": "frost_totem",
+        "count": 1,
+        "price": 160
+      },
+      {
         "id": "tent",
         "itemId": "tent",
         "count": 1,
@@ -546,6 +552,10 @@
       {
         "itemId": "frost_dagger",
         "price": 72
+      },
+      {
+        "itemId": "frost_totem",
+        "price": 48
       },
       {
         "itemId": "barrel",

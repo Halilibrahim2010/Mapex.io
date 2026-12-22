@@ -151,6 +151,27 @@
         }
       },
       {
+        "id": "frost_totem",
+        "inputs": [
+          {
+            "itemId": "frost_shard",
+            "count": 2
+          },
+          {
+            "itemId": "stone",
+            "count": 3
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "frost_totem",
+          "count": 1
+        }
+      },
+      {
         "id": "hearty_stew",
         "inputs": [
           {
@@ -1017,7 +1038,8 @@
           "Sol tık: ağaç/kütük kes veya yumruk at • 1-5: hotbar seç",
           "Yay seçiliyken sol tıkı basılı tutarak yayı ger, bırakınca imlece ok at (hasar mesafeye göre değişir).",
           "Mızrak daha uzaktan vurur; Taş Balyoz yavaştır ama tek vuruşta ağırdır.",
-          "Kırağı Cadısı'nın buz mermisi seni yavaşlatır; Kırağı Parçası'yla Buz Hançeri üret (vuruşları düşmanı yavaşlatır)."
+          "Kırağı Cadısı'nın buz mermisi seni yavaşlatır; Kırağı Parçası'yla Buz Hançeri üret (vuruşları düşmanı yavaşlatır).",
+          "Kırağı Totemi kur: çevresindeki düşmanların hızını yavaşlatır; kanlı ay ve gece baskınlarında işe yarar."
         ]
       },
       {

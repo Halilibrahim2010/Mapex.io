@@ -950,8 +950,31 @@ export class LocalServer {
     const dt = Math.max(0, Math.min(250, Number(deltaMs) || 0)) / 1000;
     if (dt <= 0) return;
     const defs = getEnemyDefs() || {};
+    const nowMs = Date.now();
+    // Yerleştirilmiş aura nesneleri (ör. Kırağı Totemi) menzildeki düşmanı yavaşlatır.
+    const auras = [];
+    for (const entry of this.placed || []) {
+      if (!entry || !entry.itemId) continue;
+      const placedDef = getObjectDef(entry.itemId);
+      const aura = placedDef && placedDef.placeable && placedDef.placeable.aura;
+      if (!aura || aura.kind !== 'slowEnemies') continue;
+      const radius = Math.max(16, Number(aura.radius) || 160);
+      const slowMul = Number(aura.slow && aura.slow.multiplier);
+      const slowMs = Number(aura.slow && aura.slow.durationMs);
+      if (!(slowMul > 0 && slowMul < 1) || !(slowMs > 0)) continue;
+      auras.push({ x: Number(entry.x) || 0, y: Number(entry.y) || 0, radius, slowMul, slowMs });
+    }
     let changed = false;
     for (const enemy of this.localEnemies) {
+      for (const aura of auras) {
+        if (Math.hypot(enemy.x - aura.x, enemy.y - aura.y) > aura.radius) continue;
+        const active = Number(enemy.slowUntil) > nowMs;
+        enemy.slowUntil = Math.max(active ? Number(enemy.slowUntil) : nowMs, nowMs + aura.slowMs);
+        enemy.slowMultiplier = active
+          ? Math.min(Number(enemy.slowMultiplier) || 1, aura.slowMul)
+          : aura.slowMul;
+        break;
+      }
       const def = defs[enemy.name] || {};
       const ai = def.ai || {};
       const dx = player.x - enemy.x;
@@ -986,7 +1009,7 @@ export class LocalServer {
         }
       }
       if (!chasing) continue;
-      const slowActive = Number(enemy.slowUntil) > Date.now();
+      const slowActive = Number(enemy.slowUntil) > nowMs;
       const slowMul = slowActive ? Number(enemy.slowMultiplier) : 1;
       const slowFactor = Number.isFinite(slowMul) && slowMul > 0 && slowMul < 1 ? slowMul : 1;
       const speed = (Number(def.stats && def.stats.speed) || 70) * slowFactor;

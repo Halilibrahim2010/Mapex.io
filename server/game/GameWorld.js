@@ -111,6 +111,8 @@ class GameWorld {
     const dt = this.lastUpdate ? now - this.lastUpdate : defaultTick;
     this.lastUpdate = now;
 
+    // Yerleştirilmiş aura nesneleri (ör. Kırağı Totemi) düşman hızını etkiler.
+    this.enemySystem.placed = this.placed;
     const enabled = !settings || settings.enableEnemies !== false;
     if (!enabled) {
       if (!this._disabledBroadcast) {

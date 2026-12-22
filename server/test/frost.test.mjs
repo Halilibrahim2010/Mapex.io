@@ -403,5 +403,75 @@ const Rules = require('../../shared/worldRules.js');
     local.localEnemies[0].x > 60, local.localEnemies[0].x);
 }
 
+// --- 6. Kırağı Totemi: yerleştirilebilir yavaşlatma aurası ------------------
+{
+  const totem = GameData.def('frost_totem');
+  const aura = totem && totem.placeable && totem.placeable.aura;
+  check('Kırağı Totemi yavaşlatma aurası taşıyan yerleştirilebilir nesne',
+    Boolean(totem && totem.placeable && aura && aura.kind === 'slowEnemies'
+      && aura.radius > 100 && aura.slow && aura.slow.multiplier > 0
+      && aura.slow.multiplier < 1 && aura.slow.durationMs > 0
+      && fs.existsSync(path.join(root, totem.sprite.textures[0]))),
+    totem && totem.placeable);
+  const recipe = CraftingData.getRecipe('frost_totem');
+  check('Kırağı Totemi tarifi Kırağı Parçası ister',
+    Boolean(recipe && recipe.inputs.some((input) => input.itemId === 'frost_shard')
+      && recipe.output.itemId === 'frost_totem'), recipe);
+  check('Kırağı Totemi dükkanda alınır/satılır',
+    (GameData.shopDefs() || []).some((entry) => entry.itemId === 'frost_totem')
+      && (GameData.shopSellDefs() || []).some((entry) => entry.itemId === 'frost_totem'));
+
+  // Sunucu EnemySystem: totem menzilindeki düşmanı yavaşlatır, dışındakini değil.
+  const system = new EnemySystem();
+  const placedTotem = { id: 'pl1', itemId: 'frost_totem', x: 0, y: 0 };
+  system.placed = [placedTotem];
+  const nearEnemy = { id: 'near', name: 'Mor Canavar', x: 120, y: 0, health: 100, maxHealth: 100 };
+  const farEnemy = { id: 'far', name: 'Mor Canavar', x: 600, y: 0, health: 100, maxHealth: 100 };
+  system.enemies.set('near', nearEnemy);
+  system.enemies.set('far', farEnemy);
+  const now = 90000;
+  system.lastServerTime = now;
+  system.applyPlacedAuras(now);
+  check('totem menzilindeki düşmanı yavaşlatır',
+    nearEnemy.slowMultiplier === aura.slow.multiplier
+      && nearEnemy.slowUntil === now + aura.slow.durationMs,
+    nearEnemy);
+  check('totem menzili dışındaki düşmanı etkilemez',
+    farEnemy.slowUntil === undefined && farEnemy.slowMultiplier === undefined, farEnemy);
+  const nearSerialized = system.serializeEnemies().find((entry) => entry.id === 'near');
+  check('totem etkisindeki düşman istemciye slowed ile bildirilir',
+    Boolean(nearSerialized && nearSerialized.slowed === true), nearSerialized);
+
+  // Çevrimdışı (LocalServer): totem menzilindeki düşman daha yavaş ilerler.
+  const makeLocalWithTotem = (withTotem) => {
+    const scene = {
+      playerName: 'Test',
+      player: { x: 600, y: 0, health: 100, maxHealth: 100 },
+      terrain: { isWaterAt: () => false },
+      session: {
+        xp: 0, gold: 0,
+        addXp(amount) { this.xp += amount; return { ok: true, level: 1, xp: this.xp }; },
+        addGold(amount) { this.gold += amount; return { ok: true }; },
+        snapshot() { return { gold: this.gold, xp: this.xp, level: 1 }; }
+      },
+      onLocalHealthChanged() {}
+    };
+    const local = new LocalServer(scene);
+    local._fire = () => {};
+    if (withTotem) local.placed.push({ id: 'pl1', itemId: 'frost_totem', x: 0, y: 0 });
+    local.localEnemies = [{
+      id: 'e1', name: 'Mor Canavar', x: 100, y: 0, health: 130, maxHealth: 130
+    }];
+    local._updateLocalEnemies(100);
+    return local.localEnemies[0];
+  };
+  const plainEnemy = makeLocalWithTotem(false);
+  const totemEnemy = makeLocalWithTotem(true);
+  check('çevrimdışı totem düşmanı yavaşlatır ve daha az yol aldırır',
+    totemEnemy.slowMultiplier === aura.slow.multiplier
+      && totemEnemy.x < plainEnemy.x,
+    { plainX: plainEnemy.x, totemX: totemEnemy.x, slow: totemEnemy.slowMultiplier });
+}
+
 console.log(failed === 0 ? '\nKırağı Cadısı testi geçti' : `\nKırağı Cadısı testi BAŞARISIZ (${failed})`);
 process.exit(failed === 0 ? 0 : 1);
