@@ -298,6 +298,12 @@
         "price": 160
       },
       {
+        "id": "frost_bomb",
+        "itemId": "frost_bomb",
+        "count": 1,
+        "price": 130
+      },
+      {
         "id": "tent",
         "itemId": "tent",
         "count": 1,
@@ -556,6 +562,10 @@
       {
         "itemId": "frost_totem",
         "price": 48
+      },
+      {
+        "itemId": "frost_bomb",
+        "price": 42
       },
       {
         "itemId": "barrel",

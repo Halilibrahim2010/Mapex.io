@@ -473,5 +473,78 @@ const Rules = require('../../shared/worldRules.js');
     { plainX: plainEnemy.x, totemX: totemEnemy.x, slow: totemEnemy.slowMultiplier });
 }
 
+// --- 7. Kırağı Bombası: alan etkili yavaşlatma tüketilebiliri ---------------
+{
+  const bomb = GameData.def('frost_bomb');
+  const area = bomb && bomb.consume && bomb.consume.areaSlow;
+  check('Kırağı Bombası alan yavaşlatma tüketilebiliri olarak tanımlı',
+    Boolean(bomb && bomb.consume && area
+      && area.radius > 100 && area.multiplier > 0 && area.multiplier < 1
+      && area.durationMs >= 2000
+      && fs.existsSync(path.join(root, bomb.sprite.textures[0]))),
+    bomb && bomb.consume);
+  const recipe = CraftingData.getRecipe('frost_bomb');
+  check('Kırağı Bombası tarifi Kırağı Parçası ister',
+    Boolean(recipe && recipe.inputs.some((input) => input.itemId === 'frost_shard')
+      && recipe.output.itemId === 'frost_bomb'), recipe);
+  check('Kırağı Bombası dükkanda alınır/satılır',
+    (GameData.shopDefs() || []).some((entry) => entry.itemId === 'frost_bomb')
+      && (GameData.shopSellDefs() || []).some((entry) => entry.itemId === 'frost_bomb'));
+
+  // Sunucu EnemySystem: menzildeki düşman yavaşlar, dışındaki etkilenmez.
+  const system = new EnemySystem();
+  const nearEnemy = { id: 'near', name: 'Mor Canavar', x: 150, y: 0, health: 100, maxHealth: 100 };
+  const farEnemy = { id: 'far', name: 'Mor Canavar', x: 900, y: 0, health: 100, maxHealth: 100 };
+  system.enemies.set('near', nearEnemy);
+  system.enemies.set('far', farEnemy);
+  const now = 120000;
+  system.lastServerTime = now;
+  const count = system.applyAreaSlow(0, 0, area, now);
+  check('Kırağı Bombası menzildeki düşmanı yavaşlatır, uzağı etkilemez',
+    count === 1 && nearEnemy.slowMultiplier === area.multiplier
+      && nearEnemy.slowUntil === now + area.durationMs
+      && farEnemy.slowUntil === undefined && farEnemy.slowMultiplier === undefined,
+    { count, nearEnemy, farEnemy });
+  const serialized = system.serializeEnemies().find((entry) => entry.id === 'near');
+  check('bomba etkisindeki düşman istemciye slowed=true ile bildirilir',
+    Boolean(serialized && serialized.slowed === true), serialized);
+
+  // Çevrimdışı (LocalServer): bomba tüketilir, yakın düşman yavaşlar, uzak kalmaz.
+  const localScene = {
+    playerName: 'Test',
+    player: { x: 0, y: 0, health: 100, maxHealth: 100 },
+    terrain: { isWaterAt: () => false },
+    session: {
+      xp: 0, gold: 0,
+      addXp() { return { ok: true, level: 1, xp: 0 }; },
+      addGold() { return { ok: true }; },
+      snapshot() { return { gold: 0, xp: 0, level: 1 }; }
+    },
+    onLocalHealthChanged() {}
+  };
+  const local = new LocalServer(localScene);
+  const consumed = [];
+  local.on('itemConsumed', (payload) => consumed.push(payload));
+  local.inventory[0] = { itemId: 'frost_bomb', count: 1 };
+  local.localEnemies = [
+    { id: 'near', name: 'Mor Canavar', x: 140, y: 20, health: 130, maxHealth: 130 },
+    { id: 'far', name: 'Mor Canavar', x: 800, y: 0, health: 130, maxHealth: 130 }
+  ];
+  local._consume({ itemId: 'frost_bomb' });
+  const nearLocal = local.localEnemies.find((enemy) => enemy.id === 'near');
+  const farLocal = local.localEnemies.find((enemy) => enemy.id === 'far');
+  check('çevrimdışı bomba envanterden düşer ve yakın düşmanı yavaşlatır',
+    !local.inventory.some((slot) => slot && slot.itemId === 'frost_bomb')
+      && nearLocal && nearLocal.slowMultiplier === area.multiplier
+      && Number(nearLocal.slowUntil) > Date.now(),
+    { inventory: local.inventory, nearLocal });
+  check('çevrimdışı bomba uzaktaki düşmanı etkilemez',
+    farLocal && farLocal.slowUntil === undefined && farLocal.slowMultiplier === undefined,
+    farLocal);
+  check('bomba kullanımı istemciye alan bilgisiyle bildirilir',
+    consumed.length === 1 && consumed[0].areaSlow && consumed[0].slowedEnemies === 1,
+    consumed);
+}
+
 console.log(failed === 0 ? '\nKırağı Cadısı testi geçti' : `\nKırağı Cadısı testi BAŞARISIZ (${failed})`);
 process.exit(failed === 0 ? 0 : 1);

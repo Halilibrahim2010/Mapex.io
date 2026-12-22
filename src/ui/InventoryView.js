@@ -119,6 +119,12 @@ export class InventoryView {
         const sec = Math.round((Number(def.consume.damageReduction.durationMs) || 0) / 1000);
         parts.push(`hasar -%${Math.round((1 - Number(def.consume.damageReduction.multiplier || 1)) * 100)} (${sec} sn)`);
       }
+      if (def.consume.areaSlow) {
+        const area = def.consume.areaSlow;
+        const sec = Math.max(1, Math.round((Number(area.durationMs) || 0) / 1000));
+        const pct = Math.round((1 - Number(area.multiplier || 1)) * 100);
+        parts.push(`çevredeki düşmanları %${pct} yavaşlatır (${sec} sn, ${Math.round(Number(area.radius) || 0)}px)`);
+      }
     }
     if (def.weapon) {
       if (def.weapon.type === 'ranged') {

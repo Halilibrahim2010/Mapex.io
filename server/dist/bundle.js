@@ -41460,6 +41460,24 @@ var require_EnemySystem = __commonJS({
         }
         this.emitState(io2, now);
       }
+      // Kırağı Bombası gibi alan etkili tüketilebilirler: (x, y) çevresindeki
+      // radius içindeki düşmanlara paylaşılan yavaşlatma kuralını uygular.
+      // Etkilenen düşman sayısını döndürür.
+      applyAreaSlow(x, y, cfg, now) {
+        if (!cfg || !this.enemies || typeof this.enemies.values !== "function") return 0;
+        const radius = Math.max(16, Number(cfg.radius) || 0);
+        const mult = Number(cfg.multiplier);
+        const durationMs = Number(cfg.durationMs);
+        if (!(radius > 0) || !(mult > 0 && mult < 1) || !(durationMs > 0)) return 0;
+        const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+        let count = 0;
+        for (const enemy of this.enemies.values()) {
+          if (!enemy || Number(enemy.health) <= 0) continue;
+          if (Math.hypot(Number(enemy.x) - Number(x), Number(enemy.y) - Number(y)) > radius) continue;
+          if (Rules.applySlowEffect({ multiplier: mult, durationMs }, t, enemy)) count += 1;
+        }
+        return count;
+      }
       // Yere konan aura nesneleri (world.json -> placeable.aura, ör. Kırağı
       // Totemi): menzildeki düşmanlara yavaşlatma uygular. Süre her tick tazelenir;
       // düşman menzilden çıkınca kısa sürede normale döner.
@@ -47706,6 +47724,13 @@ var require_SocketHandlers = __commonJS({
             player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
             player.armorUntil = now + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
           }
+          let slowedEnemies = 0;
+          if (cfg.areaSlow && world2 && world2.enemySystem && typeof world2.enemySystem.applyAreaSlow === "function") {
+            slowedEnemies = world2.enemySystem.applyAreaSlow(player.x, player.y, cfg.areaSlow, now);
+            if (slowedEnemies > 0 && world2.enemySystem.lastServerTime) {
+              world2.enemySystem.lastServerTime = now;
+            }
+          }
           socket.emit("inventoryState", result.snapshot);
           socket.emit("itemConsumed", {
             itemId: data.itemId,
@@ -47713,7 +47738,9 @@ var require_SocketHandlers = __commonJS({
             maxHealth,
             energy: energyGain,
             speedBoost: cfg.speedBoost || null,
-            damageReduction: cfg.damageReduction || null
+            damageReduction: cfg.damageReduction || null,
+            areaSlow: cfg.areaSlow || null,
+            slowedEnemies
           });
           void persistInventory(socket.id, result.snapshot);
         });

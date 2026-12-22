@@ -249,6 +249,38 @@
       },
       "stackLabel": "Kırağı Totemi"
     },
+    "frost_bomb": {
+      "consume": {
+        "areaSlow": {
+          "durationMs": 4200,
+          "multiplier": 0.4,
+          "radius": 240
+        },
+        "cooldownMs": 2400
+      },
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Kırağı Bombası",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 1.5,
+        "textures": [
+          "assets/Objects/Drops/FrostBomb.png"
+        ]
+      },
+      "stackLabel": "Kırağı Bombası"
+    },
     "log": {
       "drop": {
         "count": 1,

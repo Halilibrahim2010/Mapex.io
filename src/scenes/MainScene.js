@@ -1630,6 +1630,43 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  // Alan etkili tüketilebilir (ör. Kırağı Bombası): oyuncunun çevresinde
+  // genişleyip sönen buz halkası gösterir.
+  onItemConsumed(data) {
+    if (!data || !data.areaSlow || !this.player) return;
+    if (!this.add || typeof this.add.circle !== 'function') return;
+    const cfg = data.areaSlow;
+    const radius = Math.max(16, Number(cfg.radius) || 0);
+    if (!(radius > 0)) return;
+    try {
+      const ring = this.add.circle(this.player.x, this.player.y, radius, 0x9fe4ff, 0.16)
+        .setDepth(9000);
+      if (ring.setStrokeStyle) ring.setStrokeStyle(2, 0xcfeeff, 0.85);
+      ring.setScale(0.2);
+      const cleanup = () => {
+        if (this._frostRings) {
+          const index = this._frostRings.indexOf(ring);
+          if (index >= 0) this._frostRings.splice(index, 1);
+        }
+        if (ring && ring.destroy) ring.destroy();
+      };
+      this._frostRings = this._frostRings || [];
+      this._frostRings.push(ring);
+      if (this.tweens && typeof this.tweens.add === 'function') {
+        this.tweens.add({
+          targets: ring,
+          scale: 1,
+          alpha: 0,
+          duration: Math.max(220, Number(cfg.durationMs) || 420),
+          ease: 'Cubic.easeOut',
+          onComplete: cleanup
+        });
+      } else {
+        cleanup();
+      }
+    } catch (error) { /* görsel efekt oyunu durdurmasın */ }
+  }
+
   inventoryDefOf(itemId) {
     // ObjectDefs'ten nesne tanımını al (döngüsel import olmadan).
     try {

@@ -802,6 +802,25 @@ export class LocalServer {
       player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
       player.armorUntil = Date.now() + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
     }
+    // Kırağı Bombası (offline): menzildeki düşmanlara aynı yavaşlatma kuralı.
+    let slowedEnemies = 0;
+    const area = cfg.areaSlow;
+    const areaRadius = Math.max(16, Number(area && area.radius) || 0);
+    const areaMult = Number(area && area.multiplier);
+    const areaMs = Number(area && area.durationMs);
+    if (area && areaRadius > 0 && areaMult > 0 && areaMult < 1 && areaMs > 0) {
+      const nowMs = Date.now();
+      for (const enemy of this.localEnemies || []) {
+        if (!enemy || Number(enemy.health) <= 0) continue;
+        if (Math.hypot(Number(enemy.x) - Number(player.x), Number(enemy.y) - Number(player.y)) > areaRadius) continue;
+        const active = Number(enemy.slowUntil) > nowMs;
+        enemy.slowUntil = Math.max(active ? Number(enemy.slowUntil) : nowMs, nowMs + areaMs);
+        enemy.slowMultiplier = active
+          ? Math.min(Number(enemy.slowMultiplier) || 1, areaMult)
+          : areaMult;
+        slowedEnemies += 1;
+      }
+    }
     this._fire('inventoryState', this._snapshot());
     this._fire('itemConsumed', {
       itemId: data.itemId,
@@ -809,7 +828,9 @@ export class LocalServer {
       maxHealth: max,
       energy: Math.max(0, Number(cfg.energy) || 0),
       speedBoost: cfg.speedBoost || null,
-      damageReduction: cfg.damageReduction || null
+      damageReduction: cfg.damageReduction || null,
+      areaSlow: cfg.areaSlow || null,
+      slowedEnemies
     });
   }
 

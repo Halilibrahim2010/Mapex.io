@@ -796,6 +796,25 @@ class EnemySystem {
     this.emitState(io, now);
   }
 
+  // Kırağı Bombası gibi alan etkili tüketilebilirler: (x, y) çevresindeki
+  // radius içindeki düşmanlara paylaşılan yavaşlatma kuralını uygular.
+  // Etkilenen düşman sayısını döndürür.
+  applyAreaSlow(x, y, cfg, now) {
+    if (!cfg || !this.enemies || typeof this.enemies.values !== 'function') return 0;
+    const radius = Math.max(16, Number(cfg.radius) || 0);
+    const mult = Number(cfg.multiplier);
+    const durationMs = Number(cfg.durationMs);
+    if (!(radius > 0) || !(mult > 0 && mult < 1) || !(durationMs > 0)) return 0;
+    const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    let count = 0;
+    for (const enemy of this.enemies.values()) {
+      if (!enemy || Number(enemy.health) <= 0) continue;
+      if (Math.hypot(Number(enemy.x) - Number(x), Number(enemy.y) - Number(y)) > radius) continue;
+      if (Rules.applySlowEffect({ multiplier: mult, durationMs }, t, enemy)) count += 1;
+    }
+    return count;
+  }
+
   // Yere konan aura nesneleri (world.json -> placeable.aura, ör. Kırağı
   // Totemi): menzildeki düşmanlara yavaşlatma uygular. Süre her tick tazelenir;
   // düşman menzilden çıkınca kısa sürede normale döner.

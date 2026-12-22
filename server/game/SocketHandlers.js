@@ -1544,6 +1544,15 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
         player.armorUntil = now + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
       }
+      // Kırağı Bombası: çevredeki düşmanları yavaşlatır (sunucu yetkili).
+      let slowedEnemies = 0;
+      if (cfg.areaSlow && world && world.enemySystem
+        && typeof world.enemySystem.applyAreaSlow === 'function') {
+        slowedEnemies = world.enemySystem.applyAreaSlow(player.x, player.y, cfg.areaSlow, now);
+        if (slowedEnemies > 0 && world.enemySystem.lastServerTime) {
+          world.enemySystem.lastServerTime = now;
+        }
+      }
       socket.emit('inventoryState', result.snapshot);
       socket.emit('itemConsumed', {
         itemId: data.itemId,
@@ -1551,7 +1560,9 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         maxHealth,
         energy: energyGain,
         speedBoost: cfg.speedBoost || null,
-        damageReduction: cfg.damageReduction || null
+        damageReduction: cfg.damageReduction || null,
+        areaSlow: cfg.areaSlow || null,
+        slowedEnemies
       });
       void persistInventory(socket.id, result.snapshot);
     });

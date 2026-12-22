@@ -172,6 +172,27 @@
         }
       },
       {
+        "id": "frost_bomb",
+        "inputs": [
+          {
+            "itemId": "frost_shard",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "frost_bomb",
+          "count": 1
+        }
+      },
+      {
         "id": "hearty_stew",
         "inputs": [
           {
@@ -1039,7 +1060,8 @@
           "Yay seçiliyken sol tıkı basılı tutarak yayı ger, bırakınca imlece ok at (hasar mesafeye göre değişir).",
           "Mızrak daha uzaktan vurur; Taş Balyoz yavaştır ama tek vuruşta ağırdır.",
           "Kırağı Cadısı'nın buz mermisi seni yavaşlatır; Kırağı Parçası'yla Buz Hançeri üret (vuruşları düşmanı yavaşlatır).",
-          "Kırağı Totemi kur: çevresindeki düşmanların hızını yavaşlatır; kanlı ay ve gece baskınlarında işe yarar."
+          "Kırağı Totemi kur: çevresindeki düşmanların hızını yavaşlatır; kanlı ay ve gece baskınlarında işe yarar.",
+          "Kırağı Bombası kullan (G): çevredeki düşmanları birkaç saniye yavaşlatır; kalabalık baskınlarda can kurtarır."
         ]
       },
       {
