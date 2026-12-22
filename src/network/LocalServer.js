@@ -1089,6 +1089,8 @@ export class LocalServer {
       outlineColor: Number(projCfg.outlineColor) || 0xd6f6ff,
       damage: Number(def.stats && def.stats.damage) || Number(attackCfg.damage) || 10,
       slow: projCfg.slow || null,
+      texture: projCfg.texture || null,
+      scale: projCfg.scale || null,
       expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
     };
     this.localProjectiles.push(proj);

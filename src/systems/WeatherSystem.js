@@ -61,10 +61,10 @@ export class WeatherSystem {
     this._pendingState = null;
   }
 
-  // Sunucudan gelen yetkili hava durumunu uygular: { type: 'clear'|'rain' }.
+  // Sunucudan gelen yetkili hava durumunu uygular: { type: 'clear'|'rain'|'snow' }.
   // Aynı tür tekrar gelirse görsel geçiş sıfırlanmaz.
   syncState(state) {
-    if (!state || (state.type !== 'clear' && state.type !== 'rain')) return;
+    if (!state || (state.type !== 'clear' && state.type !== 'rain' && state.type !== 'snow')) return;
     if (!this.enabled) {
       this._pendingState = state;
       return;
@@ -73,17 +73,22 @@ export class WeatherSystem {
   }
 
   _applyState(state) {
-    const type = state && state.type === 'rain' ? 'rain' : 'clear';
+    const rawType = state && state.type;
+    const type = rawType === 'rain' || rawType === 'snow' ? rawType : 'clear';
     const prevType = this._lastType;
     this.state = type;
     this._lastType = type;
-    if (type === 'rain') {
+    if (type === 'rain' || type === 'snow') {
       this.targetIntensity = 1;
-      if (prevType !== 'rain' || !this.drops.length) this._prepareDrops();
+      if (prevType !== type || !this.drops.length) this._prepareDrops(type);
       this._ensureSound();
-      const thunder = this._thunderCfg();
-      if (thunder.enabled !== false && !(this.thunderTimer > 0)) {
-        this.thunderTimer = range(thunder.minMs ?? 9000, thunder.maxMs ?? 24000);
+      if (type === 'rain') {
+        const thunder = this._thunderCfg();
+        if (thunder.enabled !== false && !(this.thunderTimer > 0)) {
+          this.thunderTimer = range(thunder.minMs ?? 9000, thunder.maxMs ?? 24000);
+        }
+      } else {
+        this.thunderTimer = 0;
       }
     } else {
       this.targetIntensity = 0;
@@ -95,6 +100,10 @@ export class WeatherSystem {
     return this.state === 'rain';
   }
 
+  get isSnowing() {
+    return this.state === 'snow';
+  }
+
   _cycle() {
     return (getWeatherDefs() || {}).cycle || {};
   }
@@ -103,19 +112,43 @@ export class WeatherSystem {
     return (getWeatherDefs() || {}).rain || {};
   }
 
+  _snowCfg() {
+    return (getWeatherDefs() || {}).snow || {};
+  }
+
   _thunderCfg() {
     return (getWeatherDefs() || {}).thunder || {};
   }
 
-  _prepareDrops() {
-    const rain = this._rainCfg();
-    const count = Math.max(0, Math.min(600, Math.floor(num(rain.dropCount, 150))));
+  _prepareDrops(type = this.state) {
     const w = this.scene.scale.width;
     const h = this.scene.scale.height;
+    this.drops = [];
+    if (type === 'snow') {
+      const snow = this._snowCfg();
+      const count = Math.max(0, Math.min(600, Math.floor(num(snow.dropCount, 120))));
+      const wind = num(snow.wind, 26);
+      const speedMin = num(snow.speedMin, 70);
+      const speedMax = Math.max(speedMin, num(snow.speedMax, 160));
+      const radiusMin = num(snow.radiusMin, 1.2);
+      const radiusMax = Math.max(radiusMin, num(snow.radiusMax, 2.8));
+      for (let i = 0; i < count; i++) {
+        this.drops.push({
+          x: Math.random() * (w + wind * 2),
+          y: Math.random() * h,
+          speed: speedMin + Math.random() * (speedMax - speedMin),
+          radius: radiusMin + Math.random() * (radiusMax - radiusMin),
+          drift: wind * (0.6 + Math.random() * 0.8),
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+      return;
+    }
+    const rain = this._rainCfg();
+    const count = Math.max(0, Math.min(600, Math.floor(num(rain.dropCount, 150))));
     const slant = num(rain.slant, 80);
     const speedMin = num(rain.speedMin, 620);
     const speedMax = Math.max(speedMin, num(rain.speedMax, 980));
-    this.drops = [];
     for (let i = 0; i < count; i++) {
       this.drops.push({
         x: Math.random() * (w + slant * 2),
@@ -144,7 +177,7 @@ export class WeatherSystem {
       this._lastW = scene.scale.width;
       this._lastH = scene.scale.height;
       this._resize(this._lastW, this._lastH);
-      if (this.state === 'rain') this._prepareDrops();
+      if (this.state === 'rain' || this.state === 'snow') this._prepareDrops(this.state);
     }
 
     // Durum geçişleri yalnızca sunucudan gelen timeState.weather ile olur;
@@ -218,13 +251,33 @@ export class WeatherSystem {
     this._drawAccum = 0;
     if (g.clear) g.clear();
     this._rainVisible = true;
+    const w = this.scene.scale.width;
+    const h = this.scene.scale.height;
+    const seconds = stepDt / 1000;
+    if (this.state === 'snow') {
+      const snow = this._snowCfg();
+      const wind = num(snow.wind, 26);
+      const color = num(snow.color, 0xf0f6ff);
+      const alpha = Math.max(0, Math.min(1, num(snow.alpha, 0.78))) * this.intensity;
+      if (g.fillStyle) g.fillStyle(color, alpha);
+      for (const flake of this.drops) {
+        flake.phase += seconds * 2.2;
+        flake.y += flake.speed * seconds;
+        flake.x += (flake.drift + Math.sin(flake.phase) * 18) * seconds;
+        if (flake.y > h + flake.radius) {
+          flake.y = -flake.radius;
+          flake.x = Math.random() * (w + wind * 2);
+        }
+        if (flake.x > w + wind) flake.x = -wind;
+        else if (flake.x < -wind) flake.x = w + wind;
+        if (g.fillCircle) g.fillCircle(flake.x, flake.y, flake.radius);
+      }
+      return;
+    }
     const rain = this._rainCfg();
     const slant = num(rain.slant, 80);
     const color = num(rain.color, 0xbfd8ff);
     const alpha = Math.max(0, Math.min(1, num(rain.alpha, 0.42))) * this.intensity;
-    const w = this.scene.scale.width;
-    const h = this.scene.scale.height;
-    const seconds = stepDt / 1000;
     if (g.lineStyle) g.lineStyle(1.5, color, alpha);
     for (const drop of this.drops) {
       drop.y += drop.speed * seconds;

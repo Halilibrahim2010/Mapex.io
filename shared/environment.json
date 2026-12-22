@@ -42,10 +42,13 @@
     "enabled": true,
     "cycle": {
       "chanceRain": 0.45,
+      "chanceSnow": 0.18,
       "minClearMs": 45000,
       "maxClearMs": 120000,
       "minRainMs": 18000,
       "maxRainMs": 42000,
+      "minSnowMs": 22000,
+      "maxSnowMs": 50000,
       "transitionMs": 3500
     },
     "rain": {
@@ -56,6 +59,16 @@
       "length": 13,
       "alpha": 0.42,
       "color": 1898295
+    },
+    "snow": {
+      "dropCount": 120,
+      "speedMin": 70,
+      "speedMax": 160,
+      "wind": 26,
+      "radiusMin": 1.2,
+      "radiusMax": 2.8,
+      "alpha": 0.78,
+      "color": 15791871
     },
     "thunder": {
       "enabled": true,
@@ -74,6 +87,12 @@
         "enemyDetectionMultiplier": 0.82,
         "campfireHealMultiplier": 0.6,
         "label": "Yağmur: nadir balık şansı artar, yaratıklar daha zor fark eder, kamp ateşi zayıflar."
+      },
+      "snow": {
+        "rareFishWeightMultiplier": 1.15,
+        "enemyDetectionMultiplier": 0.9,
+        "campfireHealMultiplier": 0.75,
+        "label": "Kar: görüş düşer, kamp ateşi zayıflar, nadir balık şansı hafif artar."
       },
       "clear": {
         "rareFishWeightMultiplier": 1,

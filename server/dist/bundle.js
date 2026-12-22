@@ -40520,16 +40520,27 @@ var require_timeRules = __commonJS({
       WeatherTimeline.prototype._duration = function(type, index) {
         const cycle = this.cycle;
         const isRain = type === "rain";
-        const lo = Math.max(0, num(isRain ? cycle.minRainMs : cycle.minClearMs, isRain ? 18e3 : 45e3));
-        const hi = Math.max(lo, num(isRain ? cycle.maxRainMs : cycle.maxClearMs, isRain ? 42e3 : 12e4));
-        const roll = hash01(index, isRain ? 41 : 17, this.seed);
+        const isSnow = type === "snow";
+        const lo = Math.max(0, num(
+          isRain ? cycle.minRainMs : isSnow ? cycle.minSnowMs : cycle.minClearMs,
+          isRain ? 18e3 : isSnow ? 22e3 : 45e3
+        ));
+        const hi = Math.max(lo, num(
+          isRain ? cycle.maxRainMs : isSnow ? cycle.maxSnowMs : cycle.maxClearMs,
+          isRain ? 42e3 : isSnow ? 5e4 : 12e4
+        ));
+        const salt = isRain ? 41 : isSnow ? 67 : 17;
+        const roll = hash01(index, salt, this.seed);
         return Math.round(lo + roll * (hi - lo));
       };
       WeatherTimeline.prototype._nextType = function(prev, nextIndex) {
-        if (!prev || prev.type === "rain") return "clear";
-        const chance = num(this.cycle.chanceRain, 0.45);
+        if (!prev || prev.type !== "clear") return "clear";
         const roll = hash01(nextIndex, 97, this.seed);
-        return roll < chance ? "rain" : "clear";
+        const chanceRain = num(this.cycle.chanceRain, 0.45);
+        if (roll < chanceRain) return "rain";
+        const chanceSnow = num(this.cycle.chanceSnow, 0.18);
+        if (roll < chanceRain + chanceSnow) return "snow";
+        return "clear";
       };
       WeatherTimeline.prototype.stateAt = function(elapsedMs) {
         const now = Math.max(0, Number(elapsedMs) || 0);
@@ -42056,6 +42067,8 @@ var require_EnemySystem = __commonJS({
             hitRadius: Number(projCfg.hitRadius) || 16,
             damage: Number(enemy.damage) || Number(cfg.damage) || 10,
             slow: projCfg.slow || null,
+            texture: projCfg.texture || null,
+            scale: projCfg.scale || null,
             createdAt: now,
             expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
           };

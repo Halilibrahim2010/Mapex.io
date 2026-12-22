@@ -60,9 +60,10 @@ export class EnemySystem {
         const vx = Number(data.vx) || 0;
         const vy = Number(data.vy) || 0;
         const isArrow = data.kind === 'arrow';
+        const hasTexture = Boolean(data.texture && this.scene.textures && this.scene.textures.exists(data.texture));
         let visual;
-        if (isArrow && data.texture && this.scene.textures && this.scene.textures.exists(data.texture)) {
-          const scale = Number(data.scale) > 0 ? Number(data.scale) : 2.2;
+        if (hasTexture) {
+          const scale = Number(data.scale) > 0 ? Number(data.scale) : (isArrow ? 2.2 : 2);
           visual = this.scene.add
             .sprite(x, y, data.texture)
             .setDepth(PROJECTILE_DEPTH)
@@ -86,7 +87,7 @@ export class EnemySystem {
         projectile = {
           rect: visual,
           kind: data.kind || 'enemy',
-          hasTexture: Boolean(isArrow && data.texture && this.scene.textures && this.scene.textures.exists(data.texture)),
+          hasTexture,
           serverX: x,
           serverY: y,
           vx,

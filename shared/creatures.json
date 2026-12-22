@@ -435,6 +435,8 @@
             "lifespanMs": 2300,
             "hitRadius": 16,
             "aimLagMs": 140,
+            "texture": "assets/Objects/Drops/FrostShard.png",
+            "scale": 2,
             "slow": {
               "multiplier": 0.62,
               "durationMs": 2600

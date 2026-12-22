@@ -1567,6 +1567,8 @@ class EnemySystem {
         hitRadius: Number(projCfg.hitRadius) || 16,
         damage: Number(enemy.damage) || Number(cfg.damage) || 10,
         slow: projCfg.slow || null,
+        texture: projCfg.texture || null,
+        scale: projCfg.scale || null,
         createdAt: now,
         expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
       };

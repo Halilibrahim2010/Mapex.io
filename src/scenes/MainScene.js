@@ -1220,6 +1220,8 @@ export class MainScene extends Phaser.Scene {
       const sec = Math.ceil((this.player.armorUntil - wallNow) / 1000);
       effects.push(`Zırh %${Math.round((1 - Number(this.player.armorMultiplier || 1)) * 100)} (${sec} sn)`);
     }
+    if (this.weather && this.weather.state === 'rain') effects.push('Yağmur');
+    else if (this.weather && this.weather.state === 'snow') effects.push('Kar');
     this.hud.setBuffs(effects);
   }
 

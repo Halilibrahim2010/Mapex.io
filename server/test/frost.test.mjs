@@ -73,6 +73,11 @@ const Rules = require('../../shared/worldRules.js');
       && def.attack.projectile.slow.multiplier < 1
       && def.attack.projectile.slow.durationMs >= 1500),
     def && def.attack && def.attack.projectile);
+  check('buz mermisi kendi görselini kullanır',
+    Boolean(def && def.attack.projectile.texture
+      && fs.existsSync(path.join(root, def.attack.projectile.texture))
+      && def.attack.projectile.scale > 0),
+    def && def.attack.projectile);
   check('Kırağı Cadısı Kırağı Parçası düşürür',
     Boolean(def && Array.isArray(def.loot)
       && def.loot.some((entry) => entry.itemId === 'frost_shard' && Number(entry.count) > 0)));

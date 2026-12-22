@@ -44,6 +44,7 @@ const s0b = t2.stateAt(0);
 check('hava çizelgesi başlangıçta açık', s0.type === 'clear' && s0.until > 0, s0);
 check('aynı tohumla iki çizelge aynı', JSON.stringify(s0) === JSON.stringify(s0b));
 let sawRain = false;
+let sawSnow = false;
 let transitions = 0;
 let prevType = s0.type;
 let prevUntil = s0.until;
@@ -55,12 +56,26 @@ for (let ms = 1000; ms <= 20 * 60 * 1000; ms += 1000) {
     break;
   }
   if (a.type === 'rain') sawRain = true;
+  if (a.type === 'snow') sawSnow = true;
   if (a.type !== prevType || a.until !== prevUntil) transitions++;
   prevType = a.type;
   prevUntil = a.until;
 }
 check('hava çizelgesi yağmura geçti', sawRain);
+check('hava çizelgesi kara da geçti', sawSnow);
 check('hava çizelgesi birden çok kez değişti', transitions >= 2, transitions);
+// Yağmur ve kar birbirinin ardına değil, arada açık havayla gelir.
+const t3 = new WeatherTimeline(cycle, { seed: 7919 });
+const snowState = (() => {
+  for (let ms = 0; ms <= 20 * 60 * 1000; ms += 1000) {
+    const s = t3.stateAt(ms);
+    if (s.type === 'snow') return s;
+  }
+  return null;
+})();
+check('kar durumu geçerli süre aralığında', Boolean(snowState) && snowState.until > snowState.since
+  && snowState.until - snowState.since >= cycle.minSnowMs
+  && snowState.until - snowState.since <= cycle.maxSnowMs, snowState);
 
 // --- 3. Sunucu GameClock yetkili durum --------------------------------------
 const GameData = require('../game/GameData.js');
@@ -75,7 +90,8 @@ check('GameClock sunucu saati/gün/kanlı ay yayınlar',
   state.serverNow === atHour(5, 22) && state.dayLength === DAY
     && state.dayNumber === 5 && state.bloodMoon === true, state);
 check('GameClock hava durumu içerir',
-  Boolean(state.weather) && (state.weather.type === 'clear' || state.weather.type === 'rain')
+  Boolean(state.weather) && (state.weather.type === 'clear' || state.weather.type === 'rain'
+    || state.weather.type === 'snow')
     && Number(state.weather.until) > 0, state.weather);
 clock.broadcast();
 check('GameClock broadcast timeState yayınlar',
