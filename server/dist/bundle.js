@@ -39553,6 +39553,33 @@ var require_worldRules = __commonJS({
         if (Number.isFinite(weatherMult) && weatherMult > 0) mult *= weatherMult;
         return mult;
       }
+      function meleeAttackProfile(attackCfg, weaponDef, energyCfg) {
+        const attack = attackCfg || {};
+        const raw = weaponDef && weaponDef.weapon;
+        const weapon = raw && raw.type !== "ranged" ? raw : null;
+        const baseDamage = Number(attack.damage) || 25;
+        const baseRange = Number(attack.range) || 95;
+        const baseCooldown = Number(attack.cooldownMs) > 0 ? Number(attack.cooldownMs) : 420;
+        const rawCost = Number(
+          attack.punchCost ?? attack.punchEnergyCost ?? attack.energyCost ?? (energyCfg && energyCfg.punchCost)
+        );
+        const baseCost = Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : 5;
+        const rangeBonus = weapon ? Number(weapon.rangeBonus) || 0 : 0;
+        const range = Math.max(24, baseRange + rangeBonus);
+        const weaponCooldown = weapon ? Number(weapon.cooldownMs) : NaN;
+        const cooldownMs = Number.isFinite(weaponCooldown) && weaponCooldown > 0 ? Math.max(80, weaponCooldown) : baseCooldown;
+        const weaponCost = weapon ? Number(weapon.energyCost) : NaN;
+        const energyCost = Number.isFinite(weaponCost) && weaponCost >= 0 ? weaponCost : baseCost;
+        const damageBonus = weapon ? Math.max(0, Number(weapon.damageBonus) || 0) : 0;
+        return {
+          range,
+          rangeBonus,
+          cooldownMs,
+          energyCost,
+          damageBonus,
+          damage: baseDamage + damageBonus
+        };
+      }
       function ruinAt(chunkSize, tileSize, ruinCfg, chunkX, chunkY) {
         const cfg = ruinCfg || {};
         if (!(Number(cfg.chance) > 0)) return null;
@@ -40033,6 +40060,7 @@ var require_worldRules = __commonJS({
         waterInfoAt,
         isWaterAtPoint,
         fishingRareMultiplier,
+        meleeAttackProfile,
         ruinAt,
         resolveVariant,
         resolveFootprint,
@@ -40604,6 +40632,7 @@ var require_EnemySystem = __commonJS({
     var { WorldCollision } = require_WorldCollision();
     var { bloodMoonPressure, DEFAULT_DAY_LENGTH_MS } = require_timeRules();
     var ArcheryRules = require_archeryRules();
+    var Rules = require_worldRules();
     var TWO_PI = Math.PI * 2;
     var BLOOD_MOON_RATE_MULT = 1.5;
     var BLOOD_MOON_MAX_ALIVE_MULT = 1.4;
@@ -42333,15 +42362,13 @@ var require_EnemySystem = __commonJS({
         const combat = GameData2.combatDefs() || {};
         const attack = combat.player && combat.player.attack || {};
         const energyCfg = combat.player && combat.player.energy || {};
-        const range = Number(attack.range) || 90;
-        const cooldown = Number(attack.cooldownMs) || 420;
         const heldDef = player.heldItem ? GameData2.def(player.heldItem) : null;
-        const weaponBonus = heldDef && heldDef.weapon && !player.heldBroken ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0) : 0;
-        const damage = (Number(attack.damage) || 25) + weaponBonus;
-        const punchCost = Number(
-          energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
-        );
-        const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
+        const usableWeapon = heldDef && !player.heldBroken ? heldDef : null;
+        const profile = Rules.meleeAttackProfile(attack, usableWeapon, energyCfg);
+        const range = profile.range;
+        const cooldown = profile.cooldownMs;
+        const damage = profile.damage;
+        const energyCost = profile.energyCost;
         const now = Date.now();
         if (now - (player.lastAttackAt || 0) < cooldown) return false;
         const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
@@ -42631,6 +42658,7 @@ var require_AnimalSystem = __commonJS({
     var GameData2 = require_GameData();
     var { dayInfoAt, DEFAULT_DAY_LENGTH_MS } = require_timeRules();
     var CreatureRules = require_creatureRules();
+    var Rules = require_worldRules();
     function clamp(value, min, max) {
       return Math.min(max, Math.max(min, value));
     }
@@ -43192,17 +43220,18 @@ var require_AnimalSystem = __commonJS({
         if (!player || player.health !== void 0 && player.health <= 0) return null;
         const animal = this.animals.get(data.targetId || data.id);
         if (!animal || animal.state === "dead") return null;
-        if (Math.hypot(animal.x - player.x, animal.y - player.y) > 140) return null;
         const combat = GameData2.combatDefs() || {};
         const playerAttack = combat.player && combat.player.attack || {};
-        const cooldown = Number(playerAttack.cooldownMs) || 420;
+        const energyCfg = combat.player && combat.player.energy || {};
+        const heldDef = player.heldItem ? GameData2.def(player.heldItem) : null;
+        const usableWeapon = heldDef && !player.heldBroken ? heldDef : null;
+        const profile = Rules.meleeAttackProfile(playerAttack, usableWeapon, energyCfg);
+        if (Math.hypot(animal.x - player.x, animal.y - player.y) > profile.range + 40) return null;
+        const cooldown = profile.cooldownMs;
         const readyAt = this.attackCooldown.get(socketId) || 0;
         if (now < readyAt) return null;
         this.attackCooldown.set(socketId, now + cooldown);
-        const heldDef = player.heldItem ? GameData2.def(player.heldItem) : null;
-        const weaponBonus = heldDef && heldDef.weapon && !player.heldBroken ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0) : 0;
-        const damage = (Number(playerAttack.damage) || 25) + weaponBonus;
-        return this.applyDamage(animal, damage, socketId, now);
+        return this.applyDamage(animal, profile.damage, socketId, now);
       }
       applyDamage(animal, damage, socketId, now) {
         const def = GameData2.animalDef(animal.name) || {};
@@ -46598,16 +46627,14 @@ var require_SocketHandlers = __commonJS({
         const combat = GameData2.combatDefs() || {};
         const attack = combat.player && combat.player.attack || {};
         const energyCfg = combat.player && combat.player.energy || {};
-        const range = Number(attack.range) || 95;
-        const cooldown = Number(attack.cooldownMs) || 420;
         const heldDef = attacker.heldItem ? GameData2.def(attacker.heldItem) : null;
         refreshHeldToolState(socketId, attacker);
-        const weaponBonus = heldDef && heldDef.weapon && !attacker.heldBroken ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0) : 0;
-        let damage = (Number(attack.damage) || 25) + weaponBonus;
-        const punchCost = Number(
-          energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
-        );
-        const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
+        const usableWeapon = heldDef && !attacker.heldBroken ? heldDef : null;
+        const profile = Rules.meleeAttackProfile(attack, usableWeapon, energyCfg);
+        const range = profile.range;
+        const cooldown = profile.cooldownMs;
+        let damage = profile.damage;
+        const energyCost = profile.energyCost;
         const now = Date.now();
         if (now - (Number(attacker.lastAttackAt) || 0) < cooldown) return false;
         const dist = Math.hypot(target.x - attacker.x, target.y - attacker.y);

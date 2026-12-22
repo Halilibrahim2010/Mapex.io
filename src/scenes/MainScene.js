@@ -1,7 +1,7 @@
 // Oyun sahnesi: yalnızca sistemleri kurar ve her frame onları çalıştırır.
 // Oyun mantığı sistemlerde (world/, systems/, ui/) yaşar; sahne ince kalır.
 import { getGameData, statsList, getCharacters, getCombatDefs, getEventsDefs, getFishingDefs, getObjectDef as getGameItemDef, getMenuBackgroundSettings } from '../core/ObjectDefs.js';
-import { isRangedWeapon } from '../core/SharedRules.js';
+import { isRangedWeapon, meleeAttackProfile } from '../core/SharedRules.js';
 import { consumeStartRequest } from '../core/StartRequest.js';
 import { WorldGenerator } from '../core/WorldGenerator.js';
 import { safeSpawnPoint } from '../world/SpawnPoint.js';
@@ -647,19 +647,22 @@ export class MainScene extends Phaser.Scene {
     this.eventBanner.push({ ...def });
   }
 
+  // Elde tutulan melee silahına göre menzil/bekleme/enerji/hasar profili.
+  _meleeProfile() {
+    const combat = getCombatDefs().player || {};
+    const attack = combat.attack || {};
+    const energyCfg = combat.energy || (this.player && this.player.energyConfig) || {};
+    const heldId = this.player && this.player.heldItemId;
+    const heldDef = heldId ? getGameItemDef(heldId) : null;
+    return meleeAttackProfile(attack, heldDef, energyCfg);
+  }
+
   _punchEnergyCost() {
-    const attack = (getCombatDefs().player || {}).attack || {};
-    const configured = Number(attack.punchCost ?? attack.energyCost);
-    if (Number.isFinite(configured) && configured >= 0) return configured;
-    return this.player && this.player.energyConfig
-      ? this.player.energyConfig.punchCost
-      : 5;
+    return this._meleeProfile().energyCost;
   }
 
   _punchCooldownMs() {
-    const attack = (getCombatDefs().player || {}).attack || {};
-    const configured = Number(attack.cooldownMs);
-    return Number.isFinite(configured) && configured > 0 ? configured : 420;
+    return this._meleeProfile().cooldownMs;
   }
 
   // Rastgele tıklama: yalnızca enerji ve bekleme süresi uygunsa yumruk atar.
@@ -701,7 +704,7 @@ export class MainScene extends Phaser.Scene {
   _attackRemotePlayer(remote) {
     if (!remote || !this.player || !this.network || !this.network.sendAttackPlayer) return false;
     const attack = (getCombatDefs().player || {}).attack || {};
-    const range = Number(attack.range) || 95;
+    const range = this._meleeProfile().range;
     const now = this.time.now;
     const tx = remote.sprite ? remote.sprite.x : remote.x;
     const ty = remote.sprite ? remote.sprite.y : remote.y;
@@ -721,7 +724,7 @@ export class MainScene extends Phaser.Scene {
   _attackEnemy(enemy) {
     if (!enemy || !this.player) return false;
     const attack = (getCombatDefs().player || {}).attack || {};
-    const range = Number(attack.range) || 95;
+    const range = this._meleeProfile().range;
     const now = this.time.now;
     this.player.faceToward(enemy.x);
     const distance = Math.hypot(enemy.x - this.player.x, enemy.y - this.player.y);
@@ -743,7 +746,7 @@ export class MainScene extends Phaser.Scene {
   _attackAnimal(animal) {
     if (!animal || !this.player) return false;
     const attack = (getCombatDefs().player || {}).attack || {};
-    const range = Number(attack.range) || 95;
+    const range = this._meleeProfile().range;
     const now = this.time.now;
     this.player.faceToward(animal.x);
     const distance = Math.hypot(animal.x - this.player.x, animal.y - this.player.y);

@@ -54,6 +54,7 @@ export const {
   waterInfoAt,
   isWaterAtPoint,
   fishingRareMultiplier,
+  meleeAttackProfile,
   ruinAt,
   resolveVariant,
   resolveFootprint,

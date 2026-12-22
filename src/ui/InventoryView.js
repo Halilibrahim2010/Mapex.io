@@ -118,16 +118,36 @@ export class InventoryView {
         const maxDmg = Math.round(Number(proj.baseDamageMax) || 42);
         parts.push(`${minDmg}-${maxDmg} ok hasarı (mesafeye bağlı)`);
         parts.push('sol tıkı basılı tut, bırakınca at');
-      } else if (Number(def.weapon.damageBonus) > 0) {
-        parts.push(`+${Number(def.weapon.damageBonus)} hasar`);
+      } else {
+        if (Number(def.weapon.damageBonus) > 0) {
+          parts.push(`+${Number(def.weapon.damageBonus)} hasar`);
+        }
+        if (Number(def.weapon.rangeBonus) > 0) {
+          parts.push(`menzil +${Number(def.weapon.rangeBonus)}`);
+        }
+        if (Number(def.weapon.cooldownMs) > 0) {
+          parts.push(`${(Number(def.weapon.cooldownMs) / 1000).toFixed(2)} sn vuruş aralığı`);
+        }
+        if (def.weapon.energyCost !== undefined && Number(def.weapon.energyCost) >= 0) {
+          parts.push(`${Number(def.weapon.energyCost)} enerji`);
+        }
       }
     }
     if (def.ammo) parts.push('yay mühimmatı');
+    if (def.lure && Number(def.lure.rareMultiplier) > 1) {
+      parts.push(`nadir balık şansı x${Number(def.lure.rareMultiplier).toFixed(1)} (balık tutarken 1 adet harcanır)`);
+    }
     if (def.tool && def.tool.action === 'chop' && Number(def.tool.speedMultiplier) > 1) {
       parts.push(`kesme x${Number(def.tool.speedMultiplier).toFixed(1)}`);
     }
     if (def.tool && def.tool.action === 'fish') parts.push('su kenarında G ile balık tut');
-    if (def.placeable) parts.push('F ile yerleştir');
+    if (def.placeable) {
+      if (Number(def.placeable.healPerSecond) > 0) {
+        parts.push(`yakındaki oyuncuları iyileştirir (+${Number(def.placeable.healPerSecond)}/sn)`);
+      }
+      if (def.placeable.respawnAnchor) parts.push('ölünce burada yeniden doğarsın');
+      parts.push('F ile yerleştir');
+    }
     return parts.join(', ');
   }
 

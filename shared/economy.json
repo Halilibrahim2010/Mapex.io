@@ -240,6 +240,18 @@
         "price": 210
       },
       {
+        "id": "stone_spear",
+        "itemId": "stone_spear",
+        "count": 1,
+        "price": 195
+      },
+      {
+        "id": "stone_maul",
+        "itemId": "stone_maul",
+        "count": 1,
+        "price": 255
+      },
+      {
         "id": "hearty_stew",
         "itemId": "hearty_stew",
         "count": 1,
@@ -280,6 +292,12 @@
         "itemId": "wood_sword",
         "count": 1,
         "price": 60
+      },
+      {
+        "id": "wood_spear",
+        "itemId": "wood_spear",
+        "count": 1,
+        "price": 78
       },
       {
         "id": "wood_knife",
@@ -412,6 +430,14 @@
         "price": 55
       },
       {
+        "itemId": "stone_spear",
+        "price": 68
+      },
+      {
+        "itemId": "stone_maul",
+        "price": 90
+      },
+      {
         "itemId": "stone_wall",
         "price": 12
       },
@@ -426,6 +452,10 @@
       {
         "itemId": "wood_sword",
         "price": 16
+      },
+      {
+        "itemId": "wood_spear",
+        "price": 28
       },
       {
         "itemId": "wood_knife",

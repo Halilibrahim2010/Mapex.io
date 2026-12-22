@@ -10,6 +10,7 @@ const GameData = require('./GameData');
 const { WorldCollision } = require('./WorldCollision');
 const { bloodMoonPressure, DEFAULT_DAY_LENGTH_MS } = require('../../shared/timeRules.js');
 const ArcheryRules = require('../../shared/archeryRules.js');
+const Rules = require('../../shared/worldRules.js');
 
 const TWO_PI = Math.PI * 2;
 const BLOOD_MOON_RATE_MULT = 1.5;
@@ -1973,18 +1974,15 @@ class EnemySystem {
     const combat = GameData.combatDefs() || {};
     const attack = (combat.player && combat.player.attack) || {};
     const energyCfg = (combat.player && combat.player.energy) || {};
-    const range = Number(attack.range) || 90;
-    const cooldown = Number(attack.cooldownMs) || 420;
-    // Elde tutulan silah (hotbar) ek hasar verir (world.json -> weapon).
+    // Elde tutulan silah (hotbar) menzil/bekleme/enerji/hasar profilini belirler
+    // (world.json -> weapon); ortak kural istemciyle aynıdır.
     const heldDef = player.heldItem ? GameData.def(player.heldItem) : null;
-    const weaponBonus = heldDef && heldDef.weapon && !player.heldBroken
-      ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
-      : 0;
-    const damage = (Number(attack.damage) || 25) + weaponBonus;
-    const punchCost = Number(
-      energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
-    );
-    const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
+    const usableWeapon = heldDef && !player.heldBroken ? heldDef : null;
+    const profile = Rules.meleeAttackProfile(attack, usableWeapon, energyCfg);
+    const range = profile.range;
+    const cooldown = profile.cooldownMs;
+    const damage = profile.damage;
+    const energyCost = profile.energyCost;
     const now = Date.now();
     if (now - (player.lastAttackAt || 0) < cooldown) return false;
 

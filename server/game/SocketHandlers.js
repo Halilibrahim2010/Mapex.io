@@ -549,18 +549,14 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     const combat = GameData.combatDefs() || {};
     const attack = (combat.player && combat.player.attack) || {};
     const energyCfg = (combat.player && combat.player.energy) || {};
-    const range = Number(attack.range) || 95;
-    const cooldown = Number(attack.cooldownMs) || 420;
     const heldDef = attacker.heldItem ? GameData.def(attacker.heldItem) : null;
     refreshHeldToolState(socketId, attacker);
-    const weaponBonus = heldDef && heldDef.weapon && !attacker.heldBroken
-      ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
-      : 0;
-    let damage = (Number(attack.damage) || 25) + weaponBonus;
-    const punchCost = Number(
-      energyCfg.punchCost ?? energyCfg.punchEnergyCost ?? attack.punchCost
-    );
-    const energyCost = Number.isFinite(punchCost) && punchCost >= 0 ? punchCost : 5;
+    const usableWeapon = heldDef && !attacker.heldBroken ? heldDef : null;
+    const profile = Rules.meleeAttackProfile(attack, usableWeapon, energyCfg);
+    const range = profile.range;
+    const cooldown = profile.cooldownMs;
+    let damage = profile.damage;
+    const energyCost = profile.energyCost;
     const now = Date.now();
     if (now - (Number(attacker.lastAttackAt) || 0) < cooldown) return false;
     const dist = Math.hypot(target.x - attacker.x, target.y - attacker.y);

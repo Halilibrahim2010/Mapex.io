@@ -12,7 +12,7 @@ import {
   pickRespawnPoint, PICKUP_RANGE, PICKUP_TARGET_RANGE, isPointBlocked,
   dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt,
   steerDirection, chooseFleeTarget, pickWanderTarget, findWaterEdge,
-  chooseDetour, spawnAllowed,
+  chooseDetour, spawnAllowed, meleeAttackProfile,
   isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt
 } from '../core/SharedRules.js';
 import {
@@ -1740,17 +1740,16 @@ export class LocalServer {
     if (!animal || animal.dead) return;
     const combat = getCombatDefs() || {};
     const attack = (combat.player && combat.player.attack) || {};
-    const cooldown = Number(attack.cooldownMs) || 420;
-    const now = Date.now();
-    if (now - (this._lastAnimalAttackAt || 0) < cooldown) return;
-    if (Math.hypot(animal.x - player.x, animal.y - player.y) > (Number(attack.range) || 95) + 40) return;
-    this._lastAnimalAttackAt = now;
+    const energyCfg = (combat.player && combat.player.energy) || {};
     const heldDef = player.heldItemId ? getObjectDef(player.heldItemId) : null;
     const usable = heldDef ? this._toolUsable(player.heldItemId) : false;
-    const weaponBonus = heldDef && heldDef.weapon && usable
-      ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
-      : 0;
-    const damage = (Number(attack.damage) || 25) + weaponBonus;
+    const profile = meleeAttackProfile(attack, usable ? heldDef : null, energyCfg);
+    const cooldown = profile.cooldownMs;
+    const now = Date.now();
+    if (now - (this._lastAnimalAttackAt || 0) < cooldown) return;
+    if (Math.hypot(animal.x - player.x, animal.y - player.y) > profile.range + 40) return;
+    this._lastAnimalAttackAt = now;
+    const damage = profile.damage;
     if (heldDef && heldDef.weapon && usable) {
       this._wearTool(player.heldItemId, 1);
       this._fire('inventoryState', this._snapshot());
@@ -2555,18 +2554,15 @@ export class LocalServer {
     if ((Number(enemy.health) || 0) <= 0) return;
     const combat = getCombatDefs() || {};
     const attack = (combat.player && combat.player.attack) || {};
-    const range = Number(attack.range) || 95;
-    const cooldown = Number(attack.cooldownMs) || 420;
+    const energyCfg = (combat.player && combat.player.energy) || {};
     const heldDef = player.heldItemId ? getObjectDef(player.heldItemId) : null;
     const usable = heldDef ? this._toolUsable(player.heldItemId) : false;
-    const weaponBonus = heldDef && heldDef.weapon && usable
-      ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
-      : 0;
-    const damage = (Number(attack.damage) || 25) + weaponBonus;
+    const profile = meleeAttackProfile(attack, usable ? heldDef : null, energyCfg);
+    const damage = profile.damage;
     const now = Date.now();
-    if (now - (this._lastAttackAt || 0) < cooldown) return;
+    if (now - (this._lastAttackAt || 0) < profile.cooldownMs) return;
     const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
-    if (distance > range) return;
+    if (distance > profile.range) return;
     this._lastAttackAt = now;
     enemy.health = Math.max(0, (Number(enemy.health) || 0) - damage);
     if (heldDef && heldDef.weapon && usable) {

@@ -774,6 +774,42 @@
     return mult;
   }
 
+  // Elde tutulan silah + temel yumruk ayarından melee vuruş profilini üretir.
+  // Menzil, bekleme, enerji ve hasar hem istemcide hem sunucuda aynı kuraldan
+  // hesaplanır; böylece mızrak/balyoz gibi silah türleri JSON ile eklenebilir.
+  function meleeAttackProfile(attackCfg, weaponDef, energyCfg) {
+    const attack = attackCfg || {};
+    const raw = weaponDef && weaponDef.weapon;
+    const weapon = raw && raw.type !== 'ranged' ? raw : null;
+    const baseDamage = Number(attack.damage) || 25;
+    const baseRange = Number(attack.range) || 95;
+    const baseCooldown = Number(attack.cooldownMs) > 0 ? Number(attack.cooldownMs) : 420;
+    const rawCost = Number(
+      attack.punchCost ?? attack.punchEnergyCost ?? attack.energyCost ??
+      (energyCfg && energyCfg.punchCost)
+    );
+    const baseCost = Number.isFinite(rawCost) && rawCost >= 0 ? rawCost : 5;
+    const rangeBonus = weapon ? Number(weapon.rangeBonus) || 0 : 0;
+    const range = Math.max(24, baseRange + rangeBonus);
+    const weaponCooldown = weapon ? Number(weapon.cooldownMs) : NaN;
+    const cooldownMs = Number.isFinite(weaponCooldown) && weaponCooldown > 0
+      ? Math.max(80, weaponCooldown)
+      : baseCooldown;
+    const weaponCost = weapon ? Number(weapon.energyCost) : NaN;
+    const energyCost = Number.isFinite(weaponCost) && weaponCost >= 0
+      ? weaponCost
+      : baseCost;
+    const damageBonus = weapon ? Math.max(0, Number(weapon.damageBonus) || 0) : 0;
+    return {
+      range,
+      rangeBonus,
+      cooldownMs,
+      energyCost,
+      damageBonus,
+      damage: baseDamage + damageBonus
+    };
+  }
+
   // --- Harabeler / ilgi noktaları ------------------------------------------
   // Her chunk için deterministik, nadir bir harabe noktası üretir. Dönüş:
   // { id, kind, x, y, radius, factor? } veya null. Konum chunk ortasına
@@ -1286,6 +1322,7 @@
     waterInfoAt,
     isWaterAtPoint,
     fishingRareMultiplier,
+    meleeAttackProfile,
     ruinAt,
     resolveVariant,
     resolveFootprint,

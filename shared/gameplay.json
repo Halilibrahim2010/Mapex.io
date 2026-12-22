@@ -67,6 +67,48 @@
         }
       },
       {
+        "id": "stone_spear",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 2
+          },
+          {
+            "itemId": "stone",
+            "count": 3
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "stone_spear",
+          "count": 1
+        }
+      },
+      {
+        "id": "stone_maul",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 3
+          },
+          {
+            "itemId": "stone",
+            "count": 5
+          },
+          {
+            "itemId": "stick",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "stone_maul",
+          "count": 1
+        }
+      },
+      {
         "id": "hearty_stew",
         "inputs": [
           {
@@ -334,6 +376,23 @@
         }
       },
       {
+        "id": "wood_spear",
+        "inputs": [
+          {
+            "itemId": "stick",
+            "count": 2
+          },
+          {
+            "itemId": "wood",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "wood_spear",
+          "count": 1
+        }
+      },
+      {
         "id": "wood_knife",
         "inputs": [
           {
@@ -459,6 +518,63 @@
         },
         "repair": true,
         "repairAmount": 35
+      },
+      {
+        "id": "repair_wood_spear",
+        "inputs": [
+          {
+            "itemId": "wood_spear",
+            "count": 1
+          },
+          {
+            "itemId": "wood",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wood_spear",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 24
+      },
+      {
+        "id": "repair_stone_spear",
+        "inputs": [
+          {
+            "itemId": "stone_spear",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "stone_spear",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 32
+      },
+      {
+        "id": "repair_stone_maul",
+        "inputs": [
+          {
+            "itemId": "stone_maul",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "stone_maul",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 40
       },
       {
         "id": "repair_wood_knife",
@@ -771,7 +887,8 @@
         "lines": [
           "W A S D / ok tuşları: hareket • Sol Shift: koş (enerji harcar)",
           "Sol tık: ağaç/kütük kes veya yumruk at • 1-5: hotbar seç",
-          "Yay seçiliyken sol tıkı basılı tutarak yayı ger, bırakınca imlece ok at (hasar mesafeye göre değişir)."
+          "Yay seçiliyken sol tıkı basılı tutarak yayı ger, bırakınca imlece ok at (hasar mesafeye göre değişir).",
+          "Mızrak daha uzaktan vurur; Taş Balyoz yavaştır ama tek vuruşta ağırdır."
         ]
       },
       {

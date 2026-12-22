@@ -444,6 +444,42 @@
         "repairAmount": 25
       }
     },
+    "wood_spear": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Tahta Mızrak",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 50,
+        "scale": 3,
+        "textures": [
+          "assets/weapons/088.png"
+        ]
+      },
+      "stackLabel": "Tahta Mızrak",
+      "weapon": {
+        "damageBonus": 6,
+        "rangeBonus": 34,
+        "cooldownMs": 460,
+        "energyCost": 11
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 85,
+        "repairItem": "wood",
+        "repairAmount": 24
+      }
+    },
     "wood_knife": {
       "footprint": {
         "h": 1,
@@ -616,6 +652,78 @@
         "max": 140,
         "repairItem": "stone",
         "repairAmount": 35
+      }
+    },
+    "stone_spear": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Taş Mızrak",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 50,
+        "scale": 3,
+        "textures": [
+          "assets/weapons/090.png"
+        ]
+      },
+      "stackLabel": "Taş Mızrak",
+      "weapon": {
+        "damageBonus": 15,
+        "rangeBonus": 42,
+        "cooldownMs": 500,
+        "energyCost": 12
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 130,
+        "repairItem": "stone",
+        "repairAmount": 32
+      }
+    },
+    "stone_maul": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Taş Balyoz",
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 50,
+        "scale": 3,
+        "textures": [
+          "assets/weapons/063.png"
+        ]
+      },
+      "stackLabel": "Taş Balyoz",
+      "weapon": {
+        "damageBonus": 40,
+        "rangeBonus": 4,
+        "cooldownMs": 640,
+        "energyCost": 16
+      },
+      "maxStack": 1,
+      "durability": {
+        "max": 170,
+        "repairItem": "stone",
+        "repairAmount": 40
       }
     },
     "stone": {

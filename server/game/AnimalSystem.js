@@ -5,6 +5,7 @@
 const GameData = require('./GameData');
 const { dayInfoAt, DEFAULT_DAY_LENGTH_MS } = require('../../shared/timeRules.js');
 const CreatureRules = require('../../shared/creatureRules.js');
+const Rules = require('../../shared/worldRules.js');
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -656,22 +657,20 @@ class AnimalSystem {
     if (!player || (player.health !== undefined && player.health <= 0)) return null;
     const animal = this.animals.get(data.targetId || data.id);
     if (!animal || animal.state === 'dead') return null;
-    if (Math.hypot(animal.x - player.x, animal.y - player.y) > 140) return null;
 
     const combat = GameData.combatDefs() || {};
     const playerAttack = (combat.player && combat.player.attack) || {};
-    const cooldown = Number(playerAttack.cooldownMs) || 420;
+    const energyCfg = (combat.player && combat.player.energy) || {};
+    const heldDef = player.heldItem ? GameData.def(player.heldItem) : null;
+    const usableWeapon = heldDef && !player.heldBroken ? heldDef : null;
+    const profile = Rules.meleeAttackProfile(playerAttack, usableWeapon, energyCfg);
+    // Avlarda sunucu tarafında ek +40px hoşgörü payı korunur.
+    if (Math.hypot(animal.x - player.x, animal.y - player.y) > profile.range + 40) return null;
+    const cooldown = profile.cooldownMs;
     const readyAt = this.attackCooldown.get(socketId) || 0;
     if (now < readyAt) return null;
     this.attackCooldown.set(socketId, now + cooldown);
-
-    const heldDef = player.heldItem ? GameData.def(player.heldItem) : null;
-    const weaponBonus =
-      heldDef && heldDef.weapon && !player.heldBroken
-        ? Math.max(0, Number(heldDef.weapon.damageBonus) || 0)
-        : 0;
-    const damage = (Number(playerAttack.damage) || 25) + weaponBonus;
-    return this.applyDamage(animal, damage, socketId, now);
+    return this.applyDamage(animal, profile.damage, socketId, now);
   }
 
   applyDamage(animal, damage, socketId, now) {
