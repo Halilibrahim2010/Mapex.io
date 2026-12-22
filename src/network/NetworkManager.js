@@ -262,6 +262,9 @@ export class NetworkManager {
             if (this.scene.sfx && this.scene.sfx.hurt) this.scene.sfx.hurt();
           }
         }
+        if (info.slow && player.applySlow) {
+          player.applySlow(info.slow.multiplier, info.slow.durationMs);
+        }
         if (this.scene.hud && this.scene.hud.setHealth) {
           this.scene.hud.setHealth(player.health, player.maxHealth);
         }

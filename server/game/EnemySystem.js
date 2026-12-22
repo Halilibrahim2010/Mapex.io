@@ -1566,6 +1566,7 @@ class EnemySystem {
         outlineColor: Number(projCfg.outlineColor) || 0xffd166,
         hitRadius: Number(projCfg.hitRadius) || 16,
         damage: Number(enemy.damage) || Number(cfg.damage) || 10,
+        slow: projCfg.slow || null,
         createdAt: now,
         expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
       };
@@ -1582,7 +1583,7 @@ class EnemySystem {
     }
   }
 
-  damagePlayer(io, player, amount, sourceEnemy, now, cause = null) {
+  damagePlayer(io, player, amount, sourceEnemy, now, cause = null, slow = null) {
     if (!player) return;
     if (player.invincible) return;
     let damage = Math.max(0, Number(amount) || 0);
@@ -1597,6 +1598,9 @@ class EnemySystem {
     const current = Number.isFinite(Number(player.health)) ? Number(player.health) : 100;
     if (current <= 0) return;
     player.health = Math.max(0, current - damage);
+    // Buz mermisi gibi yavaşlatıcı mermiler: etki canlı hedefe uygulanır ve
+    // istemciye aynı hasar paketiyle bildirilir (Player.applySlow).
+    const slowInfo = player.health > 0 ? Rules.applySlowEffect(slow, now, player) : null;
 
     if (sourceEnemy) {
       const neural = ((this.globalConfig().ai || {}).neural) || {};
@@ -1624,7 +1628,8 @@ class EnemySystem {
         id: player.id,
         health: player.health,
         maxHealth: player.maxHealth,
-        cause: player.health <= 0 ? deathCause : undefined
+        cause: player.health <= 0 ? deathCause : undefined,
+        slow: slowInfo || undefined
       });
     }
     if (typeof this.onPlayerHealthChanged === 'function') {
@@ -1874,7 +1879,7 @@ class EnemySystem {
         const owner = projectile.ownerId
           ? this.enemies.get(projectile.ownerId)
           : null;
-        this.damagePlayer(io, player, projectile.damage, owner, now);
+        this.damagePlayer(io, player, projectile.damage, owner, now, null, projectile.slow || null);
         this.projectiles.delete(id);
         break;
       }

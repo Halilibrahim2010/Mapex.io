@@ -58,6 +58,7 @@ export const {
   CRAFT_STATION_RANGE,
   nearbyPlaceable,
   craftingStationNearby,
+  applySlowEffect,
   ruinAt,
   resolveVariant,
   resolveFootprint,

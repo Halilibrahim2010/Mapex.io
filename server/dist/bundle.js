@@ -39599,6 +39599,21 @@ var require_worldRules = __commonJS({
         const radius = Number(recipe.stationRange) > 0 ? Number(recipe.stationRange) : CRAFT_STATION_RANGE;
         return nearbyPlaceable(placedList, x, y, recipe.station, radius);
       }
+      function applySlowEffect(slow, now, target) {
+        const mult = Number(slow && slow.multiplier);
+        const durationMs = Number(slow && slow.durationMs);
+        if (!(mult > 0 && mult < 1) || !(durationMs > 0)) return null;
+        const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+        const active = Boolean(target && Number(target.slowUntil) > t);
+        const existingMult = active ? Number(target.slowMultiplier) : 1;
+        const nextMult = active && existingMult > 0 && existingMult < 1 ? Math.min(existingMult, mult) : mult;
+        const nextUntil = Math.max(active ? Number(target.slowUntil) : t, t + durationMs);
+        if (target) {
+          target.slowUntil = nextUntil;
+          target.slowMultiplier = nextMult;
+        }
+        return { multiplier: nextMult, durationMs: nextUntil - t };
+      }
       function ruinAt(chunkSize, tileSize, ruinCfg, chunkX, chunkY) {
         const cfg = ruinCfg || {};
         if (!(Number(cfg.chance) > 0)) return null;
@@ -40113,6 +40128,7 @@ var require_worldRules = __commonJS({
         meleeAttackProfile,
         nearbyPlaceable,
         craftingStationNearby,
+        applySlowEffect,
         ruinAt,
         resolveVariant,
         resolveFootprint,
@@ -42039,6 +42055,7 @@ var require_EnemySystem = __commonJS({
             outlineColor: Number(projCfg.outlineColor) || 16765286,
             hitRadius: Number(projCfg.hitRadius) || 16,
             damage: Number(enemy.damage) || Number(cfg.damage) || 10,
+            slow: projCfg.slow || null,
             createdAt: now,
             expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
           };
@@ -42051,7 +42068,7 @@ var require_EnemySystem = __commonJS({
           this.damagePlayer(io2, target, enemy.damage, enemy, now);
         }
       }
-      damagePlayer(io2, player, amount, sourceEnemy, now, cause = null) {
+      damagePlayer(io2, player, amount, sourceEnemy, now, cause = null, slow = null) {
         if (!player) return;
         if (player.invincible) return;
         let damage = Math.max(0, Number(amount) || 0);
@@ -42065,6 +42082,7 @@ var require_EnemySystem = __commonJS({
         const current = Number.isFinite(Number(player.health)) ? Number(player.health) : 100;
         if (current <= 0) return;
         player.health = Math.max(0, current - damage);
+        const slowInfo = player.health > 0 ? Rules.applySlowEffect(slow, now, player) : null;
         if (sourceEnemy) {
           const neural = (this.globalConfig().ai || {}).neural || {};
           sourceEnemy.fitness = (sourceEnemy.fitness || 0) + damage * (Number(neural.rewardPerDamage) || 0.25);
@@ -42083,7 +42101,8 @@ var require_EnemySystem = __commonJS({
             id: player.id,
             health: player.health,
             maxHealth: player.maxHealth,
-            cause: player.health <= 0 ? deathCause : void 0
+            cause: player.health <= 0 ? deathCause : void 0,
+            slow: slowInfo || void 0
           });
         }
         if (typeof this.onPlayerHealthChanged === "function") {
@@ -42321,7 +42340,7 @@ var require_EnemySystem = __commonJS({
             if (player.health !== void 0 && player.health <= 0) continue;
             if (!this.projectileHitsPlayer(projectile, player)) continue;
             const owner = projectile.ownerId ? this.enemies.get(projectile.ownerId) : null;
-            this.damagePlayer(io2, player, projectile.damage, owner, now);
+            this.damagePlayer(io2, player, projectile.damage, owner, now, null, projectile.slow || null);
             this.projectiles.delete(id);
             break;
           }

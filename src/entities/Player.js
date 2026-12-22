@@ -40,6 +40,10 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.sprinting = false;
     this.speedBoostUntil = 0;
     this.speedBoostMultiplier = 1;
+    // Buz mermisi gibi yavaşlatıcı etkiler (sunucudan playerHealthUpdate.slow ile gelir).
+    this.slowUntil = 0;
+    this.slowMultiplier = 1;
+    this._slowTintApplied = false;
     this._lastEnergyUpdate = null;
     this._lastSprintDeniedAt = 0;
     scene.add.existing(this);
@@ -387,6 +391,19 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       : mult;
   }
 
+  // Buz mermisi yavaşlatması: daha güçlü etki korunur, süre uzatılır.
+  applySlow(multiplier, durationMs) {
+    const mult = Number(multiplier);
+    const duration = Number(durationMs);
+    if (!(mult > 0 && mult < 1) || !(duration > 0)) return;
+    const now = this._now();
+    const active = now < this.slowUntil;
+    this.slowUntil = Math.max(active ? this.slowUntil : now, now + duration);
+    this.slowMultiplier = active
+      ? Math.min(this.slowMultiplier, mult)
+      : mult;
+  }
+
   setCharacter(charKey) {
     if (this.charKey === charKey) return;
     this.charKey = charKey;
@@ -461,10 +478,19 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     // Hareket hesaplama; göl varsa eksen bazında engelle (suya girilemez).
     const now = this._now();
     const boost = now < this.speedBoostUntil ? this.speedBoostMultiplier : 1;
+    const slowed = now < this.slowUntil;
+    const slowFactor = slowed ? this.slowMultiplier : 1;
     const drawFactor = drawingBow
       ? Math.max(0.25, Math.min(1, Number(heldDef.weapon.drawMoveSpeedFactor) || 0.65))
       : 1;
-    this.mover.speed = (sprinting ? this.sprintSpeed : this.walkSpeed) * boost * drawFactor;
+    if (slowed && !this._slowTintApplied) {
+      this._slowTintApplied = true;
+      if (this.setTint) this.setTint(0x9fe4ff);
+    } else if (!slowed && this._slowTintApplied) {
+      this._slowTintApplied = false;
+      if (this.clearTint) this.clearTint();
+    }
+    this.mover.speed = (sprinting ? this.sprintSpeed : this.walkSpeed) * boost * slowFactor * drawFactor;
     const { newX, newY } = this.mover.update(this.x, this.y, moveX, moveY);
     const [finalX, finalY] = this._resolveWater(newX, newY);
     this.setPosition(finalX, finalY);

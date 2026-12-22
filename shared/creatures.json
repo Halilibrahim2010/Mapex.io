@@ -396,6 +396,86 @@
         ],
         "gold": 4
       },
+      "Kırağı Cadısı": {
+        "charKey": "char19",
+        "spawn": {
+          "startTime": "15:30",
+          "endTime": "18:30",
+          "ratePerSecond": 0.16,
+          "maxAlive": 5,
+          "group": {
+            "enabled": false
+          }
+        },
+        "despawn": {
+          "outsideViewportMs": 4000,
+          "maxLifetimeMs": 200000
+        },
+        "stats": {
+          "speed": 82,
+          "health": 120,
+          "damage": 16
+        },
+        "attack": {
+          "type": "ranged",
+          "range": 270,
+          "minRange": 130,
+          "cooldownMs": 2300,
+          "animation": "throw",
+          "animationDurationMs": 700,
+          "hitDelayMs": 220,
+          "moveSpeedFactorDuringAttack": 0.25,
+          "projectile": {
+            "speed": 235,
+            "radius": 10,
+            "color": 8379634,
+            "outlineColor": 14087935,
+            "originOffset": 24,
+            "leadFactor": 0,
+            "lifespanMs": 2300,
+            "hitRadius": 16,
+            "aimLagMs": 140,
+            "slow": {
+              "multiplier": 0.62,
+              "durationMs": 2600
+            }
+          }
+        },
+        "ai": {
+          "style": "kiter",
+          "detectionRange": 850,
+          "leash": {
+            "engageRange": 620,
+            "breakRange": 760,
+            "cooldownMs": 2500
+          },
+          "wanderRadius": 160,
+          "wanderIntervalMs": 3600,
+          "wanderSpeedFactor": 0.4,
+          "combatSpeedFactor": 1,
+          "steering": {
+            "separationRadius": 72,
+            "targetWeight": 1,
+            "wanderWeight": 0.4,
+            "orbitWeight": 0.8
+          },
+          "personality": {
+            "aggression": 0.6,
+            "noise": 0.18,
+            "orbitBias": 0.65,
+            "noiseSpeed": 1.5,
+            "speedJitter": 0.1
+          }
+        },
+        "loot": [
+          {
+            "itemId": "frost_shard",
+            "count": 1,
+            "countMax": 2
+          }
+        ],
+        "gold": 6
+      },
       "Harabe Bekçisi": {
         "charKey": "char18",
         "spawn": {

@@ -838,6 +838,27 @@
     return nearbyPlaceable(placedList, x, y, recipe.station, radius);
   }
 
+  // Buz mermisi gibi yavaşlatıcı etkiler: hedefe (sunucu oyuncusu / istemci
+  // Player) kalan süre ve çarpanı yazar. Zayıf yavaşlatma daha güçlüyü ezmez,
+  // süre uzatılır. Geçersiz tanımda null döner.
+  function applySlowEffect(slow, now, target) {
+    const mult = Number(slow && slow.multiplier);
+    const durationMs = Number(slow && slow.durationMs);
+    if (!(mult > 0 && mult < 1) || !(durationMs > 0)) return null;
+    const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const active = Boolean(target && Number(target.slowUntil) > t);
+    const existingMult = active ? Number(target.slowMultiplier) : 1;
+    const nextMult = active && existingMult > 0 && existingMult < 1
+      ? Math.min(existingMult, mult)
+      : mult;
+    const nextUntil = Math.max(active ? Number(target.slowUntil) : t, t + durationMs);
+    if (target) {
+      target.slowUntil = nextUntil;
+      target.slowMultiplier = nextMult;
+    }
+    return { multiplier: nextMult, durationMs: nextUntil - t };
+  }
+
   // --- Harabeler / ilgi noktaları ------------------------------------------
   // Her chunk için deterministik, nadir bir harabe noktası üretir. Dönüş:
   // { id, kind, x, y, radius, factor? } veya null. Konum chunk ortasına
@@ -1389,6 +1410,7 @@
     meleeAttackProfile,
     nearbyPlaceable,
     craftingStationNearby,
+    applySlowEffect,
     ruinAt,
     resolveVariant,
     resolveFootprint,

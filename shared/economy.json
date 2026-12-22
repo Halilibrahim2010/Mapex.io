@@ -100,6 +100,15 @@
       "count": 1
     },
     {
+      "id": "frost_smith",
+      "name": "Buz Ustası",
+      "desc": "Kırağı Cadısı'ndan düşen parçalarla Buz Hançeri'ni dövdün. Soğuk artık senin silahın.",
+      "gold": 70,
+      "trigger": "craft_item",
+      "itemId": "frost_dagger",
+      "count": 1
+    },
+    {
       "id": "deep_wanderer",
       "name": "Uzak Diyarların Yolcusu",
       "desc": "Başlangıç noktasından 500 karo uzaklaştın. Haritanın kenarı artık sana yakın.",
@@ -269,6 +278,12 @@
         "price": 255
       },
       {
+        "id": "frost_dagger",
+        "itemId": "frost_dagger",
+        "count": 1,
+        "price": 220
+      },
+      {
         "id": "tent",
         "itemId": "tent",
         "count": 1,
@@ -425,6 +440,10 @@
         "price": 5
       },
       {
+        "itemId": "frost_shard",
+        "price": 8
+      },
+      {
         "itemId": "hearty_stew",
         "price": 18
       },
@@ -515,6 +534,10 @@
       {
         "itemId": "stone_knife",
         "price": 22
+      },
+      {
+        "itemId": "frost_dagger",
+        "price": 72
       },
       {
         "itemId": "barrel",

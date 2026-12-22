@@ -987,25 +987,42 @@ export class LocalServer {
       }
       if (!chasing) continue;
       const speed = Number(def.stats && def.stats.speed) || 70;
-      const attackRange = Number(def.attack && def.attack.range) || 60;
-      if (movingHome || dist > attackRange) {
-        const nextX = enemy.x + (moveDx / moveDist) * speed * dt;
-        const nextY = enemy.y + (moveDy / moveDist) * speed * dt;
-        const terrain = this.scene.terrain;
+      const attackCfg = def.attack || {};
+      const ranged = attackCfg.type === 'ranged';
+      const attackRange = Number(attackCfg.range) || 60;
+      const minRange = ranged ? Math.max(0, Number(attackCfg.minRange) || 0) : 0;
+      const terrain = this.scene.terrain;
+      const moveEnemy = (mx, my, len) => {
+        const nextX = enemy.x + (mx / Math.max(1, len)) * speed * dt;
+        const nextY = enemy.y + (my / Math.max(1, len)) * speed * dt;
         if (!terrain || typeof terrain.isWaterAt !== 'function' || !terrain.isWaterAt(nextX, nextY)) {
           enemy.x = nextX;
           enemy.y = nextY;
-          enemy.facingLeft = moveDx < 0;
+          enemy.facingLeft = mx < 0;
           enemy.anim = 'walk';
           changed = true;
         }
-      } else if (Date.now() - (enemy.lastAttackAt || 0) >= (Number(def.attack && def.attack.cooldownMs) || 1200)) {
+      };
+      if (movingHome || dist > attackRange) {
+        moveEnemy(moveDx, moveDy, moveDist);
+      } else if (ranged && dist < minRange) {
+        // Kiter: çok yaklaşan oyuncudan uzaklaşarak mesafe korur.
+        moveEnemy(-dx, -dy, dist);
+      }
+      const shouldAttack = !movingHome
+        && dist <= attackRange
+        && (!ranged || dist >= minRange * 0.75);
+      if (shouldAttack && Date.now() - (enemy.lastAttackAt || 0) >= (Number(attackCfg.cooldownMs) || 1200)) {
         enemy.lastAttackAt = Date.now();
-        const damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
-        if (damage > 0 && player.setHealth) {
-          const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
-          const next = Math.max(0, (Number(player.health) || max) - damage);
-          player.setHealth(next, max, { kind: 'enemy', name: enemy.name || null });
+        if (ranged) {
+          if (this._shootLocalEnemyProjectile(enemy, def, player)) changed = true;
+        } else {
+          const damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
+          if (damage > 0 && player.setHealth) {
+            const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+            const next = Math.max(0, (Number(player.health) || max) - damage);
+            player.setHealth(next, max, { kind: 'enemy', name: enemy.name || null });
+          }
         }
       }
     }
@@ -1021,17 +1038,61 @@ export class LocalServer {
   }
 
   _serializeLocalProjectiles() {
-    return this.localProjectiles.map((p) => ({
-      id: p.id,
-      kind: p.kind || 'arrow',
-      x: Math.round(p.x * 100) / 100,
-      y: Math.round(p.y * 100) / 100,
-      vx: Math.round(p.vx * 100) / 100,
-      vy: Math.round(p.vy * 100) / 100,
-      radius: p.radius,
-      texture: p.texture || null,
-      scale: p.scale || null
-    }));
+    return this.localProjectiles.map((p) => {
+      const out = {
+        id: p.id,
+        kind: p.kind || 'arrow',
+        x: Math.round(p.x * 100) / 100,
+        y: Math.round(p.y * 100) / 100,
+        vx: Math.round(p.vx * 100) / 100,
+        vy: Math.round(p.vy * 100) / 100,
+        radius: p.radius,
+        texture: p.texture || null,
+        scale: p.scale || null
+      };
+      if (p.kind === 'enemy') {
+        if (Number.isFinite(Number(p.color))) out.color = Number(p.color);
+        if (Number.isFinite(Number(p.outlineColor))) out.outlineColor = Number(p.outlineColor);
+      }
+      return out;
+    });
+  }
+
+  // Offline menzilli düşman atışı (ör. Kırağı Cadısı buz mermisi): sunucudaki
+  // EnemySystem'in mermi alanlarını aynı adlarla üretir; yavaşlatma etkisi de
+  // mermiyle taşınır.
+  _shootLocalEnemyProjectile(enemy, def, player) {
+    if (!enemy || !def || !player) return null;
+    const attackCfg = def.attack || {};
+    const projCfg = attackCfg.projectile || {};
+    const speed = Math.max(1, Number(projCfg.speed) || 240);
+    const originOffset = Number(projCfg.originOffset) || 20;
+    const dx = (Number(player.x) || 0) - enemy.x;
+    const dy = (Number(player.y) || 0) - enemy.y;
+    const len = Math.hypot(dx, dy);
+    const dirX = len > 1e-3 ? dx / len : (enemy.facingLeft ? -1 : 1);
+    const dirY = len > 1e-3 ? dy / len : 0;
+    const now = Date.now();
+    const proj = {
+      id: `le${++this.localProjectileSeq}`,
+      kind: 'enemy',
+      ownerId: enemy.id,
+      enemyName: enemy.name,
+      startX: enemy.x + dirX * originOffset,
+      startY: enemy.y + dirY * originOffset,
+      x: enemy.x + dirX * originOffset,
+      y: enemy.y + dirY * originOffset,
+      vx: dirX * speed,
+      vy: dirY * speed,
+      radius: Number(projCfg.radius) || 8,
+      color: Number(projCfg.color) || 0x7fdcf2,
+      outlineColor: Number(projCfg.outlineColor) || 0xd6f6ff,
+      damage: Number(def.stats && def.stats.damage) || Number(attackCfg.damage) || 10,
+      slow: projCfg.slow || null,
+      expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
+    };
+    this.localProjectiles.push(proj);
+    return proj;
   }
 
   _shootArrow(data) {
@@ -1132,6 +1193,44 @@ export class LocalServer {
       const prevY = p.y;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      // Düşman mermisi (buz topu vb.): oyuncuya çarpınca hasar + yavaşlatma.
+      if (p.kind === 'enemy') {
+        if (now >= p.expiresAt) {
+          this.localProjectiles.splice(i, 1);
+          continue;
+        }
+        const player = this.scene && this.scene.player;
+        if (player && !this.dead) {
+          const hitRadius = Math.max(16, (Number(p.radius) || 8) + 24);
+          const px = Number(player.x) || 0;
+          const py = Number(player.y) || 0;
+          if (Math.hypot(px - p.x, py - p.y) <= hitRadius) {
+            const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+            const current = Number(player.health);
+            if (!(current > 0)) {
+              this.localProjectiles.splice(i, 1);
+              continue;
+            }
+            let damage = Math.max(0, Number(p.damage) || 0);
+            if (player.armorUntil && Number(player.armorUntil) > now) {
+              const mult = Number(player.armorMultiplier);
+              if (Number.isFinite(mult) && mult > 0 && mult < 1) damage *= mult;
+            }
+            if (p.slow && player.applySlow) {
+              player.applySlow(p.slow.multiplier, p.slow.durationMs);
+            }
+            const next = Math.max(0, current - damage);
+            if (player.setHealth) {
+              player.setHealth(next, max, { kind: 'enemy', name: p.enemyName || null });
+            } else {
+              player.health = next;
+            }
+            this.localProjectiles.splice(i, 1);
+            continue;
+          }
+        }
+        continue;
+      }
       const traveled = Math.hypot(p.x - p.startX, p.y - p.startY);
       if (traveled >= p.maxRange || now >= p.expiresAt) {
         this.localProjectiles.splice(i, 1);

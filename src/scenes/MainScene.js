@@ -1211,6 +1211,10 @@ export class MainScene extends Phaser.Scene {
       const sec = Math.ceil((this.player.speedBoostUntil - now) / 1000);
       effects.push(`Hız x${Number(this.player.speedBoostMultiplier || 1).toFixed(1)} (${sec} sn)`);
     }
+    if (this.player.slowUntil > now) {
+      const sec = Math.ceil((this.player.slowUntil - now) / 1000);
+      effects.push(`Yavaş %${Math.round((1 - Number(this.player.slowMultiplier || 1)) * 100)} (${sec} sn)`);
+    }
     const wallNow = Date.now();
     if (this.player.armorUntil > wallNow) {
       const sec = Math.ceil((this.player.armorUntil - wallNow) / 1000);

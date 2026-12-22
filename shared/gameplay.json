@@ -130,6 +130,27 @@
         }
       },
       {
+        "id": "frost_dagger",
+        "inputs": [
+          {
+            "itemId": "stone",
+            "count": 2
+          },
+          {
+            "itemId": "frost_shard",
+            "count": 1
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "frost_dagger",
+          "count": 1
+        }
+      },
+      {
         "id": "hearty_stew",
         "inputs": [
           {
@@ -642,6 +663,29 @@
         "repairAmount": 40
       },
       {
+        "id": "repair_frost_dagger",
+        "inputs": [
+          {
+            "itemId": "frost_dagger",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 1
+          },
+          {
+            "itemId": "frost_shard",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "frost_dagger",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 40
+      },
+      {
         "id": "repair_wood_knife",
         "inputs": [
           {
@@ -913,6 +957,11 @@
           "Alevler seni kül etti…",
           "Sıcak seni yenmeye yetti…"
         ],
+        "Kırağı Cadısı": [
+          "Buz mermileri seni yavaşça dondurdu…",
+          "Kırağı kemiklerine işledi…",
+          "Soğuk, karanlıktan daha hızlıydı…"
+        ],
         "Harabe Bekçisi": [
           "Harabenin bekçileri izin vermedi…",
           "Eski taşların gölgesinde kaldın…",
@@ -967,7 +1016,8 @@
           "W A S D / ok tuşları: hareket • Sol Shift: koş (enerji harcar)",
           "Sol tık: ağaç/kütük kes veya yumruk at • 1-5: hotbar seç",
           "Yay seçiliyken sol tıkı basılı tutarak yayı ger, bırakınca imlece ok at (hasar mesafeye göre değişir).",
-          "Mızrak daha uzaktan vurur; Taş Balyoz yavaştır ama tek vuruşta ağırdır."
+          "Mızrak daha uzaktan vurur; Taş Balyoz yavaştır ama tek vuruşta ağırdır.",
+          "Kırağı Cadısı'nın buz mermisi seni yavaşlatır; Kırağı Parçası'yla Buz Hançeri üret."
         ]
       },
       {
