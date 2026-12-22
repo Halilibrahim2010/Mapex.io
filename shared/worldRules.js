@@ -1271,6 +1271,41 @@
       tileX,
       tileY
     });
+    // Çadır gibi yeniden doğuş çapaları: önce ölüm noktasına en yakın
+    // çadırın çevresinde, ızgara hizalı ve engelsiz bir nokta aranır.
+    const rawAnchors = Array.isArray(options.anchors) ? options.anchors : [];
+    const anchors = rawAnchors
+      .map((anchor) => (anchor && typeof anchor === 'object' ? {
+        x: Number(anchor.x), y: Number(anchor.y)
+      } : null))
+      .filter((anchor) => anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y));
+    if (anchors.length) {
+      const from = options.from || null;
+      const fromX = from && Number.isFinite(Number(from.x)) ? Number(from.x) : null;
+      const fromY = from && Number.isFinite(Number(from.y)) ? Number(from.y) : null;
+      if (fromX !== null && fromY !== null) {
+        anchors.sort((a, b) => Math.hypot(a.x - fromX, a.y - fromY) - Math.hypot(b.x - fromX, b.y - fromY));
+      }
+      // Merkezden başlayıp halka halka genişleyen, 32px ızgaraya hizalı
+      // adaylar; mesafeye göre sıralı ve deterministik.
+      const offsets = [];
+      for (let dy = -8; dy <= 8; dy++) {
+        for (let dx = -8; dx <= 8; dx++) {
+          const dist = Math.hypot(dx, dy);
+          if (dist < 2 || dist > 8) continue;
+          offsets.push({ dx, dy, dist });
+        }
+      }
+      offsets.sort((a, b) => (a.dist - b.dist) || (a.dy - b.dy) || (a.dx - b.dx));
+      for (const anchor of anchors) {
+        const baseX = Math.round(anchor.x / tileSize);
+        const baseY = Math.round(anchor.y / tileSize);
+        for (const offset of offsets) {
+          const point = toPoint(baseX + offset.dx, baseY + offset.dy);
+          if (!isBlocked(point.x, point.y)) return point;
+        }
+      }
+    }
     for (let i = 0; i < attempts; i++) {
       const tileX = roll();
       const tileY = roll();

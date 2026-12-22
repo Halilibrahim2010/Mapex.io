@@ -40010,6 +40010,36 @@ var require_worldRules = __commonJS({
           tileX,
           tileY
         });
+        const rawAnchors = Array.isArray(options.anchors) ? options.anchors : [];
+        const anchors = rawAnchors.map((anchor) => anchor && typeof anchor === "object" ? {
+          x: Number(anchor.x),
+          y: Number(anchor.y)
+        } : null).filter((anchor) => anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y));
+        if (anchors.length) {
+          const from = options.from || null;
+          const fromX = from && Number.isFinite(Number(from.x)) ? Number(from.x) : null;
+          const fromY = from && Number.isFinite(Number(from.y)) ? Number(from.y) : null;
+          if (fromX !== null && fromY !== null) {
+            anchors.sort((a, b) => Math.hypot(a.x - fromX, a.y - fromY) - Math.hypot(b.x - fromX, b.y - fromY));
+          }
+          const offsets = [];
+          for (let dy = -8; dy <= 8; dy++) {
+            for (let dx = -8; dx <= 8; dx++) {
+              const dist = Math.hypot(dx, dy);
+              if (dist < 2 || dist > 8) continue;
+              offsets.push({ dx, dy, dist });
+            }
+          }
+          offsets.sort((a, b) => a.dist - b.dist || a.dy - b.dy || a.dx - b.dx);
+          for (const anchor of anchors) {
+            const baseX = Math.round(anchor.x / tileSize);
+            const baseY = Math.round(anchor.y / tileSize);
+            for (const offset of offsets) {
+              const point = toPoint(baseX + offset.dx, baseY + offset.dy);
+              if (!isBlocked(point.x, point.y)) return point;
+            }
+          }
+        }
         for (let i = 0; i < attempts; i++) {
           const tileX = roll();
           const tileY = roll();
@@ -46431,14 +46461,27 @@ var require_SocketHandlers = __commonJS({
         achievements.recordRespawn(socketId, clock2);
         return true;
       }
-      function respawnPoint() {
+      function respawnAnchors() {
+        if (!Array.isArray(world2.placed)) return [];
+        return world2.placed.filter((placed) => {
+          if (!placed) return false;
+          const def = GameData2.def(placed.itemId);
+          return Boolean(def && def.placeable && def.placeable.respawnAnchor);
+        });
+      }
+      function respawnPoint(player) {
         const collision = world2 && world2.enemySystem && world2.enemySystem.worldCollision;
         const isBlocked = collision && typeof collision.isBlockedAt === "function" ? (x, y) => collision.isBlockedAt(x, y) : null;
-        return pickRespawnPoint({ isBlocked });
+        return pickRespawnPoint({
+          isBlocked,
+          anchors: respawnAnchors(),
+          from: player ? { x: player.x, y: player.y } : null
+        });
       }
       function respawnPlayerAtRandom(socketId) {
+        const dyingPlayer = players2.get(socketId);
         if (!handlePlayerRespawned(socketId)) return null;
-        const point = respawnPoint();
+        const point = respawnPoint(dyingPlayer);
         const respawned = players2.teleport(socketId, point.x, point.y);
         if (!respawned) return null;
         respawned.anim = 5;

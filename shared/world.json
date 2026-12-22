@@ -155,6 +155,49 @@
       },
       "stackLabel": "Kamp Ateşi"
     },
+    "tent": {
+      "footprint": {
+        "h": 2,
+        "w": 2
+      },
+      "interaction": "none",
+      "kind": "decor",
+      "name": "Çadır",
+      "light": {
+        "radius": 130,
+        "strength": 0.45
+      },
+      "placeable": {
+        "range": 90,
+        "respawnAnchor": true,
+        "collider": {
+          "w": 68,
+          "h": 32,
+          "offsetY": -10
+        }
+      },
+      "shadow": {
+        "alpha": 0.3,
+        "atlas": "assets/Objects/Shadow/{n}.png",
+        "height": 18,
+        "n": 2,
+        "offsetY": 0,
+        "width": 62
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 40,
+        "groundOffset": -4,
+        "originY": 0.84,
+        "scale": 3,
+        "textures": [
+          "assets/Objects/Tent/2.png"
+        ]
+      },
+      "stackLabel": "Çadır"
+    },
     "log": {
       "drop": {
         "count": 1,

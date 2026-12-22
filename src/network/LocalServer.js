@@ -2162,7 +2162,15 @@ export class LocalServer {
         : null,
       colliders: layer && layer.colliders
     });
-    return pickRespawnPoint({ isBlocked });
+    const anchors = (this.placed || []).filter((placed) => {
+      if (!placed) return false;
+      const def = getObjectDef(placed.itemId);
+      return Boolean(def && def.placeable && def.placeable.respawnAnchor);
+    });
+    const from = scene && scene.player
+      ? { x: scene.player.x, y: scene.player.y }
+      : null;
+    return pickRespawnPoint({ isBlocked, anchors, from });
   }
 
   _handleRespawn() {

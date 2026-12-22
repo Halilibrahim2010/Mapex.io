@@ -306,22 +306,38 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     return true;
   }
 
-  // Rastgele doğuş noktası: [-100, 100] aralığında, su ve nesne
-  // collider'larından kaçınır (mümkün olduğunca).
-  function respawnPoint() {
+  // Yere konmuş yeniden doğuş çapaları (çadır): ölüm noktasına en yakın
+  // çadırın çevresinde güvenli bir-doğuş noktası tercih edilir.
+  function respawnAnchors() {
+    if (!Array.isArray(world.placed)) return [];
+    return world.placed.filter((placed) => {
+      if (!placed) return false;
+      const def = GameData.def(placed.itemId);
+      return Boolean(def && def.placeable && def.placeable.respawnAnchor);
+    });
+  }
+
+  // Rastgele doğuş noktası: çadır varsa onun yanında; yoksa [-100, 100]
+  // aralığında, su ve nesne collider'larından kaçınır (mümkün olduğunca).
+  function respawnPoint(player) {
     const collision = world && world.enemySystem && world.enemySystem.worldCollision;
     const isBlocked = collision && typeof collision.isBlockedAt === 'function'
       ? (x, y) => collision.isBlockedAt(x, y)
       : null;
-    return pickRespawnPoint({ isBlocked });
+    return pickRespawnPoint({
+      isBlocked,
+      anchors: respawnAnchors(),
+      from: player ? { x: player.x, y: player.y } : null
+    });
   }
 
   // Ölümden dönüş: rastgele doğuş noktasına ışınla, doğuş animasyonunu (#10)
   // ve ışınlama olayını herkese yayınla. Hem istemci can isteği hem de
   // yönetici /hp, /heal komutları bu tek akışı kullanır.
   function respawnPlayerAtRandom(socketId) {
+    const dyingPlayer = players.get(socketId);
     if (!handlePlayerRespawned(socketId)) return null;
-    const point = respawnPoint();
+    const point = respawnPoint(dyingPlayer);
     const respawned = players.teleport(socketId, point.x, point.y);
     if (!respawned) return null;
     respawned.anim = 5;

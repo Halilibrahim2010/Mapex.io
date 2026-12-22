@@ -141,6 +141,15 @@
       "enemy": "Ateş Canavarı",
       "weapon": "bow",
       "count": 1
+    },
+    {
+      "id": "home_sweet_home",
+      "name": "Evim Tatlı Evim",
+      "desc": "Ilık bir çadır kurup geceleri kendine bir sığınak yaptın.",
+      "gold": 35,
+      "trigger": "craft_item",
+      "itemId": "tent",
+      "count": 1
     }
   ],
   "progression": {
@@ -250,6 +259,12 @@
         "itemId": "stone_maul",
         "count": 1,
         "price": 255
+      },
+      {
+        "id": "tent",
+        "itemId": "tent",
+        "count": 1,
+        "price": 260
       },
       {
         "id": "hearty_stew",
@@ -408,6 +423,10 @@
       {
         "itemId": "campfire",
         "price": 25
+      },
+      {
+        "itemId": "tent",
+        "price": 65
       },
       {
         "itemId": "torch",

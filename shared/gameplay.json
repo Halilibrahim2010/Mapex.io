@@ -50,6 +50,27 @@
         }
       },
       {
+        "id": "tent",
+        "inputs": [
+          {
+            "itemId": "wood",
+            "count": 4
+          },
+          {
+            "itemId": "hide",
+            "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 3
+          }
+        ],
+        "output": {
+          "itemId": "tent",
+          "count": 1
+        }
+      },
+      {
         "id": "stone_sword",
         "inputs": [
           {
@@ -905,6 +926,7 @@
         "lines": [
           "Gece canavarları uyanır; kamp ateşi ve meşale ışığında kal.",
           "Kamp ateşi yakınındaki oyuncuları iyileştirir; çilek ve yahni can verir.",
+          "Çadır kur: ölünce en yakın çadırının yanında yeniden doğarsın.",
           "Ölünce envanterinin yarısı yere düşer — dikkatli ol!"
         ]
       },
