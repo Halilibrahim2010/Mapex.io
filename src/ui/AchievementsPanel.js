@@ -8,6 +8,7 @@ const PANEL_W = 660;
 const PANEL_H = 560;
 const ROW_H = 62;
 const ROW_GAP = 8;
+const ROWS_PER_PAGE = 6;
 const PADDING = 22;
 
 export class AchievementsPanel {
@@ -16,6 +17,9 @@ export class AchievementsPanel {
     this.open = false;
     this.group = null;
     this.unlocked = new Set();
+    this.page = 0;
+    this.nav = null;
+    this._onWheel = null;
   }
 
   get isOpen() { return this.open; }
@@ -33,16 +37,51 @@ export class AchievementsPanel {
   show() {
     if (this.open) return;
     this.open = true;
+    this.page = 0;
     this._build();
+    // Fare tekerleği başarımları sayfa sayfa kaydırır.
+    this._onWheel = (pointer, gameObjects, deltaX, deltaY) => {
+      if (!this.open || !(Number(deltaY) !== 0)) return;
+      const cam = this.scene.cameras.main;
+      const cx = cam.width / 2;
+      const cy = cam.height / 2;
+      if (pointer && pointer.x !== undefined) {
+        if (pointer.x < cx - PANEL_W / 2 || pointer.x > cx + PANEL_W / 2
+          || pointer.y < cy - PANEL_H / 2 || pointer.y > cy + PANEL_H / 2) return;
+      }
+      this.setPage(this.page + (deltaY > 0 ? 1 : -1));
+    };
+    if (this.scene.input && typeof this.scene.input.on === 'function') {
+      this.scene.input.on('wheel', this._onWheel);
+    }
   }
 
   close() {
     if (!this.open) return;
     this.open = false;
+    if (this._onWheel && this.scene.input && typeof this.scene.input.off === 'function') {
+      this.scene.input.off('wheel', this._onWheel);
+    }
+    this._onWheel = null;
+    this.nav = null;
     if (this.group) {
       this.group.destroy(true);
       this.group = null;
     }
+  }
+
+  _pageCount() {
+    const defs = getAchievementsDefs();
+    return Math.max(1, Math.ceil(defs.length / ROWS_PER_PAGE));
+  }
+
+  setPage(page) {
+    if (!this.open) return;
+    const pages = this._pageCount();
+    const next = Math.max(0, Math.min(pages - 1, Math.floor(Number(page) || 0)));
+    if (next === this.page) return;
+    this.page = next;
+    this._rebuild();
   }
 
   _rebuild() {
@@ -72,8 +111,8 @@ export class AchievementsPanel {
       fontFamily: 'Monocraft', fontSize: '24px', fontStyle: 'bold', color: '#f0dcff',
       stroke: '#000000', strokeThickness: 3
     }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
-    group.add(scene.add.text(cw / 2, ch / 2 + PANEL_H / 2 - 20, 'K veya ESC ile kapat', {
-      fontFamily: 'Monocraft', fontSize: '13px', color: '#b9a8c9'
+    group.add(scene.add.text(cw / 2, ch / 2 + PANEL_H / 2 - 18, 'K veya ESC ile kapat • Tekerlek: sayfa', {
+      fontFamily: 'Monocraft', fontSize: '12px', color: '#b9a8c9'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
 
     const left = cw / 2 - PANEL_W / 2 + PADDING;
@@ -85,10 +124,15 @@ export class AchievementsPanel {
       group.add(scene.add.text(cw / 2, ch / 2, 'Başarım tanımı yok.', {
         fontFamily: 'Monocraft', fontSize: '16px', color: '#c1c19d'
       }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
+      this.nav = null;
       return;
     }
 
-    for (const def of defs) {
+    const pages = Math.max(1, Math.ceil(defs.length / ROWS_PER_PAGE));
+    this.page = Math.max(0, Math.min(pages - 1, this.page));
+    const pageDefs = defs.slice(this.page * ROWS_PER_PAGE, (this.page + 1) * ROWS_PER_PAGE);
+
+    for (const def of pageDefs) {
       if (y + ROW_H > maxY) break;
       const unlocked = this.unlocked.has(def.id);
       const fill = unlocked ? 0x2a1740 : 0x141019;
@@ -114,5 +158,35 @@ export class AchievementsPanel {
       }).setOrigin(1, 0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0));
       y += ROW_H + ROW_GAP;
     }
+
+    // Sayfalama okları: 6 satır/sayfa; tüm başarımlar gezilebilir.
+    const navY = ch / 2 + PANEL_H / 2 - 54;
+    const prev = scene.add.rectangle(cw / 2 - 78, navY, 34, 26, 0x2a1c3a)
+      .setDepth(UI_DEPTH + 3).setScrollFactor(0).setInteractive();
+    const prevTxt = scene.add.text(cw / 2 - 78, navY, '‹', {
+      fontFamily: 'Monocraft', fontSize: '19px', fontStyle: 'bold', color: '#f0dcff'
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0);
+    const pageTxt = scene.add.text(cw / 2, navY, `${this.page + 1} / ${pages}`, {
+      fontFamily: 'Monocraft', fontSize: '13px', color: '#c9b6dd'
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0);
+    const next = scene.add.rectangle(cw / 2 + 78, navY, 34, 26, 0x2a1c3a)
+      .setDepth(UI_DEPTH + 3).setScrollFactor(0).setInteractive();
+    const nextTxt = scene.add.text(cw / 2 + 78, navY, '›', {
+      fontFamily: 'Monocraft', fontSize: '19px', fontStyle: 'bold', color: '#f0dcff'
+    }).setOrigin(0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0);
+    const canPrev = this.page > 0;
+    const canNext = this.page < pages - 1;
+    prevTxt.setColor(canPrev ? '#f0dcff' : '#5f5470');
+    nextTxt.setColor(canNext ? '#f0dcff' : '#5f5470');
+    prev.setAlpha(canPrev ? 1 : 0.45);
+    next.setAlpha(canNext ? 1 : 0.45);
+    prev.on('pointerup', () => this.setPage(this.page - 1));
+    next.on('pointerup', () => this.setPage(this.page + 1));
+    group.add(prev);
+    group.add(prevTxt);
+    group.add(pageTxt);
+    group.add(next);
+    group.add(nextTxt);
+    this.nav = { prev, prevTxt, next, nextTxt, pageTxt };
   }
 }

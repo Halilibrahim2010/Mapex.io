@@ -48,6 +48,7 @@ const UNIT_TESTS = [
   'minimap.test.mjs',
   'frost.test.mjs',
   'shop-paging.test.mjs',
+  'achievements-paging.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];
