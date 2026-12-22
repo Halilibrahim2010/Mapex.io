@@ -52,6 +52,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.hitFlashDurationMs = Number(effects.hitFlashDurationMs) || 120;
     this.hitFlashUntil = 0;
     this.flashing = false;
+    this.slowed = Boolean(config.slowed);
+    this._tintKey = null;
 
     const barCfg = renderCfg.healthBar || {};
     this.healthBarCfg = barCfg;
@@ -114,6 +116,11 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     }
     this.targetId = data.targetId || null;
     this.targetName = data.targetName || null;
+    if (data.slowed !== undefined) {
+      this.slowed = Boolean(data.slowed);
+    } else if (data.slowUntil !== undefined) {
+      this.slowed = Number(data.slowUntil) > Date.now();
+    }
   }
 
   interpolate(deltaMs = 16.7) {
@@ -134,15 +141,15 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.x += (targetX - this.x) * alpha;
     this.y += (targetY - this.y) * alpha;
 
-    // Vuruş flaşı.
-    if (now < this.hitFlashUntil) {
-      if (!this.flashing) {
-        this.setTint(this.hitFlashColor);
-        this.flashing = true;
-      }
-    } else if (this.flashing) {
-      this.clearTint();
-      this.flashing = false;
+    // Vuruş flaşı; yavaşlatılmış düşman buz mavisi tonla işaretlenir.
+    let tintKey = null;
+    if (now < this.hitFlashUntil) tintKey = this.hitFlashColor;
+    else if (this.slowed) tintKey = 0x9fe4ff;
+    if (tintKey !== this._tintKey) {
+      if (tintKey === null) this.clearTint();
+      else this.setTint(tintKey);
+      this._tintKey = tintKey;
+      this.flashing = tintKey !== null;
     }
 
     const targetAnim = `${this.charKey}_${this.animName || "idle"}`;

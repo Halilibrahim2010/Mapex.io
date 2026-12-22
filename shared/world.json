@@ -617,7 +617,11 @@
         "damageBonus": 18,
         "rangeBonus": 12,
         "cooldownMs": 360,
-        "energyCost": 9
+        "energyCost": 9,
+        "slow": {
+          "multiplier": 0.55,
+          "durationMs": 1800
+        }
       },
       "maxStack": 1,
       "durability": {

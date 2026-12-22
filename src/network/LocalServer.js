@@ -986,7 +986,10 @@ export class LocalServer {
         }
       }
       if (!chasing) continue;
-      const speed = Number(def.stats && def.stats.speed) || 70;
+      const slowActive = Number(enemy.slowUntil) > Date.now();
+      const slowMul = slowActive ? Number(enemy.slowMultiplier) : 1;
+      const slowFactor = Number.isFinite(slowMul) && slowMul > 0 && slowMul < 1 ? slowMul : 1;
+      const speed = (Number(def.stats && def.stats.speed) || 70) * slowFactor;
       const attackCfg = def.attack || {};
       const ranged = attackCfg.type === 'ranged';
       const attackRange = Number(attackCfg.range) || 60;
@@ -2675,6 +2678,16 @@ export class LocalServer {
     if (distance > profile.range) return;
     this._lastAttackAt = now;
     enemy.health = Math.max(0, (Number(enemy.health) || 0) - damage);
+    // Buz Hançeri gibi yavaşlatan silahlar: sunucu EnemySystem ile aynı kural.
+    if (enemy.health > 0 && heldDef && heldDef.weapon && usable && heldDef.weapon.slow) {
+      const slowMul = Number(heldDef.weapon.slow.multiplier);
+      const slowMs = Number(heldDef.weapon.slow.durationMs);
+      if (slowMul > 0 && slowMul < 1 && slowMs > 0) {
+        const active = Number(enemy.slowUntil) > now;
+        enemy.slowUntil = Math.max(active ? Number(enemy.slowUntil) : now, now + slowMs);
+        enemy.slowMultiplier = active ? Math.min(Number(enemy.slowMultiplier) || 1, slowMul) : slowMul;
+      }
+    }
     if (heldDef && heldDef.weapon && usable) {
       this._wearTool(player.heldItemId, 1);
       this._fire('inventoryState', this._snapshot());

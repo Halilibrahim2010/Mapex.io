@@ -1403,6 +1403,11 @@ class EnemySystem {
             : Number(attackCfg.moveSpeedFactorDuringAttack);
         speedFactor *= Number.isFinite(factor) ? factor : 0;
       }
+      // Buz Hançeri gibi yavaşlatan silah vuruşları düşmanın hızını kısar.
+      if (Number(enemy.slowUntil) > now) {
+        const slowMul = Number(enemy.slowMultiplier);
+        if (Number.isFinite(slowMul) && slowMul > 0 && slowMul < 1) speedFactor *= slowMul;
+      }
 
       const prevX = enemy.x;
       const prevY = enemy.y;
@@ -2019,6 +2024,10 @@ class EnemySystem {
     player.lastAttackAt = now;
     enemy.health -= damage;
     enemy.fitness = (enemy.fitness || 0) + 0.05;
+    // Buz Hançeri gibi özel etkili silahlar vuruşta hedefi yavaşlatır.
+    if (enemy.health > 0 && usableWeapon && usableWeapon.weapon && usableWeapon.weapon.slow) {
+      Rules.applySlowEffect(usableWeapon.weapon.slow, now, enemy);
+    }
     if (enemy.health <= 0) {
       this.killEnemy(io, enemy, socketId, { weaponId: player.heldItem || null });
     }
@@ -2042,7 +2051,8 @@ class EnemySystem {
       leaving: Boolean(enemy.leaving),
       aiState: enemy.aiState || 'IDLE',
       targetId: enemy.targetId || null,
-      targetName: enemy.targetName || null
+      targetName: enemy.targetName || null,
+      slowed: Boolean(enemy.slowUntil && Number(enemy.slowUntil) > Date.now())
     }));
   }
 

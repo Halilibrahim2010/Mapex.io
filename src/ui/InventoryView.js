@@ -132,6 +132,10 @@ export class InventoryView {
         if (def.weapon.energyCost !== undefined && Number(def.weapon.energyCost) >= 0) {
           parts.push(`${Number(def.weapon.energyCost)} enerji`);
         }
+        if (def.weapon.slow && Number(def.weapon.slow.durationMs) > 0) {
+          const sec = (Number(def.weapon.slow.durationMs) / 1000).toFixed(1);
+          parts.push(`vuruşta ${sec} sn yavaşlatır (x${Number(def.weapon.slow.multiplier || 1).toFixed(2)})`);
+        }
       }
     }
     if (def.ammo) parts.push('yay mühimmatı');

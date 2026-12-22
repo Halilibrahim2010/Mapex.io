@@ -41937,6 +41937,10 @@ var require_EnemySystem = __commonJS({
             const factor = attackCfg.moveSpeedFactorDuringAttack === void 0 ? 0 : Number(attackCfg.moveSpeedFactorDuringAttack);
             speedFactor *= Number.isFinite(factor) ? factor : 0;
           }
+          if (Number(enemy.slowUntil) > now) {
+            const slowMul = Number(enemy.slowMultiplier);
+            if (Number.isFinite(slowMul) && slowMul > 0 && slowMul < 1) speedFactor *= slowMul;
+          }
           const prevX = enemy.x;
           const prevY = enemy.y;
           enemy.vx = enemy.steerX * enemy.speed * speedFactor;
@@ -42476,6 +42480,9 @@ var require_EnemySystem = __commonJS({
         player.lastAttackAt = now;
         enemy.health -= damage;
         enemy.fitness = (enemy.fitness || 0) + 0.05;
+        if (enemy.health > 0 && usableWeapon && usableWeapon.weapon && usableWeapon.weapon.slow) {
+          Rules.applySlowEffect(usableWeapon.weapon.slow, now, enemy);
+        }
         if (enemy.health <= 0) {
           this.killEnemy(io2, enemy, socketId, { weaponId: player.heldItem || null });
         }
@@ -42498,7 +42505,8 @@ var require_EnemySystem = __commonJS({
           leaving: Boolean(enemy.leaving),
           aiState: enemy.aiState || "IDLE",
           targetId: enemy.targetId || null,
-          targetName: enemy.targetName || null
+          targetName: enemy.targetName || null,
+          slowed: Boolean(enemy.slowUntil && Number(enemy.slowUntil) > Date.now())
         }));
       }
       serializeProjectiles() {

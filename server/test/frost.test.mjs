@@ -146,6 +146,118 @@ const Rules = require('../../shared/worldRules.js');
     profile && profile.damage === 43 && profile.range === 107
       && profile.cooldownMs === 360 && profile.energyCost === 9,
     profile);
+  const daggerDef = GameData.def('frost_dagger');
+  check('Buz Hançeri vuruşta yavaşlatma etkisi taşır',
+    Boolean(daggerDef.weapon.slow
+      && daggerDef.weapon.slow.multiplier === 0.55
+      && daggerDef.weapon.slow.durationMs === 1800),
+    daggerDef.weapon);
+}
+
+// --- 2b. Buz Hançeri melee yavaşlatması (sunucu + çevrimdışı) ---------------
+{
+  const system = new EnemySystem();
+  const makePlayer = (heldItem) => ({
+    id: 'p1', x: 0, y: 0, health: 100, maxHealth: 100, energy: 100, maxEnergy: 100,
+    heldItem, heldBroken: false, lastAttackAt: 0, lastEnergyUseAt: 0
+  });
+  const makeEnemy = (id) => ({
+    id, name: 'Mor Canavar', x: 40, y: 0, health: 500, maxHealth: 500,
+    speed: 64, config: { stats: { speed: 64 } }, stats: { speed: 64 },
+    fitness: 0, attackUntil: 0, seed: 0.3, slm: undefined
+  });
+  const daggerEnemy = makeEnemy('e1');
+  system.enemies.set('e1', daggerEnemy);
+  const daggerPlayer = makePlayer('frost_dagger');
+  const before = Date.now();
+  const hit = system.handlePlayerAttack(
+    { emit() {} },
+    { get: (id) => (id === 'p1' ? daggerPlayer : null) },
+    'p1',
+    { enemyId: 'e1' }
+  );
+  check('Buz Hançeri sunucuda düşmana hasar verir',
+    hit === true && daggerEnemy.health === 500 - 43, daggerEnemy.health);
+  check('Buz Hançeri vuruşu düşmanı yavaşlatır',
+    daggerEnemy.slowMultiplier === 0.55
+      && daggerEnemy.slowUntil >= before + 1800,
+    { mult: daggerEnemy.slowMultiplier, until: daggerEnemy.slowUntil, before });
+  const serializedEnemy = system.serializeEnemies().find((entry) => entry.id === 'e1');
+  check('yavaşlatılmış düşman istemciye slowed işaretiyle bildirilir',
+    Boolean(serializedEnemy && serializedEnemy.slowed === true), serializedEnemy);
+
+  const swordEnemy = makeEnemy('e2');
+  system.enemies.set('e2', swordEnemy);
+  const swordPlayer = makePlayer('stone_sword');
+  system.handlePlayerAttack(
+    { emit() {} },
+    { get: (id) => (id === 'p1' ? swordPlayer : null) },
+    'p1',
+    { enemyId: 'e2' }
+  );
+  check('yavaşlatması olmayan silah düşmanı yavaşlatmaz',
+    swordEnemy.slowUntil === undefined && swordEnemy.slowMultiplier === undefined,
+    { until: swordEnemy.slowUntil, mult: swordEnemy.slowMultiplier });
+
+  // Çevrimdışı (LocalServer): aynı silah etkisi ve hız düşüşü.
+  const fired = [];
+  const makeLocal = (slowed) => {
+    const scene = {
+      playerName: 'Test',
+      player: {
+        x: 0, y: 0, health: 100, maxHealth: 100, energy: 100, maxEnergy: 100,
+        heldItemId: 'frost_dagger',
+        setHealth(v, m) { this.health = Math.max(0, Math.min(m || 100, v)); }
+      },
+      terrain: { isWaterAt: () => false, biomeAt: () => 'plains' },
+      session: {
+        xp: 0, gold: 0,
+        addXp(amount) { this.xp += amount; return { ok: true, level: 1, xp: this.xp }; },
+        addGold(amount) { this.gold += amount; return { ok: true }; },
+        snapshot() { return { gold: this.gold, xp: this.xp, level: 1 }; }
+      },
+      onLocalHealthChanged() {}
+    };
+    const local = new LocalServer(scene);
+    local._fire = (event, payload) => fired.push({ event, payload });
+    local.inventory[0] = { itemId: 'frost_dagger', count: 1, durability: 120 };
+    local._lastAttackAt = 0;
+    return local;
+  };
+  const local = makeLocal(false);
+  local.localEnemies = [{ id: 'e1', name: 'Mor Canavar', x: 40, y: 0, health: 500, maxHealth: 500 }];
+  local._playerAttack({ enemyId: 'e1' });
+  const slowedEnemy = local.localEnemies[0];
+  check('çevrimdışı Buz Hançeri düşmana hasar verir ve yavaşlatır',
+    slowedEnemy.health === 500 - 43 && slowedEnemy.slowMultiplier === 0.55
+      && slowedEnemy.slowUntil > Date.now(),
+    slowedEnemy);
+  const lastUpdate = fired.filter((entry) => entry.event === 'enemiesUpdate').pop();
+  check('çevrimdışı düşman güncellemesi yavaşlatma alanlarını taşır',
+    Boolean(lastUpdate && lastUpdate.payload.enemies[0]
+      && lastUpdate.payload.enemies[0].slowMultiplier === 0.55));
+
+  // Yavaşlatılmış düşman aynı sürede daha az yol alır.
+  const runMove = (slow) => {
+    const l = makeLocal(slow);
+    l.scene.player.x = 400;
+    l.scene.player.y = 0;
+    l.scene.player.heldItemId = null;
+    const enemy = { id: 'e1', name: 'Mor Canavar', x: 0, y: 0, health: 130, maxHealth: 130 };
+    if (slow) {
+      enemy.slowUntil = Date.now() + 5000;
+      enemy.slowMultiplier = 0.55;
+    }
+    l.localEnemies = [enemy];
+    l._updateLocalEnemies(100);
+    return l.localEnemies[0].x;
+  };
+  const normalX = runMove(false);
+  const slowedX = runMove(true);
+  check('yavaşlatılmış düşman daha yavaş hareket eder',
+    normalX > slowedX && slowedX > 0
+      && Math.abs(slowedX / normalX - 0.55) < 0.08,
+    { normalX, slowedX });
 }
 
 // --- 3. Paylaşılan yavaşlatma kuralı ----------------------------------------
