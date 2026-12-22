@@ -49,6 +49,7 @@ const UNIT_TESTS = [
   'frost.test.mjs',
   'shop-paging.test.mjs',
   'achievements-paging.test.mjs',
+  'help-paging.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];
