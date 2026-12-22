@@ -196,7 +196,7 @@ export class ShopPanel {
     this.listObjects = [];
   }
 
-  _card(x, y, def, title, subtitle, buttonLabel, buttonColor, onPress) {
+  _card(x, y, def, title, subtitle, buttonLabel, buttonColor, onPress, options = {}) {
     const scene = this.scene;
     const group = this.group;
     const add = (obj) => {
@@ -221,19 +221,49 @@ export class ShopPanel {
       fontFamily: 'Monocraft', fontSize: '16px', fontStyle: 'bold', color: '#f0f0f0'
     }).setOrigin(0, 0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
     add(scene.add.text(x - CARD_W / 2 + 54, y + 11, subtitle, {
-      fontFamily: 'Monocraft', fontSize: '14px', color: '#ffd166'
+      fontFamily: 'Monocraft', fontSize: '14px', color: options.disabled ? '#c58b6a' : '#ffd166'
     }).setOrigin(0, 0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
 
-    const buyBtn = add(scene.add.rectangle(x + CARD_W / 2 - 44, y, 66, 34, buttonColor)
+    // İkincil düğme (ör. "Tümü" satışı) varsa ana düğme biraz sola kayar.
+    const mainX = x + CARD_W / 2 - (options.extraLabel ? 44 : 44);
+    if (options.extraLabel) {
+      const ex = x + CARD_W / 2 - 112;
+      const extraBtn = add(scene.add.rectangle(ex, y, 58, 32, 0x6b5320)
+        .setDepth(UI_DEPTH + 3).setScrollFactor(0).setInteractive());
+      const extraTxt = add(scene.add.text(ex, y, options.extraLabel, {
+        fontFamily: 'Monocraft', fontSize: '12px', fontStyle: 'bold', color: '#ffe9a8'
+      }).setOrigin(0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0));
+      extraBtn.on('pointerover', () => extraBtn.setFillStyle(0x8a6a2b));
+      extraBtn.on('pointerout', () => extraBtn.setFillStyle(0x6b5320));
+      extraBtn.on('pointerup', () => { if (typeof options.onExtra === 'function') options.onExtra(); });
+      attachPressFeedback(scene, extraBtn, { partners: [extraTxt] });
+    }
+
+    const buyBtn = add(scene.add.rectangle(mainX, y, 66, 34, buttonColor)
       .setDepth(UI_DEPTH + 3).setScrollFactor(0).setInteractive());
-    const buyTxt = add(scene.add.text(x + CARD_W / 2 - 44, y, buttonLabel, {
+    const buyTxt = add(scene.add.text(mainX, y, buttonLabel, {
       fontFamily: 'Monocraft', fontSize: '16px', fontStyle: 'bold', color: '#ffffff'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0));
-    buyBtn.on('pointerover', () => buyBtn.setFillStyle(0x536f35));
-    buyBtn.on('pointerout', () => buyBtn.setFillStyle(buttonColor));
-    buyBtn.on('pointerup', onPress);
-    attachPressFeedback(scene, buyBtn, { partners: [buyTxt] });
+    if (options.disabled) {
+      buyTxt.setColor('#9a9a9a');
+      buyBtn.on('pointerup', () => {
+        if (typeof options.onDisabled === 'function') options.onDisabled();
+      });
+    } else {
+      buyBtn.on('pointerover', () => buyBtn.setFillStyle(0x536f35));
+      buyBtn.on('pointerout', () => buyBtn.setFillStyle(buttonColor));
+      buyBtn.on('pointerup', onPress);
+      attachPressFeedback(scene, buyBtn, { partners: [buyTxt] });
+    }
     return card;
+  }
+
+  _gold() {
+    const session = this.scene.session;
+    const economy = session
+      ? (session.economy || (typeof session.snapshot === 'function' ? session.snapshot() : {}) || {})
+      : {};
+    return Number(economy.gold || 0);
   }
 
   _renderList() {
@@ -253,6 +283,7 @@ export class ShopPanel {
     const perPage = ROWS * 2;
     if (this.mode === 'buy') {
       const entries = getShopDefs();
+      const gold = this._gold();
       const totalPages = Math.max(1, Math.ceil(entries.length / perPage));
       this.page = Math.max(0, Math.min(totalPages - 1, this.page));
       this._updateNav(totalPages);
@@ -263,12 +294,18 @@ export class ShopPanel {
         const y = startY + row * ROW_STEP;
         const def = getObjectDef(entry.itemId) || {};
         const count = Math.max(1, Math.floor(Number(entry.count) || 1));
+        const price = Number(entry.price) || 0;
         const label = `${def.name || entry.itemId}${count > 1 ? ' x' + count : ''}`;
-        this._card(x, y, def, label, `${Number(entry.price) || 0} altın`, 'Al', 0x435d2d, () => {
-          if (!this.isOpen || !this.scene.network || !this.scene.network.sendShopBuy) return;
-          this.setMessage('Satın alınıyor...', '#9fbf9f');
-          this.scene.network.sendShopBuy(entry.id);
-        });
+        const poor = price > gold;
+        this._card(x, y, def, label, poor ? `${price} altın (yetersiz)` : `${price} altın`,
+          'Al', poor ? 0x3a3d42 : 0x435d2d, () => {
+            if (!this.isOpen || !this.scene.network || !this.scene.network.sendShopBuy) return;
+            this.setMessage('Satın alınıyor...', '#9fbf9f');
+            this.scene.network.sendShopBuy(entry.id);
+          }, poor ? {
+            disabled: true,
+            onDisabled: () => this.setMessage('Yetersiz altın.', '#ff8a8a')
+          } : {});
       });
       return;
     }
@@ -303,21 +340,26 @@ export class ShopPanel {
       const y = startY + row * ROW_STEP;
       const def = getObjectDef(entry.itemId) || {};
       const label = `${def.name || entry.itemId} x${entry.owned}`;
+      const options = entry.owned > 1 ? {
+        extraLabel: 'Tümü',
+        onExtra: () => {
+          if (!this.isOpen || !this.scene.network || !this.scene.network.sendShopSell) return;
+          const total = Math.min(99, Number(entry.owned) || 1);
+          this.setMessage(`Satılıyor (x${total})...`, '#9fbf9f');
+          this.scene.network.sendShopSell(entry.itemId, total);
+        }
+      } : {};
       this._card(x, y, def, label, `+${entry.price} altın`, 'Sat', 0x5a3d2c, () => {
         if (!this.isOpen || !this.scene.network || !this.scene.network.sendShopSell) return;
         this.setMessage('Satılıyor...', '#9fbf9f');
         this.scene.network.sendShopSell(entry.itemId, 1);
-      });
+      }, options);
     });
   }
 
   refresh() {
     if (!this.isOpen || !this.goldText) return;
-    const session = this.scene.session;
-    const economy = session
-      ? (session.economy || (typeof session.snapshot === 'function' ? session.snapshot() : {}) || {})
-      : {};
-    this.goldText.setText(`Altın: ${Number(economy.gold || 0)}`);
+    this.goldText.setText(`Altın: ${this._gold()}`);
   }
 
   // Envanter değişince (satış/alış sonrası) satış listesi tazelenir.
@@ -353,7 +395,8 @@ export class ShopPanel {
           || (typeof this.scene.session.snapshot === 'function' ? this.scene.session.snapshot() : {});
         this.scene.applySessionState({ economy });
       }
-      if (this.mode === 'sell') this._renderList();
+      // Satış sonrası liste kısalır; alış sonrası altın azalır (yetersiz düğmeler).
+      this._renderList();
     } else {
       this.setMessage(data.error || 'İşlem yapılamadı.', '#ff8a8a');
     }

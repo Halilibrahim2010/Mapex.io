@@ -43,7 +43,7 @@ function makeDisplay(x, y, w = 0, h = 0, text = '') {
     setScrollFactor() { return this; },
     setStrokeStyle() { return this; },
     setInteractive() { return this; },
-    setFillStyle() { return this; },
+    setFillStyle(color) { this.fill = color; return this; },
     setPosition(px, py) { this.x = px; this.y = py; return this; },
     setVisible(v) { this.visible = v; return this; },
     setText(t) { this.text = String(t); return this; },
@@ -98,7 +98,11 @@ function makeScene(width = 1280, height = 720) {
           destroy() { this.destroyed = true; for (const c of this.children) c.destroyed = true; }
         };
       },
-      rectangle(x, y, w, h) { return makeDisplay(x, y, w, h); },
+      rectangle(x, y, w, h, color) {
+        const obj = makeDisplay(x, y, w, h);
+        obj.fill = color;
+        return obj;
+      },
       text(x, y, value) { return makeDisplay(x, y, 10, 20, value); },
       image(x, y) { return makeDisplay(x, y, 16, 16); }
     },
@@ -217,6 +221,58 @@ function cardTitles(panel) {
   check('satış sonrası liste kısalınca sayfa sınırı düzeltilir',
     panel.page <= 0 && panel.nav.pageTxt.text === '1 / 1',
     { page: panel.page, text: panel.nav.pageTxt.text });
+  panel.close();
+}
+
+// --- 3. Yetersiz altın düğmesi ve "Tümü" satışı -----------------------------
+{
+  const scene = makeScene();
+  scene.session.economy.gold = 0;
+  scene.network.sell = [];
+  const panel = new ShopPanel(scene);
+  panel.show();
+  const buyButtons = panel.listObjects.filter((obj) => obj && obj.w === 66
+    && obj._handlers && obj._handlers.pointerup);
+  const firstBtn = buyButtons[0];
+  check('altın yetmezse Al düğmesi soluk ve tıklanamaz görünür',
+    firstBtn && firstBtn.fill === 0x3a3d42, firstBtn && firstBtn.fill);
+  firstBtn.emit('pointerup');
+  check('yetersiz altında istek gönderilmez ve Türkçe uyarı çıkar',
+    scene.network.buy.length === 0 && panel.messageText.text.includes('Yetersiz altın'),
+    { buy: scene.network.buy, msg: panel.messageText.text });
+
+  // Altın gelince (satın alma sonrası oturum güncellenir) düğmeler yeniden açılır.
+  scene.session.economy.gold = 500;
+  panel.setMode('sell');
+  panel.setMode('buy');
+  const enabledButtons = panel.listObjects.filter((obj) => obj && obj.w === 66
+    && obj._handlers && obj._handlers.pointerup);
+  check('altın yeterliyken Al düğmeleri yeniden aktifleşir',
+    enabledButtons[0] && enabledButtons[0].fill !== 0x3a3d42
+      && enabledButtons[0]._handlers.pointerover && enabledButtons[0]._handlers.pointerover.length > 0,
+    enabledButtons[0] && enabledButtons[0].fill);
+
+  // Satış: 3 adet odun için "Tümü" düğmesi 3 adet satış isteği gönderir.
+  scene.inventory.slots.fill(null);
+  scene.inventory.slots[0] = { itemId: 'wood', count: 3 };
+  panel.setMode('sell');
+  const sellButtons = panel.listObjects.filter((obj) => obj && obj.w === 66
+    && obj._handlers && obj._handlers.pointerup);
+  const extraButtons = panel.listObjects.filter((obj) => obj && obj.w === 58
+    && obj._handlers && obj._handlers.pointerup);
+  check('birden fazla eşyada Tümü satış düğmesi görünür',
+    sellButtons.length === 1 && extraButtons.length === 1,
+    { sell: sellButtons.length, extra: extraButtons.length });
+  extraButtons[0].emit('pointerup');
+  check('Tümü düğmesi tüm yığını satışa gönderir',
+    scene.network.sell.some(([id, count]) => id === 'wood' && count === 3),
+    scene.network.sell);
+  const sellOne = panel.listObjects.filter((obj) => obj && obj.w === 66
+    && obj._handlers && obj._handlers.pointerup)[0];
+  sellOne.emit('pointerup');
+  check('Sat düğmesi tek adet satış isteği gönderir',
+    scene.network.sell.some(([id, count]) => id === 'wood' && count === 1),
+    scene.network.sell);
   panel.close();
 }
 
