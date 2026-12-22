@@ -13,7 +13,7 @@ import {
   dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt,
   steerDirection, chooseFleeTarget, pickWanderTarget, findWaterEdge,
   chooseDetour, spawnAllowed, meleeAttackProfile,
-  craftingStationNearby,
+  craftingStationNearby, achievementProgress,
   isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt
 } from '../core/SharedRules.js';
 import {
@@ -200,6 +200,9 @@ export class LocalServer {
         break;
       case 'shopSell':
         this._shopSell(data);
+        break;
+      case 'achievementsProgress':
+        this._fire('achievementProgress', { entries: this._achievementProgress() });
         break;
       case 'sortInventory':
         this._sortInventory();
@@ -2054,6 +2057,30 @@ export class LocalServer {
     }
     const economy = session.economy || (session._economy || null);
     if (economy) economy.gold = Number(economy.gold || 0) + gold;
+  }
+
+  // Sunucudaki AchievementSystem.progressOf ile aynı çıktıyı üretir.
+  _achievementProgress() {
+    const state = {
+      unlocked: this.achievements,
+      trees: this.treesChopped,
+      killsByName: this.killsByName,
+      killsByWeapon: this.killsByWeapon,
+      animalKillsByName: this.animalKillsByName,
+      crafts: this.craftsMade,
+      craftedItems: this.craftedItems,
+      days: this.surviveDays,
+      bloodMoonKills: this.bloodMoonKills,
+      maxDistance: this.maxDistance,
+      pack: this.pack
+    };
+    const context = { enemyNames: Object.keys(getEnemyDefs() || {}) };
+    const entries = [];
+    for (const def of getAchievementsDefs()) {
+      const entry = achievementProgress(def, state, context);
+      if (entry) entries.push(entry);
+    }
+    return entries;
   }
 
   _unlockAchievement(def) {

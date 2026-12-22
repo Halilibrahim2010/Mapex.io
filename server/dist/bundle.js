@@ -39614,6 +39614,62 @@ var require_worldRules = __commonJS({
         }
         return { multiplier: nextMult, durationMs: nextUntil - t };
       }
+      function achievementProgress(def, state, context) {
+        if (!def || !state) return null;
+        const s = state;
+        const ctx = context || {};
+        const num = (value) => Math.max(0, Number(value) || 0);
+        const unlocked = s.unlocked && typeof s.unlocked.has === "function" && s.unlocked.has(def.id);
+        const make = (current, target) => {
+          const goal = Math.max(1, num(target) || 1);
+          const value = unlocked ? goal : Math.max(0, Math.min(goal, num(current)));
+          return { id: def.id, current: value, target: goal, done: Boolean(unlocked) };
+        };
+        const kills = s.killsByName || {};
+        const animalKills = s.animalKillsByName || {};
+        switch (def.trigger) {
+          case "chop":
+            return make(s.trees !== void 0 ? s.trees : s.treesChopped, def.count || 1);
+          case "kill_enemy":
+            return make(Object.values(kills).reduce((sum, n) => sum + num(n), 0), def.count || 1);
+          case "kill_each_enemy": {
+            const names = Array.isArray(ctx.enemyNames) ? ctx.enemyNames : [];
+            if (!names.length) return null;
+            const perType = Math.max(1, num(def.countPerType) || 3);
+            let lowest = Infinity;
+            for (const name of names) lowest = Math.min(lowest, num(kills[name]));
+            return make(Number.isFinite(lowest) ? lowest : 0, perType);
+          }
+          case "kill_pack": {
+            const pack = s.pack;
+            if (!pack || def.enemy && pack.enemy !== def.enemy) return null;
+            return make(pack.count, pack.target || 1);
+          }
+          case "kill_enemy_with_weapon": {
+            const byWeapon = s.killsByWeapon || {};
+            const key = `${def.weapon || ""}|${def.enemy || "*"}`;
+            return make(byWeapon[key], def.count || 1);
+          }
+          case "kill_animal":
+            return make(Object.values(animalKills).reduce((sum, n) => sum + num(n), 0), def.count || 1);
+          case "kill_animal_type":
+            return make(animalKills[def.animal], def.count || 1);
+          case "craft":
+            return make(s.crafts !== void 0 ? s.crafts : s.craftsMade, def.count || 1);
+          case "craft_item": {
+            const crafted = s.craftedItems || {};
+            return make(crafted[def.itemId], def.count || 1);
+          }
+          case "survive_days":
+            return make(s.days !== void 0 ? s.days : s.surviveDays, def.days || 5);
+          case "kill_blood_moon":
+            return make(s.bloodMoonKills, def.count || 1);
+          case "explore_distance":
+            return make(s.maxDistance, def.distance || 2400);
+          default:
+            return null;
+        }
+      }
       function ruinAt(chunkSize, tileSize, ruinCfg, chunkX, chunkY) {
         const cfg = ruinCfg || {};
         if (!(Number(cfg.chance) > 0)) return null;
@@ -40129,6 +40185,7 @@ var require_worldRules = __commonJS({
         nearbyPlaceable,
         craftingStationNearby,
         applySlowEffect,
+        achievementProgress,
         ruinAt,
         resolveVariant,
         resolveFootprint,
@@ -45715,6 +45772,7 @@ var require_AchievementSystem = __commonJS({
   "game/AchievementSystem.js"(exports2, module2) {
     var GameData2 = require_GameData();
     var { isBloodMoonAt } = require_timeRules();
+    var { achievementProgress } = require_worldRules();
     var DAY_LENGTH_MS = 15 * 60 * 1e3;
     function currentDay(clock2) {
       const now = clock2 && typeof clock2.now === "function" ? clock2.now() : Date.now();
@@ -46004,6 +46062,19 @@ var require_AchievementSystem = __commonJS({
       unlockedOf(socketId) {
         const state = this._state(socketId);
         return state ? Array.from(state.unlocked) : [];
+      }
+      // İstemci başarımlar panelinde ilerleme çubukları için tüm sayaçların
+      // anlık özetini döndürür: [{ id, current, target, done }].
+      progressOf(socketId) {
+        const state = this._state(socketId);
+        if (!state) return [];
+        const context = { enemyNames: GameData2.enemyNames() };
+        const entries = [];
+        for (const def of this.defs) {
+          const entry = achievementProgress(def, state, context);
+          if (entry) entries.push(entry);
+        }
+        return entries;
       }
     };
     module2.exports = { AchievementSystem, currentDay };
@@ -47755,6 +47826,10 @@ var require_SocketHandlers = __commonJS({
           const player = players2.get(socket.id);
           if (!player) return;
           socket.emit("chatHistory", chat.historyFor(player));
+        });
+        socket.on("achievementsProgress", () => {
+          if (!sessionOf.get(socket.id)) return;
+          socket.emit("achievementProgress", { entries: achievements.progressOf(socket.id) });
         });
         socket.on("disconnect", () => {
           for (const key of Array.from(trades.requests.keys())) {

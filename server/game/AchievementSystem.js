@@ -3,6 +3,7 @@
 // altın ödenir + istemciye duyurulur.
 const GameData = require('./GameData');
 const { isBloodMoonAt } = require('../../shared/timeRules.js');
+const { achievementProgress } = require('../../shared/worldRules.js');
 
 const DAY_LENGTH_MS = 15 * 60 * 1000;
 
@@ -314,6 +315,20 @@ class AchievementSystem {
   unlockedOf(socketId) {
     const state = this._state(socketId);
     return state ? Array.from(state.unlocked) : [];
+  }
+
+  // İstemci başarımlar panelinde ilerleme çubukları için tüm sayaçların
+  // anlık özetini döndürür: [{ id, current, target, done }].
+  progressOf(socketId) {
+    const state = this._state(socketId);
+    if (!state) return [];
+    const context = { enemyNames: GameData.enemyNames() };
+    const entries = [];
+    for (const def of this.defs) {
+      const entry = achievementProgress(def, state, context);
+      if (entry) entries.push(entry);
+    }
+    return entries;
   }
 }
 

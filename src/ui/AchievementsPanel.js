@@ -17,6 +17,8 @@ export class AchievementsPanel {
     this.open = false;
     this.group = null;
     this.unlocked = new Set();
+    this.progress = new Map();
+    this._progressKey = '';
     this.page = 0;
     this.nav = null;
     this._onWheel = null;
@@ -26,6 +28,26 @@ export class AchievementsPanel {
 
   setUnlocked(ids) {
     this.unlocked = new Set(Array.isArray(ids) ? ids : []);
+    if (this.open) this._rebuild();
+  }
+
+  // Sunucudan/çevrimdışı motordan gelen ilerleme sayaçları:
+  // [{ id, current, target, done }]. Değişmediyse gereksiz yeniden çizim yok.
+  setProgress(entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    const next = new Map();
+    for (const entry of list) {
+      if (!entry || !entry.id) continue;
+      const target = Math.max(0, Number(entry.target) || 0);
+      const current = Math.max(0, Math.min(target || Infinity, Number(entry.current) || 0));
+      next.set(entry.id, { current, target, done: Boolean(entry.done) });
+    }
+    const key = Array.from(next.entries())
+      .map(([id, p]) => `${id}:${p.current}/${p.target}:${p.done ? 1 : 0}`)
+      .join('|');
+    if (key === this._progressKey) return;
+    this._progressKey = key;
+    this.progress = next;
     if (this.open) this._rebuild();
   }
 
@@ -139,6 +161,24 @@ export class AchievementsPanel {
       const stroke = unlocked ? 0xd8a8ff : 0x3d334a;
       group.add(scene.add.rectangle(left + rowW / 2, y + ROW_H / 2, rowW, ROW_H, fill, 0.96)
         .setDepth(UI_DEPTH + 3).setScrollFactor(0).setStrokeStyle(1, stroke, unlocked ? 0.95 : 0.6));
+      // Kilitli başarımlarda ilerleme: üst kenarda ince çubuk + sağ üstte x/y.
+      const prog = this.progress.get(def.id);
+      if (!unlocked && prog && prog.target > 0 && !prog.done) {
+        const ratio = Math.max(0, Math.min(1, prog.current / prog.target));
+        const barW = rowW - 16;
+        const barX = left + 8;
+        const barY = y + 3;
+        group.add(scene.add.rectangle(barX + barW / 2, barY, barW, 4, 0x2a2040, 0.95)
+          .setDepth(UI_DEPTH + 4).setScrollFactor(0));
+        if (ratio > 0) {
+          const fillW = Math.max(3, Math.round(barW * ratio));
+          group.add(scene.add.rectangle(barX + fillW / 2, barY, fillW, 4, 0xb88cff, 1)
+            .setDepth(UI_DEPTH + 4).setScrollFactor(0));
+        }
+        group.add(scene.add.text(left + rowW - 14, y + 10, `${prog.current} / ${prog.target}`, {
+          fontFamily: 'Monocraft', fontSize: '12px', fontStyle: 'bold', color: '#c9b0e8'
+        }).setOrigin(1, 0).setDepth(UI_DEPTH + 4).setScrollFactor(0));
+      }
       group.add(scene.add.text(left + 14, y + 14, unlocked ? '✓' : '•', {
         fontFamily: 'Monocraft', fontSize: '20px', fontStyle: 'bold',
         color: unlocked ? '#8dff9f' : '#6f6280'

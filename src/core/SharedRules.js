@@ -59,6 +59,7 @@ export const {
   nearbyPlaceable,
   craftingStationNearby,
   applySlowEffect,
+  achievementProgress,
   ruinAt,
   resolveVariant,
   resolveFootprint,

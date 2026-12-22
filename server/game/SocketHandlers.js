@@ -1680,6 +1680,12 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       socket.emit('chatHistory', chat.historyFor(player));
     });
 
+    // Başarımlar paneli açılınca istemci ilerleme sayaçlarını ister.
+    socket.on('achievementsProgress', () => {
+      if (!sessionOf.get(socket.id)) return;
+      socket.emit('achievementProgress', { entries: achievements.progressOf(socket.id) });
+    });
+
     socket.on('disconnect', () => {
       // Bekleyen takas isteği ve açık takas: rehin eşyalar sahibine döner.
       for (const key of Array.from(trades.requests.keys())) {

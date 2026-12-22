@@ -997,6 +997,22 @@ export class MainScene extends Phaser.Scene {
     this.achievementsPanel.setUnlocked(Array.from(this.unlockedAchievements));
     this.achievementsPanel.show();
     this.achievementsOpen = true;
+    this.requestAchievementProgress();
+  }
+
+  // Başarımlar paneli için sunucudan/çevrimdışı motordan ilerleme sayaçlarını ister.
+  requestAchievementProgress() {
+    if (this.network && typeof this.network.sendAchievementsProgress === 'function') {
+      this.network.sendAchievementsProgress();
+    }
+  }
+
+  // Sunucudan gelen ilerleme sayaçlarını panele iletir.
+  onAchievementProgress(data) {
+    this.achievementProgress = Array.isArray(data && data.entries) ? data.entries : [];
+    if (this.achievementsPanel) {
+      this.achievementsPanel.setProgress(this.achievementProgress);
+    }
   }
 
   // Yere konan sandığı açar (E): panel sunucudan gelen içerikle dolar.
@@ -1079,6 +1095,7 @@ export class MainScene extends Phaser.Scene {
     this.unlockedAchievements.add(data.id);
     if (this.achievementsPanel) {
       this.achievementsPanel.setUnlocked(Array.from(this.unlockedAchievements));
+      if (this.achievementsPanel.isOpen) this.requestAchievementProgress();
     }
     const defs = getEventsDefs() || {};
     const notice = defs.achievementNotice || {};

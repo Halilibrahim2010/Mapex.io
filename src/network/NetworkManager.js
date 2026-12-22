@@ -134,6 +134,11 @@ export class NetworkManager {
       if (this.scene.showAchievement) this.scene.showAchievement(data || {});
     });
 
+    // Başarımlar paneli ilerleme sayaçları (kalan av/üretim/keşif).
+    this.on("achievementProgress", (data) => {
+      if (this.scene.onAchievementProgress) this.scene.onAchievementProgress(data || {});
+    });
+
     // Seviye atlandı: üst şerit + ses + oturum/HUD güncellemesi.
     this.on("levelUp", (data) => {
       if (this.scene.showLevelUp) this.scene.showLevelUp(data || {});
@@ -529,6 +534,11 @@ export class NetworkManager {
   // Dükkana eşya sat (sunucu envanteri ve fiyatı doğrular).
   sendShopSell(itemId, count = 1) {
     this.emit("shopSell", { itemId, count });
+  }
+
+  // Başarımlar paneli için ilerleme sayaçlarını ister.
+  sendAchievementsProgress() {
+    this.emit("achievementsProgress", {});
   }
 
   // Balık tutma denemesi (olta + su kenarı şartı istemcide kontrol edilir).

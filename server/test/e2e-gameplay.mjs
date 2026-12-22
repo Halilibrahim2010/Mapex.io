@@ -32,7 +32,8 @@ function connect(name) {
       chatMessage: [], inventoryState: [], achievementUnlocked: [], sessionState: [],
       dropsSpawned: [], playerTeleport: [], playerHealthUpdate: [], welcome: [],
       worldReset: [], worldState: [], levelUp: [], objectPlaced: [], placedRemoved: [],
-      chestState: [], fishCaught: [], shopResult: [], craftFailed: []
+      chestState: [], fishCaught: [], shopResult: [], craftFailed: [],
+      achievementProgress: []
     };
     for (const key of Object.keys(events)) socket.on(key, (d) => events[key].push(d));
     socket.on('connect', () => {
@@ -79,6 +80,16 @@ async function main() {
   check('oturum ekonomisi +20 altın güncellendi',
     lastEconomy && Number(lastEconomy.gold) === Number(beforeGold) + 20,
     `${beforeGold} -> ${lastEconomy && lastEconomy.gold}`);
+  ahmet.events.achievementProgress.length = 0;
+  ahmet.socket.emit('achievementsProgress', {});
+  await sleep(250);
+  const progressEntries = ahmet.events.achievementProgress[0]?.entries || [];
+  const firstTreeNode = progressEntries.find((entry) => entry.id === 'first_tree');
+  const veteranNode = progressEntries.find((entry) => entry.id === 'veteran');
+  check('başarım ilerleme sayaçları istemciye gönderilir',
+    Boolean(firstTreeNode && firstTreeNode.done === true
+      && veteranNode && veteranNode.target === 25 && veteranNode.current === 0),
+    JSON.stringify({ count: progressEntries.length, firstTreeNode, veteranNode }));
 
   // --- 2a2. Dükkan: altınla eşya satın alma (kazık fiyatlar) ---------------
   const goldBeforeShop = ahmet.events.sessionState[ahmet.events.sessionState.length - 1]?.economy?.gold || 0;

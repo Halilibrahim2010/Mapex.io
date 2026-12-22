@@ -859,6 +859,67 @@
     return { multiplier: nextMult, durationMs: nextUntil - t };
   }
 
+  // Başarım ilerlemesi: sunucu AchievementSystem ve çevrimdışı LocalServer
+  // aynı sayaçlardan { id, current, target, done } üretir. Sayaç tutulmayan
+  // (şansa bağlı balık, PvP, kanlı ay hayatta kalma) başarımlarda null döner.
+  function achievementProgress(def, state, context) {
+    if (!def || !state) return null;
+    const s = state;
+    const ctx = context || {};
+    const num = (value) => Math.max(0, Number(value) || 0);
+    const unlocked = s.unlocked && typeof s.unlocked.has === 'function'
+      && s.unlocked.has(def.id);
+    const make = (current, target) => {
+      const goal = Math.max(1, num(target) || 1);
+      const value = unlocked ? goal : Math.max(0, Math.min(goal, num(current)));
+      return { id: def.id, current: value, target: goal, done: Boolean(unlocked) };
+    };
+    const kills = s.killsByName || {};
+    const animalKills = s.animalKillsByName || {};
+    switch (def.trigger) {
+      case 'chop':
+        return make(s.trees !== undefined ? s.trees : s.treesChopped, def.count || 1);
+      case 'kill_enemy':
+        return make(Object.values(kills).reduce((sum, n) => sum + num(n), 0), def.count || 1);
+      case 'kill_each_enemy': {
+        const names = Array.isArray(ctx.enemyNames) ? ctx.enemyNames : [];
+        if (!names.length) return null;
+        const perType = Math.max(1, num(def.countPerType) || 3);
+        let lowest = Infinity;
+        for (const name of names) lowest = Math.min(lowest, num(kills[name]));
+        return make(Number.isFinite(lowest) ? lowest : 0, perType);
+      }
+      case 'kill_pack': {
+        const pack = s.pack;
+        if (!pack || (def.enemy && pack.enemy !== def.enemy)) return null;
+        return make(pack.count, pack.target || 1);
+      }
+      case 'kill_enemy_with_weapon': {
+        const byWeapon = s.killsByWeapon || {};
+        const key = `${def.weapon || ''}|${def.enemy || '*'}`;
+        return make(byWeapon[key], def.count || 1);
+      }
+      case 'kill_animal':
+        return make(Object.values(animalKills).reduce((sum, n) => sum + num(n), 0), def.count || 1);
+      case 'kill_animal_type':
+        return make(animalKills[def.animal], def.count || 1);
+      case 'craft':
+        return make(s.crafts !== undefined ? s.crafts : s.craftsMade, def.count || 1);
+      case 'craft_item': {
+        const crafted = s.craftedItems || {};
+        return make(crafted[def.itemId], def.count || 1);
+      }
+      case 'survive_days':
+        return make(s.days !== undefined ? s.days : s.surviveDays, def.days || 5);
+      case 'kill_blood_moon':
+        return make(s.bloodMoonKills, def.count || 1);
+      case 'explore_distance':
+        return make(s.maxDistance, def.distance || 2400);
+      default:
+        return null;
+    }
+  }
+
   // --- Harabeler / ilgi noktaları ------------------------------------------
   // Her chunk için deterministik, nadir bir harabe noktası üretir. Dönüş:
   // { id, kind, x, y, radius, factor? } veya null. Konum chunk ortasına
@@ -1411,6 +1472,7 @@
     nearbyPlaceable,
     craftingStationNearby,
     applySlowEffect,
+    achievementProgress,
     ruinAt,
     resolveVariant,
     resolveFootprint,
