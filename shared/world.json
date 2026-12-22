@@ -1,6 +1,6 @@
 {
   "characters": {
-    "count": 15,
+    "count": 14,
     "files": [
       "1.png",
       "2.png",
@@ -37,8 +37,7 @@
       "Zırhlı Savaşçı",
       "Gladyatör",
       "Zırhlı Ninja",
-      "Zırhlı Savaşçı 2",
-      "Böcek"
+      "Zırhlı Savaşçı 2"
     ]
   },
   "chunkSize": 16,
