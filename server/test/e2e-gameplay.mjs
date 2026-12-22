@@ -32,7 +32,7 @@ function connect(name) {
       chatMessage: [], inventoryState: [], achievementUnlocked: [], sessionState: [],
       dropsSpawned: [], playerTeleport: [], playerHealthUpdate: [], welcome: [],
       worldReset: [], worldState: [], levelUp: [], objectPlaced: [], placedRemoved: [],
-      chestState: [], fishCaught: [], shopResult: []
+      chestState: [], fishCaught: [], shopResult: [], craftFailed: []
     };
     for (const key of Object.keys(events)) socket.on(key, (d) => events[key].push(d));
     socket.on('connect', () => {
@@ -186,6 +186,49 @@ async function main() {
   check('kamp ateşi yere kondu ve envanterden düştü',
     Boolean(placed) && placed.itemId === 'campfire' && total(invAfterPlace, 'campfire') === 0,
     JSON.stringify(placed));
+
+  // --- 2d2. Kamp ateşi istasyonlu yemek tarifi (sunucu yetkili) -------------
+  const give = async (itemId, count) => {
+    ahmet.socket.emit('chatSend', { kind: 'chat', text: `/give Ahmet ${itemId} ${count}` });
+    await sleep(300);
+  };
+  await give('fish', 2);
+  await give('berry', 1);
+  await give('stick', 1);
+  ahmet.events.craftFailed.length = 0;
+  ahmet.events.inventoryState.length = 0;
+  ahmet.socket.emit('craft', {
+    recipeId: 'fish_soup',
+    slots: [
+      { itemId: 'fish', count: 2 },
+      { itemId: 'berry', count: 1 },
+      { itemId: 'stick', count: 1 },
+      null
+    ]
+  });
+  await sleep(350);
+  const invAfterSoup = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  check('kamp ateşi yanında Balık Çorbası sunucuda üretildi',
+    total(invAfterSoup, 'fish_soup') === 1 && ahmet.events.craftFailed.length === 0,
+    JSON.stringify({ soup: total(invAfterSoup, 'fish_soup'), failed: ahmet.events.craftFailed }));
+
+  // Aynı tarifi ikinci kez dene: malzeme yok -> failed geri bildirimi gelir.
+  ahmet.events.craftFailed.length = 0;
+  ahmet.socket.emit('craft', {
+    recipeId: 'fish_soup',
+    slots: [
+      { itemId: 'fish', count: 2 },
+      { itemId: 'berry', count: 1 },
+      { itemId: 'stick', count: 1 },
+      null
+    ]
+  });
+  await sleep(350);
+  check('yetersiz malzemede üretim reddi istemciye bildirilir',
+    ahmet.events.craftFailed.some((entry) => entry.recipeId === 'fish_soup'
+      && entry.reason === 'failed'),
+    JSON.stringify(ahmet.events.craftFailed));
+
   ahmet.events.placedRemoved.length = 0;
   if (placed) ahmet.socket.emit('removePlaced', { id: placed.id });
   await sleep(350);
@@ -193,6 +236,29 @@ async function main() {
   check('kamp ateşi E ile geri alındı',
     ahmet.events.placedRemoved.length === 1 && total(invAfterPick, 'campfire') === 1,
     total(invAfterPick, 'campfire'));
+
+  // Kamp ateşi artık yokken tarif istasyon reddiyle döner.
+  await give('fish', 2);
+  await give('berry', 1);
+  await give('stick', 1);
+  ahmet.events.craftFailed.length = 0;
+  ahmet.socket.emit('craft', {
+    recipeId: 'fish_soup',
+    slots: [
+      { itemId: 'fish', count: 2 },
+      { itemId: 'berry', count: 1 },
+      { itemId: 'stick', count: 1 },
+      null
+    ]
+  });
+  await sleep(350);
+  const invAfterFarCraft = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  check('kamp ateşi yokken sunucu istasyon reddi gönderir ve malzeme harcanmaz',
+    ahmet.events.craftFailed.some((entry) => entry.recipeId === 'fish_soup'
+      && entry.reason === 'station' && entry.station === 'campfire')
+      && total(invAfterFarCraft, 'fish') === 2
+      && total(invAfterFarCraft, 'fish_soup') === 1,
+    JSON.stringify({ failed: ahmet.events.craftFailed, fish: total(invAfterFarCraft, 'fish') }));
 
   // --- 2e. Çilek yeme: can yenilenir, envanterden düşer ---------------------
   await sleep(250);
