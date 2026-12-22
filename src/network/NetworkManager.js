@@ -407,10 +407,16 @@ export class NetworkManager {
       if (this.scene.onTradeClosed) this.scene.onTradeClosed(data);
     });
 
-    // Balık tutuldu: ses + kısa bildirim.
+    // Balık tutuldu: ses + kısa bildirim. Altın Sazan daha parlak bir fanfarla gelir.
     this.on("fishCaught", (data) => {
       if (!data) return;
-      if (this.scene.sfx && this.scene.sfx.fishCatch) this.scene.sfx.fishCatch();
+      if (this.scene.sfx) {
+        if (data.itemId === "golden_fish" && this.scene.sfx.rareFishCatch) {
+          this.scene.sfx.rareFishCatch();
+        } else if (this.scene.sfx.fishCatch) {
+          this.scene.sfx.fishCatch();
+        }
+      }
       if (this.scene.onFishCaught) this.scene.onFishCaught(data);
     });
 

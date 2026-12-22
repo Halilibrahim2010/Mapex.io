@@ -83,6 +83,14 @@
       "weather": "rain"
     },
     {
+      "id": "golden_angler",
+      "name": "Altın Balıkçı",
+      "desc": "Efsanevi Altın Sazan'ı yakaladın. Bu balık yalnızca en şanslı oltacılara görünür.",
+      "gold": 140,
+      "trigger": "fish_catch",
+      "itemId": "golden_fish"
+    },
+    {
       "id": "alchemist",
       "name": "Efsanevi Simyacı",
       "desc": "Nadir parçaları birleştirip Kahraman İksiri ürettin. Bu tarif herkese nasip olmaz.",
@@ -399,6 +407,10 @@
       {
         "itemId": "rare_fish",
         "price": 5
+      },
+      {
+        "itemId": "golden_fish",
+        "price": 110
       },
       {
         "itemId": "red_essence",

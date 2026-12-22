@@ -1426,6 +1426,39 @@
       },
       "stackLabel": "Şanslı Balık"
     },
+    "golden_fish": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Altın Sazan",
+      "consume": {
+        "health": 50,
+        "energy": 40,
+        "speedBoost": {
+          "multiplier": 1.2,
+          "durationMs": 15000
+        },
+        "cooldownMs": 950
+      },
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/GoldenFish.png"
+        ]
+      },
+      "stackLabel": "Altın Sazan"
+    },
     "fish_skewer": {
       "footprint": {
         "h": 1,

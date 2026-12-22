@@ -138,6 +138,37 @@ export class SoundFX {
     });
   }
 
+  // Efsanevi Altın Sazan: yükselen dört notalı parlak fanfar.
+  rareFishCatch() {
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [523, 659, 784, 1047].forEach((freq, i) => {
+      const start = t + i * 0.085;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, start);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.linearRampToValueAtTime(0.19, start + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.38);
+      osc.connect(g).connect(this._output());
+      osc.start(start);
+      osc.stop(start + 0.4);
+    });
+    const shimmer = ctx.createOscillator();
+    shimmer.type = 'sine';
+    shimmer.frequency.setValueAtTime(1568, t + 0.34);
+    shimmer.frequency.exponentialRampToValueAtTime(2093, t + 0.62);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.0001, t + 0.34);
+    sg.gain.linearRampToValueAtTime(0.1, t + 0.37);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.68);
+    shimmer.connect(sg).connect(this._output());
+    shimmer.start(t + 0.34);
+    shimmer.stop(t + 0.7);
+  }
+
   // Yeme/içme sesi: iki kısa çıtırtı + yukarı süzülen yumuşak ton.
   consume() {
     const ctx = this._ctx();

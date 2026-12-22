@@ -774,6 +774,12 @@
         "rare": true
       },
       {
+        "itemId": "golden_fish",
+        "weight": 3,
+        "count": 1,
+        "rare": true
+      },
+      {
         "itemId": "berry",
         "weight": 10,
         "count": 1
@@ -785,7 +791,8 @@
       }
     ],
     "rareItems": [
-      "rare_fish"
+      "rare_fish",
+      "golden_fish"
     ],
     "tierRareMultipliers": {
       "lake": 0.85,
@@ -825,6 +832,13 @@
       "kind": "notice",
       "text": "Suyun üstüne bir şey koyamazsın.",
       "durationMs": 3500
+    },
+    "goldenFish": {
+      "id": "goldenFish",
+      "kind": "notice",
+      "title": "Altın Sazan!",
+      "text": "Efsanevi {item} yakaladın! Şans senden yana.",
+      "durationMs": 7000
     },
     "levelUp": {
       "kind": "notice",
@@ -992,7 +1006,7 @@
           "Takas sırasında eşyalar sunucuda rehin kalır; uzaklaşırsan veya koparsan geri alınır.",
           "Harabeleri bekçiler korur; hasarlı aletlerle girmeyin, sandıklardan nadir ganimet çıkar.",
           "Kanlı ay gecesi ilerledikçe canavar baskısı artar; şafak rahatlatır.",
-          "Büyük göllerde ve deniz kenarında nadir balık tutma şansı daha yüksektir.",
+          "Büyük göllerde ve deniz kenarında nadir balık şansı daha yüksektir; çok nadir bir Altın Sazan'a denk gelebilirsin.",
           "Harabelerin çevresindeki fıçı ve eski sandıkları kırarak nadir malzeme bulabilirsin."
         ]
       },

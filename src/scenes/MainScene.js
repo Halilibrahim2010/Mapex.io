@@ -1590,7 +1590,8 @@ export class MainScene extends Phaser.Scene {
   onFishCaught(data) {
     if (!data) return;
     const defs = getEventsDefs() || {};
-    const template = defs.fishCaught || {
+    const template = (data.itemId === 'golden_fish' && defs.goldenFish)
+      || defs.fishCaught || {
       id: 'fishCaught', kind: 'notice', title: 'Balık Tuttun!',
       text: '{item} yakaladın.', durationMs: 3500
     };

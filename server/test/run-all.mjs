@@ -44,6 +44,7 @@ const UNIT_TESTS = [
   'weapons.test.mjs',
   'tent.test.mjs',
   'cooking.test.mjs',
+  'golden-fish.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];
