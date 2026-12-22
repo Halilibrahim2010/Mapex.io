@@ -75,7 +75,13 @@ async function main() {
     animals.every((animal) => animal.health === animal.maxHealth && animal.maxHealth > 0),
     animals.slice(0, 3).map((animal) => [animal.name, animal.health]));
 
-  const target = animals[0];
+  // Çiğ et garantili düşüren bir tür seç (Civciv gibi yalnız tüy düşüren
+  // hayvanlar ilk sırada olabilir; test tesadüfe bağlı kalmasın).
+  const target = animals.find((animal) => {
+    const loot = ((WILDLIFE.animals || {})[animal.name] || {}).loot || [];
+    return loot.some((entry) => entry && entry.itemId === 'raw_meat'
+      && (entry.chance === undefined || Number(entry.chance) >= 1));
+  }) || animals[0];
   const xpBefore = Number(last(events.sessionState)?.economy?.xp || 0);
 
   // 2) Uzaktaki vuruş reddedilmeli (oyuncu hayvandan uzakta dururken).
