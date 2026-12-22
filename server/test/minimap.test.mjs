@@ -51,6 +51,8 @@ function makeScene() {
   const fallback = map.placedMarker({ itemId: 'bilinmeyen_nesne' });
   check('kamp ateşi sıcak turuncu işaret alır', camp.color === 0xff8a3c && camp.radius >= 3, camp);
   check('çadır belirgin turkuaz işaret alır', tent.color === 0x66d9c2 && tent.radius > camp.radius, tent);
+  const totem = map.placedMarker({ itemId: 'frost_totem' });
+  check('Kırağı Totemi buz mavisi işaret alır', totem.color === 0x7fd8ff && totem.radius >= 3, totem);
   check('meşale ve sandığın kendi işaret rengi var',
     torch.color === 0xffc04a && chest.color === 0xffd45c, { torch, chest });
   check('bilinmeyen yerleştirilmiş tür varsayılan işarete düşer',

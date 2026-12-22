@@ -59,6 +59,26 @@ export class PlacedSystem {
         strength: def.light.strength
       });
     }
+    // Aura yayan yapılar (ör. Kırağı Totemi) zemin üzerinde soluk bir halka çizer.
+    const aura = def.placeable && def.placeable.aura;
+    if (aura && Number(aura.radius) > 0 && scene.add && typeof scene.add.circle === 'function') {
+      try {
+        const ring = scene.add.circle(data.x, data.y, Number(aura.radius), 0x7fd8ff, 0.08)
+          .setDepth((def.sprite.depth || 40) - 2);
+        if (ring.setStrokeStyle) ring.setStrokeStyle(1.5, 0x9fe4ff, 0.35);
+        record.auraRing = ring;
+        if (scene.tweens && typeof scene.tweens.add === 'function') {
+          scene.tweens.add({
+            targets: ring,
+            alpha: { from: 0.55, to: 1 },
+            duration: 1200,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut'
+          });
+        }
+      } catch (error) { /* görsel süsleme oyunu durdurmasın */ }
+    }
     this._playAppear(record);
     return record;
   }
@@ -91,6 +111,7 @@ export class PlacedSystem {
     this.colliders.delete(id);
     if (record.sprite) record.sprite.destroy();
     if (record.shadow) record.shadow.destroy();
+    if (record.auraRing) record.auraRing.destroy();
     if (this.scene.layer && this.scene.layer.lights) {
       this.scene.layer.lights.delete(`placed:${id}`);
     }

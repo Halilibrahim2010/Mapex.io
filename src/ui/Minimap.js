@@ -27,6 +27,7 @@ const COLORS = {
 const PLACED_MARKERS = {
   campfire: { color: 0xff8a3c, radius: 3.2 },
   tent: { color: 0x66d9c2, radius: 3.4 },
+  frost_totem: { color: 0x7fd8ff, radius: 3.2 },
   torch: { color: 0xffc04a, radius: 2.5 },
   chest: { color: 0xffd45c, radius: 3 },
   wood_fence: { color: 0xb08a62, radius: 2 },
