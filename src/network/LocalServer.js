@@ -13,6 +13,7 @@ import {
   dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt,
   steerDirection, chooseFleeTarget, pickWanderTarget, findWaterEdge,
   chooseDetour, spawnAllowed, meleeAttackProfile,
+  craftingStationNearby,
   isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt
 } from '../core/SharedRules.js';
 import {
@@ -2695,8 +2696,21 @@ export class LocalServer {
   // (Çok oyunculuda aynı işi sunucu yapar; bkz. server/game/InventoryStore.craft)
   _craft(data) {
     if (!data || typeof data.recipeId !== 'string') return;
+    const fail = (reason, extra) => {
+      this._fire('craftFailed', { recipeId: data.recipeId, reason, ...(extra || {}) });
+    };
     const recipe = getRecipe(data.recipeId);
-    if (!recipe) return;
+    if (!recipe) {
+      fail('recipe');
+      return;
+    }
+    if (recipe.station) {
+      const player = this.scene && this.scene.player;
+      if (!player || !craftingStationNearby(recipe, this.placed || [], player.x, player.y)) {
+        fail('station', { station: recipe.station });
+        return;
+      }
+    }
     const norm = (data.slots || []).map((slot) =>
       slot && slot.itemId ? { itemId: slot.itemId, count: Math.floor(slot.count) || 0 } : null
     );
@@ -2705,30 +2719,48 @@ export class LocalServer {
       const want = recipe.inputs[i] || null;
       const got = norm[i];
       if (!want && !got) continue;
-      if (!want || !got) return;
-      if (want.itemId !== got.itemId || got.count < want.count) return;
+      if (!want || !got) {
+        fail('failed');
+        return;
+      }
+      if (want.itemId !== got.itemId || got.count < want.count) {
+        fail('failed');
+        return;
+      }
     }
     for (const input of recipe.inputs) {
       let total = 0;
       for (const slot of this.inventory) {
         if (slot && slot.itemId === input.itemId) total += slot.count;
       }
-      if (total < input.count) return;
+      if (total < input.count) {
+        fail('failed');
+        return;
+      }
     }
     if (recipe.repair) {
       const toolId = recipe.output.itemId;
       const def = getObjectDef(toolId);
       const dur = def && def.durability;
-      if (!dur || !(Number(dur.max) > 0)) return;
+      if (!dur || !(Number(dur.max) > 0)) {
+        fail('failed');
+        return;
+      }
       const max = Number(dur.max);
       const target = this.inventory.find((slot) => slot && slot.itemId === toolId
         && Number(slot.durability === undefined ? max : slot.durability) < max);
-      if (!target) return;
+      if (!target) {
+        fail('failed');
+        return;
+      }
       const materials = recipe.inputs.filter((input) => input.itemId !== toolId);
       for (const input of materials) {
         let total = 0;
         for (const slot of this.inventory) if (slot && slot.itemId === input.itemId) total += slot.count;
-        if (total < input.count) return;
+        if (total < input.count) {
+          fail('failed');
+          return;
+        }
       }
       for (const input of materials) this._remove(input.itemId, input.count);
       const current = Number(target.durability === undefined ? max : target.durability) || 0;
@@ -2750,6 +2782,7 @@ export class LocalServer {
         for (const back of removed) {
           if (back.count > 0) this._addSilent(back.itemId, back.count);
         }
+        fail('failed');
         this._fire('inventoryState', this._snapshot());
         return;
       }
@@ -2762,6 +2795,7 @@ export class LocalServer {
       for (const back of removed) {
         if (back.count > 0) this._addSilent(back.itemId, back.count);
       }
+      fail('failed');
       this._fire('inventoryState', this._snapshot());
       return;
     }

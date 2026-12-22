@@ -9,6 +9,7 @@ import {
   craftingOutputName,
   craftingOutputIcon,
 } from "../core/Crafting.js";
+import { craftingStationNearby } from "../core/SharedRules.js";
 import { UI_DEPTH } from "./uiDepth.js";
 import {
   handleTextEditKey,
@@ -183,6 +184,42 @@ export class CraftingView {
       if (!input || !input.itemId) return true;
       return inventory.count(input.itemId) >= Math.max(1, Number(input.count) || 1);
     });
+  }
+
+  _itemLabel(itemId) {
+    if (!itemId) return "";
+    const label = this.inventoryView && this.inventoryView.labelOf
+      ? this.inventoryView.labelOf(itemId)
+      : "";
+    if (label && label !== itemId) return label;
+    if (itemId === "campfire") return "Kamp Ateşi";
+    return label || itemId;
+  }
+
+  // Tarif bir istasyon istiyorsa (ör. kamp ateşi) oyuncunun yakınında
+  // yerleştirilmiş ilgili nesne var mı? Sunucu/çevrimdışı ile aynı kural.
+  _stationAvailable(recipe) {
+    if (!recipe || !recipe.station) return true;
+    const player = this.scene && this.scene.player;
+    if (!player) return false;
+    const records = this.scene && this.scene.placed && this.scene.placed.records;
+    const placedList = [];
+    if (records && typeof records.values === "function") {
+      for (const record of records.values()) {
+        if (!record) continue;
+        placedList.push({
+          itemId: record.itemId || (record.def && record.def.id),
+          x: record.x,
+          y: record.y
+        });
+      }
+    }
+    return craftingStationNearby(recipe, placedList, player.x, player.y);
+  }
+
+  _canCraft(recipe) {
+    if (!this._hasIngredients(recipe)) return false;
+    return this._stationAvailable(recipe);
   }
 
   _buildRecipeRows(group, cx, upperY, panelW, upperH, d) {
@@ -479,18 +516,22 @@ export class CraftingView {
   }
 
   // Üretilebilir tarif koyu yeşil-zeytin, üretilemeyen koyu kırmızı zeminle
-  // gösterilir; böylece hangi eşyanın şu an üretilebilir olduğu uzaktan belli olur.
+  // gösterilir; malzemesi tamam olup istasyonu eksik olan tarif kehribar olur.
   _rowColor(recipe, craftable, hover = false) {
+    const stationMissing = Boolean(recipe && recipe.station)
+      && !craftable && this._hasIngredients(recipe) && !this._stationAvailable(recipe);
     if (recipe && recipe.id === this.selectedRecipeId) {
-      return craftable ? 0x435d2d : 0x5e2424;
+      if (craftable) return 0x435d2d;
+      return stationMissing ? (hover ? 0x6a4d1c : 0x5a3f18) : 0x5e2424;
     }
     if (craftable) return hover ? 0x344828 : 0x2a3b20;
+    if (stationMissing) return hover ? 0x6a4d1c : 0x5a3f18;
     return hover ? 0x5c2424 : 0x4a1c1c;
   }
 
   _rowColorFor(recipeId, hover = false) {
     const recipe = this.recipeList.find((entry) => entry && entry.id === recipeId) || null;
-    const craftable = recipe ? this._hasIngredients(recipe) : false;
+    const craftable = recipe ? this._canCraft(recipe) : false;
     return this._rowColor(recipe, craftable, hover);
   }
 
@@ -540,7 +581,8 @@ export class CraftingView {
     }
     rows.forEach((recipe, i) => {
       const y = listTop + i * rowH + rowH / 2;
-      const craftable = this._hasIngredients(recipe);
+      const craftable = this._canCraft(recipe);
+      const stationMissing = Boolean(recipe.station) && !this._stationAvailable(recipe);
       const bg = this.scene.add
         .rectangle(cx, y, panelW - 16, rowH - 5, this._rowColor(recipe, craftable))
         .setDepth(d)
@@ -581,11 +623,14 @@ export class CraftingView {
             `${this.inventoryView.labelOf(input.itemId)} x${input.count}`,
         )
         .join(" + ");
+      const subLine = recipe.station
+        ? `${inputs} • ${this._itemLabel(recipe.station)} gerekir`
+        : inputs;
       const sub = this.scene.add
-        .text(textX, y + 9, inputs, {
+        .text(textX, y + 9, subLine, {
           fontFamily: "Monocraft",
           fontSize: "10px",
-          color: "#c1c19d",
+          color: stationMissing ? "#e0a95a" : "#c1c19d",
         })
         .setOrigin(0, 0.5)
         .setDepth(d)
@@ -594,12 +639,12 @@ export class CraftingView {
       group.add(sub);
       bg.on("pointerover", () => {
         if (recipe.id !== this.selectedRecipeId) {
-          bg.setFillStyle(this._rowColor(recipe, this._hasIngredients(recipe), true));
+          bg.setFillStyle(this._rowColor(recipe, this._canCraft(recipe), true));
         }
       });
       bg.on("pointerout", () => {
         if (recipe.id !== this.selectedRecipeId) {
-          bg.setFillStyle(this._rowColor(recipe, this._hasIngredients(recipe)));
+          bg.setFillStyle(this._rowColor(recipe, this._canCraft(recipe)));
         }
       });
       bg.on("pointerdown", () => this.selectRecipe(recipe.id));
@@ -753,11 +798,15 @@ export class CraftingView {
     for (const row of this.recipeRows) {
       if (row.bg) {
         const recipeRow = this.recipeList.find((entry) => entry && entry.id === row.recipeId) || null;
-        row.bg.setFillStyle(this._rowColor(recipeRow, this._hasIngredients(recipeRow)));
+        row.bg.setFillStyle(this._rowColor(recipeRow, this._canCraft(recipeRow)));
       }
     }
-    if (this.infoText)
-      this.infoText.setText(missing ? "Envanterde yeterli malzeme yok" : "");
+    if (this.infoText) {
+      if (missing) this.infoText.setText("Envanterde yeterli malzeme yok");
+      else if (recipe.station && !this._stationAvailable(recipe)) {
+        this.infoText.setText(`${this._itemLabel(recipe.station)} yakınında üretmelisin`);
+      } else this.infoText.setText("");
+    }
     this.refresh();
   }
 
@@ -830,13 +879,17 @@ export class CraftingView {
             `${input.count}x ${this.inventoryView.labelOf(input.itemId)}`,
         )
         .join(" + ");
+      const stationOk = this._stationAvailable(matched);
+      const stationHint = matched.station && !stationOk
+        ? ` • ${this._itemLabel(matched.station)} gerekir`
+        : "";
       this.resultText.setScale(1);
       this.resultText.setText(
-        `${inText} -> ${matched.output.count}x ${craftingOutputName(matched, (id) => this.inventoryView.labelOf(id))}`,
+        `${inText} -> ${matched.output.count}x ${craftingOutputName(matched, (id) => this.inventoryView.labelOf(id))}${stationHint}`,
       );
       this._fitTextWidth(this.resultText, this._resultMaxWidth || 160);
-      this.craftButton.setFillStyle(0x435d2d);
-      this.craftButtonText.setColor("#d8f2a5");
+      this.craftButton.setFillStyle(stationOk ? 0x435d2d : 0x5a3f18);
+      this.craftButtonText.setColor(stationOk ? "#d8f2a5" : "#ffe9b0");
     } else {
       this.resultIcon.setVisible(false);
       const anyInput = this.slots.some(Boolean);
@@ -851,7 +904,7 @@ export class CraftingView {
     for (const row of this.recipeRows) {
       if (row.bg) {
         const recipeRow = this.recipeList.find((entry) => entry && entry.id === row.recipeId) || null;
-        row.bg.setFillStyle(this._rowColor(recipeRow, this._hasIngredients(recipeRow)));
+        row.bg.setFillStyle(this._rowColor(recipeRow, this._canCraft(recipeRow)));
       }
     }
   }
@@ -869,6 +922,10 @@ export class CraftingView {
         this.infoText.setText("Önce geçerli bir tarif oluştur");
       return;
     }
+    if (matched.station && !this._stationAvailable(matched)) {
+      this.setInfo(`${this._itemLabel(matched.station)} yakınında üretmelisin`);
+      return;
+    }
     if (this.infoText) this.infoText.setText("");
     if (this.onCraft)
       this.onCraft(
@@ -880,6 +937,22 @@ export class CraftingView {
   onCrafted() {
     this.clearSlots();
     if (this.infoText) this.infoText.setText("");
+  }
+
+  // Sunucu/çevrimdışı mod üretimi reddettiğinde panelde Türkçe geri bildirim.
+  onCraftFailed(data) {
+    const reason = data && data.reason;
+    if (reason === "station") {
+      const label = this._itemLabel(data.station || "campfire");
+      this.setInfo(`${label} yakınında üretmelisin`);
+      if (this.open) this.refresh();
+      return;
+    }
+    if (reason === "recipe") {
+      this.setInfo("Tarif bulunamadı");
+      return;
+    }
+    this.setInfo("Üretim yapılamadı: malzeme veya boş yer yok");
   }
 
   setInfo(text) {

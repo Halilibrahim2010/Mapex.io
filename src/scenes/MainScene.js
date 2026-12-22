@@ -1683,6 +1683,15 @@ export class MainScene extends Phaser.Scene {
     this._pendingCraft = { recipeId };
   }
 
+  // Sunucu/çevrimdışı mod üretimi reddettiğinde üretim panelinde nedenini göster
+  // ve bekleyen isteği temizle (başarısızlıkta inventoryState gelmez).
+  onCraftResult(data) {
+    this._pendingCraft = null;
+    if (this.craftingView && this.craftingView.isOpen) {
+      this.craftingView.onCraftFailed(data || {});
+    }
+  }
+
   // Hotbar/envanter çizimi için sıralı liste (dolu slotlar).
   inventoryItems() {
     return this.inventoryUi.items();

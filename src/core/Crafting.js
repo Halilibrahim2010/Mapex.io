@@ -37,6 +37,15 @@ function isValidRecipe(recipe) {
   } catch (error) {
     return false;
   }
+  // İstasyon şartı (ör. kamp ateşi) varsa o eşya da tanımlı olmalı.
+  if (recipe.station) {
+    if (typeof recipe.station !== 'string') return false;
+    try {
+      if (!getObjectDef(recipe.station)) return false;
+    } catch (error) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -54,6 +63,8 @@ function buildCraftingData(source) {
       output: { itemId: recipe.output.itemId, count: recipe.output.count },
       repair: Boolean(recipe.repair),
       repairAmount: Math.max(0, Math.floor(Number(recipe.repairAmount) || 0)),
+      station: recipe.station || null,
+      stationRange: Number(recipe.stationRange) > 0 ? Number(recipe.stationRange) : 0,
     };
     recipes.push(entry);
     byId.set(entry.id, entry);

@@ -344,6 +344,11 @@ export class NetworkManager {
       if (this.scene.applyInventoryState) this.scene.applyInventoryState(state);
     });
 
+    // Üretim reddedildi (ör. kamp ateşinden uzaklaştın): panelde nedenini göster.
+    this.on("craftFailed", (data) => {
+      if (this.scene.onCraftResult) this.scene.onCraftResult(data);
+    });
+
     this.on("dropsSpawned", (data) => {
       if (this.scene.drops) this.scene.drops.spawnMany(data.drops, 900);
     });

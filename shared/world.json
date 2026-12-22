@@ -1455,6 +1455,64 @@
       },
       "stackLabel": "Balık Şişi"
     },
+    "fish_soup": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Balık Çorbası",
+      "consume": {
+        "health": 58,
+        "energy": 42,
+        "cooldownMs": 950
+      },
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/FishSoup.png"
+        ]
+      },
+      "stackLabel": "Balık Çorbası"
+    },
+    "camp_feast": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Kamp Ziyafeti",
+      "consume": {
+        "health": 90,
+        "energy": 60,
+        "cooldownMs": 1100
+      },
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 2,
+        "textures": [
+          "assets/Objects/Drops/CampFeast.png"
+        ]
+      },
+      "stackLabel": "Kamp Ziyafeti"
+    },
     "stone_skin": {
       "footprint": {
         "h": 1,

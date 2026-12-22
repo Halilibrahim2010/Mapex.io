@@ -38919,6 +38919,7 @@ var require_worldRules = __commonJS({
       const RESPAWN_MAX = 100;
       const RESPAWN_ATTEMPTS = 80;
       const RESPAWN_GRID_STEP = 8;
+      const CRAFT_STATION_RANGE = 180;
       function chunkSeed(chunkX, chunkY, salt = 0) {
         let h = chunkX * 374761393 + chunkY * 668265263 + salt * 2246822519 >>> 0;
         h = (h ^ h >>> 13) >>> 0;
@@ -39580,6 +39581,24 @@ var require_worldRules = __commonJS({
           damage: baseDamage + damageBonus
         };
       }
+      function nearbyPlaceable(placedList, x, y, itemId, radius = CRAFT_STATION_RANGE) {
+        if (!Array.isArray(placedList) || !itemId) return false;
+        const px = Number(x) || 0;
+        const py = Number(y) || 0;
+        const reach = Math.max(16, Number(radius) || CRAFT_STATION_RANGE);
+        for (const placed of placedList) {
+          if (!placed || placed.itemId !== itemId) continue;
+          if (Math.hypot((Number(placed.x) || 0) - px, (Number(placed.y) || 0) - py) <= reach) {
+            return true;
+          }
+        }
+        return false;
+      }
+      function craftingStationNearby(recipe, placedList, x, y) {
+        if (!recipe || !recipe.station) return true;
+        const radius = Number(recipe.stationRange) > 0 ? Number(recipe.stationRange) : CRAFT_STATION_RANGE;
+        return nearbyPlaceable(placedList, x, y, recipe.station, radius);
+      }
       function ruinAt(chunkSize, tileSize, ruinCfg, chunkX, chunkY) {
         const cfg = ruinCfg || {};
         if (!(Number(cfg.chance) > 0)) return null;
@@ -40065,6 +40084,7 @@ var require_worldRules = __commonJS({
         RESPAWN_TILE_SIZE,
         RESPAWN_MIN,
         RESPAWN_MAX,
+        CRAFT_STATION_RANGE,
         chunkSeed,
         seededRandom,
         randomAt,
@@ -40091,6 +40111,8 @@ var require_worldRules = __commonJS({
         isWaterAtPoint,
         fishingRareMultiplier,
         meleeAttackProfile,
+        nearbyPlaceable,
+        craftingStationNearby,
         ruinAt,
         resolveVariant,
         resolveFootprint,
@@ -43744,6 +43766,10 @@ var require_CraftingData = __commonJS({
       }
       if (!Number.isInteger(recipe.output.count) || recipe.output.count < 1) return false;
       if (!GameData2.def(recipe.output.itemId)) return false;
+      if (recipe.station) {
+        if (typeof recipe.station !== "string") return false;
+        if (!GameData2.def(recipe.station)) return false;
+      }
       return true;
     }
     function load() {
@@ -43759,7 +43785,9 @@ var require_CraftingData = __commonJS({
           inputs: recipe.inputs.map((input) => ({ itemId: input.itemId, count: input.count })),
           output: { itemId: recipe.output.itemId, count: recipe.output.count },
           repair: Boolean(recipe.repair),
-          repairAmount: Math.max(0, Math.floor(Number(recipe.repairAmount) || 0))
+          repairAmount: Math.max(0, Math.floor(Number(recipe.repairAmount) || 0)),
+          station: recipe.station || null,
+          stationRange: Number(recipe.stationRange) > 0 ? Number(recipe.stationRange) : 0
         };
         recipes2.push(entry);
         byId.set(entry.id, entry);
@@ -47587,13 +47615,31 @@ var require_SocketHandlers = __commonJS({
         });
         socket.on("craft", (data) => {
           if (!data || typeof data.recipeId !== "string") return;
+          const recipe = CraftingData.getRecipe(data.recipeId);
+          if (!recipe) {
+            socket.emit("craftFailed", { recipeId: data.recipeId, reason: "recipe" });
+            return;
+          }
+          if (recipe.station) {
+            const player = players2.get(socket.id);
+            const placed = world2 && world2.placed || [];
+            if (!player || !Rules.craftingStationNearby(recipe, placed, player.x, player.y)) {
+              socket.emit("craftFailed", {
+                recipeId: data.recipeId,
+                reason: "station",
+                station: recipe.station
+              });
+              return;
+            }
+          }
           const state = store2.craft(socket.id, data.recipeId, data.slots);
           if (state) {
             socket.emit("inventoryState", state);
             void persistInventory(socket.id, state);
-            const recipe = CraftingData.getRecipe(data.recipeId);
-            achievements.recordCraft(socket.id, recipe && recipe.output ? recipe.output.itemId : null);
+            achievements.recordCraft(socket.id, recipe.output ? recipe.output.itemId : null);
             void grantXp(socket.id, "craft");
+          } else {
+            socket.emit("craftFailed", { recipeId: data.recipeId, reason: "failed" });
           }
         });
         socket.on("timeSkip", (data) => {

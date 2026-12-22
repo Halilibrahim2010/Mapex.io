@@ -279,6 +279,18 @@
         "price": 75
       },
       {
+        "id": "fish_soup",
+        "itemId": "fish_soup",
+        "count": 1,
+        "price": 105
+      },
+      {
+        "id": "camp_feast",
+        "itemId": "camp_feast",
+        "count": 1,
+        "price": 185
+      },
+      {
         "id": "speed_tonic",
         "itemId": "speed_tonic",
         "count": 1,
@@ -403,6 +415,14 @@
       {
         "itemId": "hearty_stew",
         "price": 18
+      },
+      {
+        "itemId": "fish_soup",
+        "price": 38
+      },
+      {
+        "itemId": "camp_feast",
+        "price": 68
       },
       {
         "itemId": "fish_skewer",

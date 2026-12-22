@@ -164,6 +164,50 @@
         }
       },
       {
+        "id": "fish_soup",
+        "station": "campfire",
+        "inputs": [
+          {
+            "itemId": "fish",
+            "count": 2
+          },
+          {
+            "itemId": "berry",
+            "count": 1
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "fish_soup",
+          "count": 1
+        }
+      },
+      {
+        "id": "camp_feast",
+        "station": "campfire",
+        "inputs": [
+          {
+            "itemId": "cooked_meat",
+            "count": 1
+          },
+          {
+            "itemId": "fish",
+            "count": 1
+          },
+          {
+            "itemId": "berry",
+            "count": 2
+          }
+        ],
+        "output": {
+          "itemId": "camp_feast",
+          "count": 1
+        }
+      },
+      {
         "id": "bandage",
         "inputs": [
           {
@@ -926,6 +970,7 @@
         "lines": [
           "Gece canavarları uyanır; kamp ateşi ve meşale ışığında kal.",
           "Kamp ateşi yakınındaki oyuncuları iyileştirir; çilek ve yahni can verir.",
+          "Kamp ateşinin yanında Balık Çorbası ve Kamp Ziyafeti pişir (envanterde tarife tıkla).",
           "Çadır kur: ölünce en yakın çadırının yanında yeniden doğarsın.",
           "Ölünce envanterinin yarısı yere düşer — dikkatli ol!"
         ]

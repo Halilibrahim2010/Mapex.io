@@ -24,6 +24,7 @@
   const RESPAWN_MAX = 100;
   const RESPAWN_ATTEMPTS = 80;
   const RESPAWN_GRID_STEP = 8;
+  const CRAFT_STATION_RANGE = 180; // kamp ateşi gibi üretim istasyonlarına yakınlık
 
   // --- Deterministik rastgelelik -------------------------------------------
   function chunkSeed(chunkX, chunkY, salt = 0) {
@@ -810,6 +811,33 @@
     };
   }
 
+  // Yere konmuş nesneler arasında belirli bir eşyanın menzilde olup olmadığını
+  // kontrol eder (ör. kamp ateşi yanında yemek pişirme). Sunucu, çevrimdışı mod
+  // ve istemci aynı kuralı kullanır.
+  function nearbyPlaceable(placedList, x, y, itemId, radius = CRAFT_STATION_RANGE) {
+    if (!Array.isArray(placedList) || !itemId) return false;
+    const px = Number(x) || 0;
+    const py = Number(y) || 0;
+    const reach = Math.max(16, Number(radius) || CRAFT_STATION_RANGE);
+    for (const placed of placedList) {
+      if (!placed || placed.itemId !== itemId) continue;
+      if (Math.hypot((Number(placed.x) || 0) - px, (Number(placed.y) || 0) - py) <= reach) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Tarifin istasyon şartı yoksa her zaman true; varsa oyuncunun yakınında
+  // ilgili yerleştirilebilir nesne (ör. campfire) aranır.
+  function craftingStationNearby(recipe, placedList, x, y) {
+    if (!recipe || !recipe.station) return true;
+    const radius = Number(recipe.stationRange) > 0
+      ? Number(recipe.stationRange)
+      : CRAFT_STATION_RANGE;
+    return nearbyPlaceable(placedList, x, y, recipe.station, radius);
+  }
+
   // --- Harabeler / ilgi noktaları ------------------------------------------
   // Her chunk için deterministik, nadir bir harabe noktası üretir. Dönüş:
   // { id, kind, x, y, radius, factor? } veya null. Konum chunk ortasına
@@ -1332,6 +1360,7 @@
     RESPAWN_TILE_SIZE,
     RESPAWN_MIN,
     RESPAWN_MAX,
+    CRAFT_STATION_RANGE,
     chunkSeed,
     seededRandom,
     randomAt,
@@ -1358,6 +1387,8 @@
     isWaterAtPoint,
     fishingRareMultiplier,
     meleeAttackProfile,
+    nearbyPlaceable,
+    craftingStationNearby,
     ruinAt,
     resolveVariant,
     resolveFootprint,

@@ -21,6 +21,11 @@ function isValidRecipe(recipe) {
   if (!Number.isInteger(recipe.output.count) || recipe.output.count < 1) return false;
   // Cikti objectDefs'te tanimli olmali (ikon/isim/sprite oradan gelir).
   if (!GameData.def(recipe.output.itemId)) return false;
+  // Istasyon sarti (or. kamp atesi) varsa o esya da tanimli olmali.
+  if (recipe.station) {
+    if (typeof recipe.station !== 'string') return false;
+    if (!GameData.def(recipe.station)) return false;
+  }
   return true;
 }
 
@@ -37,7 +42,9 @@ function load() {
       inputs: recipe.inputs.map((input) => ({ itemId: input.itemId, count: input.count })),
       output: { itemId: recipe.output.itemId, count: recipe.output.count },
       repair: Boolean(recipe.repair),
-      repairAmount: Math.max(0, Math.floor(Number(recipe.repairAmount) || 0))
+      repairAmount: Math.max(0, Math.floor(Number(recipe.repairAmount) || 0)),
+      station: recipe.station || null,
+      stationRange: Number(recipe.stationRange) > 0 ? Number(recipe.stationRange) : 0
     };
     recipes.push(entry);
     byId.set(entry.id, entry);

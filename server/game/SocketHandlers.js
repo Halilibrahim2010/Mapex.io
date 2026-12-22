@@ -1596,15 +1596,35 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     });
 
     // Üretim: sunucu tarif + envanteri doğrular, sonucu yayınlar.
+    // Kamp ateşi gibi istasyon isteyen tariflerde oyuncunun yakınında ilgili
+    // yerleştirilmiş nesne yoksa ret nedeni istemciye bildirilir.
     socket.on('craft', (data) => {
       if (!data || typeof data.recipeId !== 'string') return;
+      const recipe = CraftingData.getRecipe(data.recipeId);
+      if (!recipe) {
+        socket.emit('craftFailed', { recipeId: data.recipeId, reason: 'recipe' });
+        return;
+      }
+      if (recipe.station) {
+        const player = players.get(socket.id);
+        const placed = (world && world.placed) || [];
+        if (!player || !Rules.craftingStationNearby(recipe, placed, player.x, player.y)) {
+          socket.emit('craftFailed', {
+            recipeId: data.recipeId,
+            reason: 'station',
+            station: recipe.station
+          });
+          return;
+        }
+      }
       const state = store.craft(socket.id, data.recipeId, data.slots);
       if (state) {
         socket.emit('inventoryState', state);
         void persistInventory(socket.id, state);
-        const recipe = CraftingData.getRecipe(data.recipeId);
-        achievements.recordCraft(socket.id, recipe && recipe.output ? recipe.output.itemId : null);
+        achievements.recordCraft(socket.id, recipe.output ? recipe.output.itemId : null);
         void grantXp(socket.id, 'craft');
+      } else {
+        socket.emit('craftFailed', { recipeId: data.recipeId, reason: 'failed' });
       }
     });
 
