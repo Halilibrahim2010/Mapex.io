@@ -45,6 +45,7 @@ const UNIT_TESTS = [
   'tent.test.mjs',
   'cooking.test.mjs',
   'golden-fish.test.mjs',
+  'minimap.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];

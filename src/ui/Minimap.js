@@ -21,6 +21,19 @@ const COLORS = {
   log: '#6b4a2a'
 };
 
+// Yere konmuş yapıların mini harita işaretleri: türüne göre renk/boyut.
+// JSON'daki placed nesneleri burada tek tek sayılmaz; bilinmeyen tür varsayılan
+// kahverengi noktayla gösterilir.
+const PLACED_MARKERS = {
+  campfire: { color: 0xff8a3c, radius: 3.2 },
+  tent: { color: 0x66d9c2, radius: 3.4 },
+  torch: { color: 0xffc04a, radius: 2.5 },
+  chest: { color: 0xffd45c, radius: 3 },
+  wood_fence: { color: 0xb08a62, radius: 2 },
+  stone_wall: { color: 0xa8aeb5, radius: 2.4 }
+};
+const DEFAULT_PLACED_MARKER = { color: 0xd0a070, radius: 3 };
+
 export class Minimap {
   constructor(scene) {
     this.scene = scene;
@@ -34,6 +47,15 @@ export class Minimap {
     this._lastPlayerY = null;
     this._overlayTimer = 0;
     this._chunkDots = new Map(); // chunk → statik harita noktaları önbelleği
+    this._facingAngle = -Math.PI / 2; // son hareket yönü (başlangıçta kuzey)
+    this._prevPlayerX = null;
+    this._prevPlayerY = null;
+  }
+
+  // Yerleştirilmiş nesne türüne göre harita işareti (renk + yarıçap).
+  placedMarker(record) {
+    const itemId = record && (record.itemId || (record.def && record.def.id));
+    return PLACED_MARKERS[itemId] || DEFAULT_PLACED_MARKER;
   }
 
   create() {
@@ -203,6 +225,16 @@ export class Minimap {
     const scene = this.scene;
     const player = scene.player;
     if (!player) return;
+    // Oyuncunun son hareket yönünü izle: harita ortasındaki ok bu yöne bakar.
+    if (this._prevPlayerX !== null && this._prevPlayerY !== null) {
+      const dx = player.x - this._prevPlayerX;
+      const dy = player.y - this._prevPlayerY;
+      if (Math.hypot(dx, dy) > 1.5) {
+        this._facingAngle = Math.atan2(dy, dx);
+      }
+    }
+    this._prevPlayerX = player.x;
+    this._prevPlayerY = player.y;
     const dt = Number(deltaMs) || 0;
     this.timer += dt;
     const moved = this._lastPlayerX === null
@@ -248,8 +280,16 @@ export class Minimap {
     }
     if (scene.placed && scene.placed.records) {
       for (const record of scene.placed.records.values()) {
-        const isLight = Boolean(record.def && record.def.light);
-        this._dot(record.x, record.y, isLight ? 0xff9a3c : 0xd0a070, 3);
+        const marker = this.placedMarker(record);
+        this._dot(record.x, record.y, marker.color, marker.radius);
+        // Yeniden doğuş çapası (çadır) ek halkayla vurgulanır.
+        if (record.def && record.def.placeable && record.def.placeable.respawnAnchor) {
+          const { mx, my } = this._toMap(record.x, record.y);
+          if (mx >= this.x && my >= this.y && mx <= this.x + SIZE && my <= this.y + SIZE) {
+            g.lineStyle(1.5, 0xbffff0, 0.85);
+            g.strokeCircle(mx, my, marker.radius + 1.6);
+          }
+        }
       }
     }
     if (scene.enemySystem && scene.enemySystem.enemies) {
@@ -273,6 +313,23 @@ export class Minimap {
         if (remote.sprite) this._dot(remote.sprite.x, remote.sprite.y, 0x66b3ff, 2.5);
       }
     }
+    // Oyuncu yön oku: harita ortasındaki beyaz üçgen.
+    const cx = this.x + SIZE / 2;
+    const cy = this.y + SIZE / 2;
+    const ang = this._facingAngle;
+    const tipX = cx + Math.cos(ang) * 7;
+    const tipY = cy + Math.sin(ang) * 7;
+    const backL = ang + 2.5;
+    const backR = ang - 2.5;
+    g.fillStyle(0xffffff, 0.92);
+    g.fillTriangle(
+      tipX,
+      tipY,
+      cx + Math.cos(backL) * 5,
+      cy + Math.sin(backL) * 5,
+      cx + Math.cos(backR) * 5,
+      cy + Math.sin(backR) * 5
+    );
   }
 
   destroy() {
