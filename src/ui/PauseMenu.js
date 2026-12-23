@@ -58,6 +58,11 @@ export class PauseMenu {
       if (performance.now() - (this.scene.escConsumedAt || 0) < 150) return;
       if (this.scene.achievementsOpen) {
         this.scene.toggleAchievements();
+      } else if (this.scene.bestiaryOpen) {
+        if (this.scene.bestiaryPanel) {
+          this.scene.bestiaryPanel.close();
+          this.scene.bestiaryOpen = false;
+        }
       } else if (this.scene.inventoryOpen == true) {
         this.scene.toggleInventory();
       } else {
@@ -104,6 +109,7 @@ export class PauseMenu {
       { label: 'Ayarlar', action: () => { self.close(); if (self.scene.settingsPanel) self.scene.settingsPanel.openPanel(() => self.toggle()); } },
       { label: 'Envanter', action: () => { self.close(); self.callbacks.onOpenInventory(); } },
       { label: 'Başarımlar', action: () => { self.close(); if (self.callbacks.onOpenAchievements) self.callbacks.onOpenAchievements(); } },
+      { label: 'Canavar Günlüğü', action: () => { self.close(); if (self.callbacks.onOpenBestiary) self.callbacks.onOpenBestiary(); } },
       { label: 'Dükkan', action: () => { self.close(); if (self.callbacks.onOpenShop) self.callbacks.onOpenShop(); } },
       { label: 'Nasıl Oynanır?', action: () => { self.close(); if (self.callbacks.onOpenHelp) self.callbacks.onOpenHelp(); } },
       { label: 'Ana Menü', action: () => {

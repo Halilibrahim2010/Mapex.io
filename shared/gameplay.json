@@ -1135,7 +1135,8 @@
           "Kırağı Bombası kullan (G): çevredeki düşmanları birkaç saniye yavaşlatır; kalabalık baskınlarda can kurtarır.",
           "Kum Hayaleti yalnızca çölde belirir; Çöl Camı düşürür. Çöl Camı + çilek + çubukla Çöl Şerbeti üret (can, enerji ve kısa hız).",
           "Canavarlar saat dilimlerine göre uyanır: Şafak Sürüsü 05:30-09:00, Kor Topçusu 12:00-15:30, Kırağı Dokuyucusu 15:30-18:30, Çöl Serabı 10:00-16:00, Gece Avcısı 18:30-04:00.",
-          "Her türün felsefesi farklıdır: sürü birlikte güçlenir, Kor Topçusu uzaktan yelpaze atar, Kırağı Dokuyucusu yaklaşınca ışınlanır, Çöl Serabı yanına sıçrar, Gece Avcısı arkadan vurur."
+          "Her türün felsefesi farklıdır: sürü birlikte güçlenir, Kor Topçusu uzaktan yelpaze atar, Kırağı Dokuyucusu yaklaşınca ışınlanır, Çöl Serabı yanına sıçrar, Gece Avcısı arkadan vurur.",
+          "N: canavar günlüğü — türlerin saat pencereleri, felsefeleri ve ganimetleri."
         ]
       },
       {

@@ -419,4 +419,11 @@ export class DayNightCycle {
     const minute = Math.floor((((this.elapsedMs / this.dayLength()) * 24) % 1) * 60);
     return String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
   }
+
+  // Gün içi dakika (0-1439): canavar zaman pencereleriyle karşılaştırmak için.
+  currentMinutes() {
+    const total = (this.elapsedMs / this.dayLength()) * 24 * 60;
+    const wrapped = ((total % 1440) + 1440) % 1440;
+    return Math.floor(wrapped);
+  }
 }

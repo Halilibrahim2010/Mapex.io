@@ -431,6 +431,9 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       .then(task)
       .catch((error) => console.warn('[auth] envanter yazılamadı:', error.message));
     pendingWrites.set(socket.id, next);
+    next.finally(() => {
+      if (pendingWrites.get(socket.id) === next) pendingWrites.delete(socket.id);
+    });
     return next;
   }
 
@@ -1289,7 +1292,26 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     // Yerdeki eşyalar herkes görsün.
     socket.on('drop', (data) => {
       if (!data) return;
-      const result = store.breakdown(socket.id, data.itemId, data.n, data.x, data.y);
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      let dx = Number(data.x);
+      let dy = Number(data.y);
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+        dx = Number(player.x) || 0;
+        dy = Number(player.y) || 0;
+      }
+      // Üretimde eşya yalnızca oyuncunun yanına bırakılabilir; istemci
+      // koordinat uydurup eşyayı haritanın öbür ucuna taşıyamaz.
+      if (process.env.MAPEX_ALLOW_TEST_HOOKS !== '1') {
+        const px = Number(player.x) || 0;
+        const py = Number(player.y) || 0;
+        const maxDist = 180;
+        if (Math.hypot(dx - px, dy - py) > maxDist) {
+          dx = px;
+          dy = py;
+        }
+      }
+      const result = store.breakdown(socket.id, data.itemId, data.n, dx, dy);
       if (!result) return;
       socket.emit('inventoryState', result.snapshot);
       io.emit('dropsSpawned', { drops: result.drops });
@@ -1342,8 +1364,16 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     socket.on('inventoryDrop', (data) => {
       if (!inventoryUsable()) return;
       const player = players.get(socket.id);
-      const x = Number.isFinite(Number(data && data.x)) ? Number(data.x) : (player ? Number(player.x) || 0 : 0);
-      const y = Number.isFinite(Number(data && data.y)) ? Number(data.y) : (player ? Number(player.y) || 0 : 0);
+      let x = Number.isFinite(Number(data && data.x)) ? Number(data.x) : (player ? Number(player.x) || 0 : 0);
+      let y = Number.isFinite(Number(data && data.y)) ? Number(data.y) : (player ? Number(player.y) || 0 : 0);
+      if (process.env.MAPEX_ALLOW_TEST_HOOKS !== '1' && player) {
+        const px = Number(player.x) || 0;
+        const py = Number(player.y) || 0;
+        if (Math.hypot(x - px, y - py) > 180) {
+          x = px;
+          y = py;
+        }
+      }
       const result = store.dropCursor ? store.dropCursor(socket.id, x, y) : null;
       if (!result) return;
       socket.emit('inventoryState', result.snapshot);
@@ -1824,6 +1854,14 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
           persistPlayerStateNow(socket.id, player);
         }
       }
+      // Enerji kazancı sunucu durumuna da yansır; istemci enerji paketleri
+      // yalnızca düşüş kabul ettiği için aksi halde tüketimden sonra sunucu
+      // enerjisi eski düşük değerde kalırdı.
+      if (energyGain > 0) {
+        const maxEnergy = Number(player.maxEnergy) > 0 ? Number(player.maxEnergy) : 100;
+        const currentEnergy = Number.isFinite(Number(player.energy)) ? Number(player.energy) : maxEnergy;
+        player.energy = Math.min(maxEnergy, currentEnergy + energyGain);
+      }
       if (cfg.damageReduction && Number(cfg.damageReduction.durationMs) > 0) {
         const mult = Number(cfg.damageReduction.multiplier);
         player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
@@ -2010,7 +2048,6 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       lastHarvestAt.delete(socket.id);
       pendingPickups.delete(socket.id);
       economyLocks.delete(socket.id);
-      pendingWrites.delete(socket.id);
       chat.forget(socket.id);
       sessionOf.delete(socket.id);
       guestNames.release(socket.id);
@@ -2125,7 +2162,23 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     return result;
   }
 
-  return { debugState, runCommand, adminStore, achievements, worldLoadPromise };
+  // Kapanışta bekleyen envanter/dünya yazmalarını ve hesap dosyası
+  // gecikmeli kaydını tamamlar; veri kaybı olmadan kapanmayı sağlar.
+  async function flushPendingWrites() {
+    await Promise.allSettled(Array.from(pendingWrites.values()));
+    await worldWriteChain.catch(() => {});
+    if (repository && typeof repository.flushAccounts === 'function') {
+      try { repository.flushAccounts(); } catch (error) { /* yoksay */ }
+    }
+    if (repository && typeof repository.flush === 'function') {
+      try { await repository.flush(); } catch (error) { /* yoksay */ }
+    }
+  }
+
+  return {
+    debugState, runCommand, adminStore, achievements, worldLoadPromise,
+    flushPendingWrites
+  };
 }
 
 module.exports = { attachSocketHandlers };

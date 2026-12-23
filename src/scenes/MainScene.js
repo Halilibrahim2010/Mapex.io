@@ -37,6 +37,7 @@ import { ChatBox } from '../chat/ChatBox.js';
 import { ChatNotice } from '../chat/ChatNotice.js';
 import { EventBanner } from '../ui/EventBanner.js';
 import { AchievementsPanel } from '../ui/AchievementsPanel.js';
+import { BestiaryPanel } from '../ui/BestiaryPanel.js';
 import { HelpPanel } from '../ui/HelpPanel.js';
 import { ChestPanel } from '../ui/ChestPanel.js';
 import { ShopPanel } from '../ui/ShopPanel.js';
@@ -89,6 +90,7 @@ export class MainScene extends Phaser.Scene {
     this.settingsOpen = false;
     this.chatOpen = false;
     this.achievementsOpen = false;
+    this.bestiaryOpen = false;
     this.unlockedAchievements = new Set();
     this.sfx = new SoundFX();
 
@@ -135,10 +137,12 @@ export class MainScene extends Phaser.Scene {
       onOpenInventory: () => this.toggleInventory(),
       onOpenAchievements: () => this.toggleAchievements(),
       onOpenHelp: () => this.openHelp(),
+      onOpenBestiary: () => this.toggleBestiary(),
       onOpenShop: () => this.openShop(true),
       onStateChange: (open) => { this.menuOpen = open; }
     });
     this.achievementsPanel = new AchievementsPanel(this);
+    this.bestiaryPanel = new BestiaryPanel(this);
     this.helpPanel = new HelpPanel(this);
     this.chestPanel = new ChestPanel(this);
     this.shopPanel = new ShopPanel(this);
@@ -271,8 +275,8 @@ export class MainScene extends Phaser.Scene {
   _isWorldInputBlocked() {
     if (!this.isStarted || this.dead) return true;
     if (this.menuOpen || this.settingsOpen || this.chatOpen || this.inventoryOpen
-      || this.achievementsOpen || this.chestOpen || this.helpOpen || this.shopOpen
-      || this.tradeOpen) return true;
+      || this.achievementsOpen || this.bestiaryOpen || this.chestOpen || this.helpOpen
+      || this.shopOpen || this.tradeOpen) return true;
     if (this.settingsPanel && this.settingsPanel.open) return true;
     return false;
   }
@@ -299,6 +303,16 @@ export class MainScene extends Phaser.Scene {
     }
     // Başarımlar paneli açıkken diğer oyun tuşları çalışmaz.
     if (this.achievementsOpen) return;
+    if (this.bestiaryOpen && (event.key === 'n' || event.key === 'N')) {
+      this.toggleBestiary();
+      return;
+    }
+    if (this.bestiaryOpen && event.key === 'Escape') {
+      this.toggleBestiary();
+      this.escConsumedAt = performance.now();
+      return;
+    }
+    if (this.bestiaryOpen) return;
     // Başka bir modal açıksa (menü/ayarlar/sohbet/envanter/sandık/yardım/dükkan)
     // kısayol tuşları arka planda işlev tetiklemez.
     if (this._isWorldInputBlocked()) return;
@@ -308,6 +322,10 @@ export class MainScene extends Phaser.Scene {
     }
     if ((event.key === 'm' || event.key === 'M') && !event.ctrlKey && !event.altKey && !event.metaKey) {
       if (this.minimap) this.minimap.toggle();
+      return;
+    }
+    if ((event.key === 'n' || event.key === 'N') && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      this.toggleBestiary();
       return;
     }
     if ((event.key === 't' || event.key === 'T') && !event.ctrlKey && !event.altKey && !event.metaKey) {
@@ -803,6 +821,7 @@ export class MainScene extends Phaser.Scene {
       this.inventoryOpen = false;
     }
     if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
+    if (this.bestiaryPanel && this.bestiaryPanel.isOpen) this.toggleBestiary();
     if (this.chestPanel && this.chestPanel.isOpen) this.chestPanel.close();
     if (this.helpPanel && this.helpPanel.isOpen) this.helpPanel.close();
     if (this.shopPanel && this.shopPanel.isOpen) this.shopPanel.close();
@@ -987,6 +1006,20 @@ export class MainScene extends Phaser.Scene {
     } else {
       setTimeout(show, delay);
     }
+  }
+
+  // Canavar Günlüğü: türlerin saat pencereleri, felsefeleri ve ganimetleri;
+  // oyunu durdurur, N/ESC veya tekrar çağrı ile kapanır.
+  toggleBestiary() {
+    if (!this.bestiaryPanel) return;
+    if (this.bestiaryPanel.isOpen) {
+      this.bestiaryPanel.close();
+      this.bestiaryOpen = false;
+      return;
+    }
+    if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
+    this.bestiaryPanel.show();
+    this.bestiaryOpen = true;
   }
 
   // Başarımlar paneli: oyunu durdurur, K/ESC veya tekrar çağrı ile kapanır.

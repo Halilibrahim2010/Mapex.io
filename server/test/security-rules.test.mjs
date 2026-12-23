@@ -18,6 +18,7 @@ const { GameWorld } = require('../game/GameWorld.js');
 const { InventoryStore } = require('../game/InventoryStore.js');
 const { GameClock, PlayerRegistry } = require('../game/GameClock.js');
 const DebugCommands = require('../game/DebugCommands.js');
+const { clientIp } = require('../auth/middleware.js');
 
 // --- 1. İsim ve karakter doğrulaması ----------------------------------------
 {
@@ -85,6 +86,24 @@ const DebugCommands = require('../game/DebugCommands.js');
   check('yönetici olmayanın /tp isteği reddedilir',
     !(await DebugCommands.run(ctx('guest'), '/tp 10 10')).ok);
   try { fs.unlinkSync(adminFile); } catch (error) { /* yoksay */ }
+}
+
+// --- 3. Hız sınırı IP'si sahte başlıkla değiştirilemez ----------------------
+{
+  const req = {
+    headers: { 'x-forwarded-for': '1.2.3.4, 5.6.7.8' },
+    ip: '10.0.0.7',
+    socket: { remoteAddress: '::ffff:10.0.0.7' }
+  };
+  const saved = process.env.MAPEX_TRUST_PROXY;
+  delete process.env.MAPEX_TRUST_PROXY;
+  check('x-forwarded-for güvenilmeyen ortamda yok sayılır',
+    clientIp(req) === '10.0.0.7', clientIp(req));
+  process.env.MAPEX_TRUST_PROXY = '1';
+  check('MAPEX_TRUST_PROXY=1 iken ilk x-forwarded-for kullanılır',
+    clientIp(req) === '1.2.3.4', clientIp(req));
+  if (saved === undefined) delete process.env.MAPEX_TRUST_PROXY;
+  else process.env.MAPEX_TRUST_PROXY = saved;
 }
 
 console.log(failed ? `\n${failed} kontrol başarısız` : '\nGüvenlik kuralları testleri geçti');

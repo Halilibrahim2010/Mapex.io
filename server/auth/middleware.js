@@ -4,10 +4,14 @@
 const { GuestSession } = require('./GuestSession');
 const { AccountSession } = require('./AccountSession');
 
-// İstekten IP adresi (proxy arkasında x-forwarded-for'a güvenilir).
+// İstekten IP adresi. x-forwarded-for yalnızca güvenilir bir ters proxy
+// arkasında (MAPEX_TRUST_PROXY=1) dikkate alınır; aksi halde istemci başlık
+// uydurarak hız sınırını atlatamaz.
 function clientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length) return forwarded.split(',')[0].trim();
+  if (process.env.MAPEX_TRUST_PROXY === '1') {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.length) return forwarded.split(',')[0].trim();
+  }
   return String(req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '') || '0.0.0.0';
 }
 

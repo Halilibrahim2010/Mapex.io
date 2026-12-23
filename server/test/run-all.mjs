@@ -68,7 +68,8 @@ const UNIT_TESTS = [
   'polish.test.mjs',
   'performance.test.mjs',
   'enemy-philosophy.test.mjs',
-  'security-rules.test.mjs'
+  'security-rules.test.mjs',
+  'bestiary.test.mjs'
 ];
 
 const E2E_TESTS = [

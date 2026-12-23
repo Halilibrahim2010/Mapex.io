@@ -76,12 +76,24 @@ async function main() {
     animals.slice(0, 3).map((animal) => [animal.name, animal.health]));
 
   // Çiğ et garantili düşüren bir tür seç (Civciv gibi yalnız tüy düşüren
-  // hayvanlar ilk sırada olabilir; test tesadüfe bağlı kalmasın).
-  const target = animals.find((animal) => {
+  // hayvanlar ilk sırada olabilir; test tesadüfe bağlı kalmasın). Uygun tür
+  // henüz doğmadıysa kısa süre bekle.
+  const meatLoot = (animal) => {
     const loot = ((WILDLIFE.animals || {})[animal.name] || {}).loot || [];
     return loot.some((entry) => entry && entry.itemId === 'raw_meat'
       && (entry.chance === undefined || Number(entry.chance) >= 1));
-  }) || animals[0];
+  };
+  let target = animals.find(meatLoot);
+  for (let i = 0; i < 30 && !target; i++) {
+    await sleep(250);
+    const frame = last(events.animalsState);
+    if (frame && Array.isArray(frame.animals)) {
+      animals = frame.animals.filter((a) => !a.dead);
+      target = animals.find(meatLoot);
+    }
+  }
+  check('çiğ et düşüren bir av türü doğdu', Boolean(target), animals.map((a) => a.name).join(','));
+  if (!target) target = animals[0];
   const xpBefore = Number(last(events.sessionState)?.economy?.xp || 0);
 
   // 2) Uzaktaki vuruş reddedilmeli (oyuncu hayvandan uzakta dururken).

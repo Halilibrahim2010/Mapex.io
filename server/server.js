@@ -148,10 +148,24 @@ function startTerminal() {
       exited = true;
       process.exit(0);
     };
-    try { io.close(); } catch (error) { /* yoksay */ }
-    try { server.close(done); } catch (error) { done(); }
-    const timer = setTimeout(done, 1500);
-    if (timer.unref) timer.unref();
+    // Önce bekleyen kalıcılık yazmalarını tamamla, sonra bağlantıları kapat.
+    let closed = false;
+    let guard = null;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      if (guard) clearTimeout(guard);
+      try { io.close(); } catch (error) { /* yoksay */ }
+      try { server.close(done); } catch (error) { done(); }
+      const timer = setTimeout(done, 1500);
+      if (timer.unref) timer.unref();
+    };
+    const flush = gameHandlers && typeof gameHandlers.flushPendingWrites === 'function'
+      ? gameHandlers.flushPendingWrites()
+      : Promise.resolve();
+    Promise.resolve(flush).catch(() => {}).then(close);
+    guard = setTimeout(close, 1800);
+    if (guard.unref) guard.unref();
   };
   console.log(
     "[Terminal] /komut yazabilirsin (örn. /help, /hitbox on, /grid on). Kapat: /exit",

@@ -47179,6 +47179,9 @@ var require_SocketHandlers = __commonJS({
         const previous = pendingWrites.get(socket.id) || Promise.resolve();
         const next = previous.then(task).catch((error) => console.warn("[auth] envanter yaz\u0131lamad\u0131:", error.message));
         pendingWrites.set(socket.id, next);
+        next.finally(() => {
+          if (pendingWrites.get(socket.id) === next) pendingWrites.delete(socket.id);
+        });
         return next;
       }
       function inventoryItemsFromSnapshot(snapshot) {
@@ -47896,7 +47899,24 @@ var require_SocketHandlers = __commonJS({
         });
         socket.on("drop", (data) => {
           if (!data) return;
-          const result = store2.breakdown(socket.id, data.itemId, data.n, data.x, data.y);
+          const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          let dx = Number(data.x);
+          let dy = Number(data.y);
+          if (!Number.isFinite(dx) || !Number.isFinite(dy)) {
+            dx = Number(player.x) || 0;
+            dy = Number(player.y) || 0;
+          }
+          if (process.env.MAPEX_ALLOW_TEST_HOOKS !== "1") {
+            const px = Number(player.x) || 0;
+            const py = Number(player.y) || 0;
+            const maxDist = 180;
+            if (Math.hypot(dx - px, dy - py) > maxDist) {
+              dx = px;
+              dy = py;
+            }
+          }
+          const result = store2.breakdown(socket.id, data.itemId, data.n, dx, dy);
           if (!result) return;
           socket.emit("inventoryState", result.snapshot);
           io2.emit("dropsSpawned", { drops: result.drops });
@@ -47941,8 +47961,16 @@ var require_SocketHandlers = __commonJS({
         socket.on("inventoryDrop", (data) => {
           if (!inventoryUsable()) return;
           const player = players2.get(socket.id);
-          const x = Number.isFinite(Number(data && data.x)) ? Number(data.x) : player ? Number(player.x) || 0 : 0;
-          const y = Number.isFinite(Number(data && data.y)) ? Number(data.y) : player ? Number(player.y) || 0 : 0;
+          let x = Number.isFinite(Number(data && data.x)) ? Number(data.x) : player ? Number(player.x) || 0 : 0;
+          let y = Number.isFinite(Number(data && data.y)) ? Number(data.y) : player ? Number(player.y) || 0 : 0;
+          if (process.env.MAPEX_ALLOW_TEST_HOOKS !== "1" && player) {
+            const px = Number(player.x) || 0;
+            const py = Number(player.y) || 0;
+            if (Math.hypot(x - px, y - py) > 180) {
+              x = px;
+              y = py;
+            }
+          }
           const result = store2.dropCursor ? store2.dropCursor(socket.id, x, y) : null;
           if (!result) return;
           socket.emit("inventoryState", result.snapshot);
@@ -48396,6 +48424,11 @@ var require_SocketHandlers = __commonJS({
               persistPlayerStateNow(socket.id, player);
             }
           }
+          if (energyGain > 0) {
+            const maxEnergy = Number(player.maxEnergy) > 0 ? Number(player.maxEnergy) : 100;
+            const currentEnergy = Number.isFinite(Number(player.energy)) ? Number(player.energy) : maxEnergy;
+            player.energy = Math.min(maxEnergy, currentEnergy + energyGain);
+          }
           if (cfg.damageReduction && Number(cfg.damageReduction.durationMs) > 0) {
             const mult = Number(cfg.damageReduction.multiplier);
             player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
@@ -48561,7 +48594,6 @@ var require_SocketHandlers = __commonJS({
           lastHarvestAt.delete(socket.id);
           pendingPickups.delete(socket.id);
           economyLocks.delete(socket.id);
-          pendingWrites.delete(socket.id);
           chat.forget(socket.id);
           sessionOf.delete(socket.id);
           guestNames.release(socket.id);
@@ -48674,7 +48706,31 @@ var require_SocketHandlers = __commonJS({
         }
         return result;
       }
-      return { debugState, runCommand, adminStore: adminStore2, achievements, worldLoadPromise };
+      async function flushPendingWrites() {
+        await Promise.allSettled(Array.from(pendingWrites.values()));
+        await worldWriteChain.catch(() => {
+        });
+        if (repository && typeof repository.flushAccounts === "function") {
+          try {
+            repository.flushAccounts();
+          } catch (error) {
+          }
+        }
+        if (repository && typeof repository.flush === "function") {
+          try {
+            await repository.flush();
+          } catch (error) {
+          }
+        }
+      }
+      return {
+        debugState,
+        runCommand,
+        adminStore: adminStore2,
+        achievements,
+        worldLoadPromise,
+        flushPendingWrites
+      };
     }
     module2.exports = { attachSocketHandlers: attachSocketHandlers2 };
   }
@@ -49857,8 +49913,10 @@ var require_middleware = __commonJS({
     var { GuestSession } = require_GuestSession();
     var { AccountSession } = require_AccountSession();
     function clientIp(req) {
-      const forwarded = req.headers["x-forwarded-for"];
-      if (typeof forwarded === "string" && forwarded.length) return forwarded.split(",")[0].trim();
+      if (process.env.MAPEX_TRUST_PROXY === "1") {
+        const forwarded = req.headers["x-forwarded-for"];
+        if (typeof forwarded === "string" && forwarded.length) return forwarded.split(",")[0].trim();
+      }
       return String(req.ip || req.socket?.remoteAddress || "").replace(/^::ffff:/, "") || "0.0.0.0";
     }
     function bearerToken(req) {
@@ -50117,17 +50175,29 @@ function startTerminal() {
       exited = true;
       process.exit(0);
     };
-    try {
-      io.close();
-    } catch (error) {
-    }
-    try {
-      server.close(done);
-    } catch (error) {
-      done();
-    }
-    const timer = setTimeout(done, 1500);
-    if (timer.unref) timer.unref();
+    let closed = false;
+    let guard = null;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      if (guard) clearTimeout(guard);
+      try {
+        io.close();
+      } catch (error) {
+      }
+      try {
+        server.close(done);
+      } catch (error) {
+        done();
+      }
+      const timer = setTimeout(done, 1500);
+      if (timer.unref) timer.unref();
+    };
+    const flush = gameHandlers && typeof gameHandlers.flushPendingWrites === "function" ? gameHandlers.flushPendingWrites() : Promise.resolve();
+    Promise.resolve(flush).catch(() => {
+    }).then(close);
+    guard = setTimeout(close, 1800);
+    if (guard.unref) guard.unref();
   };
   console.log(
     "[Terminal] /komut yazabilirsin (\xF6rn. /help, /hitbox on, /grid on). Kapat: /exit"

@@ -43,6 +43,7 @@ const modules = [
   'src/ui/AccountRules.js',
   'src/ui/EventBanner.js',
   'src/ui/AchievementsPanel.js',
+  'src/ui/BestiaryPanel.js',
   'src/ui/HelpPanel.js',
   'src/ui/ChestPanel.js',
   'src/ui/ShopPanel.js',

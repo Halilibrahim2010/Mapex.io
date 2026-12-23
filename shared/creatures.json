@@ -264,6 +264,7 @@
         "philosophy": {
           "id": "dawnPack",
           "label": "Şafak Sürüsü",
+          "description": "Sürü halinde avlanır; kalabalıkta her vuruşu %20 daha serttir.",
           "packDamageMult": 1.2,
           "packRadius": 180
         }
@@ -332,6 +333,7 @@
         "philosophy": {
           "id": "nightStalker",
           "label": "Gece Avcısı",
+          "description": "Arkadan vurduğunda %35 daha çok hasar verir, sonra kısa süre geri çekilir.",
           "backstabMult": 1.35,
           "retreatMs": 600,
           "retreatDistance": 70
@@ -415,6 +417,7 @@
         "philosophy": {
           "id": "emberArtillery",
           "label": "Kor Topçusu",
+          "description": "Uzaktan üçlü alev yelpazesi açar; yaklaşan oyuncuya tek mermi atar.",
           "salvoCount": 3,
           "salvoSpreadRad": 0.16,
           "salvoMinDistance": 200,
@@ -505,6 +508,7 @@
         "philosophy": {
           "id": "frostWeaver",
           "label": "Kırağı Dokuyucusu",
+          "description": "Çok yaklaşan oyuncudan ışınlanarak kaçar ve buz mermisiyle yavaşlatır.",
           "blinkDistance": 130,
           "blinkCooldownMs": 4200,
           "blinkTriggerRange": 100,
@@ -588,6 +592,7 @@
         "philosophy": {
           "id": "sandMirage",
           "label": "Çöl Serabı",
+          "description": "Kumun içinde kaybolup oyuncunun yanına sıçrar; çölde pusu kurar.",
           "dashCooldownMs": 4800,
           "dashRange": 330,
           "dashMinRange": 90,
@@ -673,6 +678,7 @@
         "philosophy": {
           "id": "ruinGuardian",
           "label": "Harabe Muhafızı",
+          "description": "Yuvasından ayrılmaz; harabe sınırları içinde %25 daha sert vurur.",
           "homeDamageMult": 1.25
         }
       }
