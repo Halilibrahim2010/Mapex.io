@@ -116,6 +116,10 @@ function texts(panel) {
       && page1.includes('Kırağı Parçası') && page1.includes('Çöl Camı'), page1);
   check('gece 20:00’de Gece Avcısı AKTİF, Şafak Sürüsü UYKUDA',
     page1.includes('AKTİF') && page1.includes('UYKUDA'), page1);
+  panel.setKills({ 'Mor Canavar': 3 });
+  const withKills = texts(panel).join('\n');
+  check('öldürülen canavar sayısı günlükte görünür',
+    withKills.includes('Avlanan: 3') && withKills.includes('Avlanan: 0'), withKills);
 
   panel.setPage(1);
   const page2 = texts(panel).join('\n');
@@ -144,6 +148,17 @@ function texts(panel) {
   checkDef('Mor Canavar', 'UYKUDA');
   checkDef('Ateş Canavarı', 'UYKUDA');
   panel.close();
+}
+
+// --- 2b. Pencere duyuru şablonları JSON'da tanımlı -------------------------
+{
+  const gameplay = JSON.parse(fs.readFileSync(path.join(root, 'shared', 'gameplay.json'), 'utf8'));
+  const open = gameplay.events && gameplay.events.enemyWindowOpen;
+  const close = gameplay.events && gameplay.events.enemyWindowClose;
+  check('pencere açılış/kapanış duyuru şablonları JSON olaylarında var',
+    Boolean(open && close && open.title.includes('{name}') && open.text.includes('{window}')
+      && open.text.includes('{philosophy}') && open.text.includes('{description}')
+      && close.title.includes('{name}') && close.text.includes('{window}')));
 }
 
 // --- 3. Kanlı ay ve yuva ----------------------------------------------------

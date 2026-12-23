@@ -1,7 +1,7 @@
 // Oyun sahnesi: yalnızca sistemleri kurar ve her frame onları çalıştırır.
 // Oyun mantığı sistemlerde (world/, systems/, ui/) yaşar; sahne ince kalır.
-import { getGameData, statsList, getCharacters, getCombatDefs, getEventsDefs, getFishingDefs, getObjectDef as getGameItemDef, getMenuBackgroundSettings } from '../core/ObjectDefs.js';
-import { isRangedWeapon, meleeAttackProfile } from '../core/SharedRules.js';
+import { getGameData, statsList, getCharacters, getCombatDefs, getEventsDefs, getFishingDefs, getObjectDef as getGameItemDef, getMenuBackgroundSettings, getEnemyDefs, getPingDefs } from '../core/ObjectDefs.js';
+import { isRangedWeapon, meleeAttackProfile, isEnemyWindowActive, enemyWindowText, philosophyOf } from '../core/SharedRules.js';
 import { consumeStartRequest } from '../core/StartRequest.js';
 import { WorldGenerator } from '../core/WorldGenerator.js';
 import { safeSpawnPoint } from '../world/SpawnPoint.js';
@@ -78,6 +78,9 @@ export class MainScene extends Phaser.Scene {
     this.menuScrollX = null;
     this.menuStartX = null;
     this.menuElapsedMs = 0;
+    this.mapPings = [];
+    this.mapPingGraphics = null;
+    this._domBlockMiddle = null;
   }
 
   create() {
@@ -91,6 +94,11 @@ export class MainScene extends Phaser.Scene {
     this.chatOpen = false;
     this.achievementsOpen = false;
     this.bestiaryOpen = false;
+    this.bestiaryKills = {};
+    this.mapPings = [];
+    this.mapPingGraphics = null;
+    this._enemyWindowState = new Map();
+    this._enemyWindowsReady = false;
     this.unlockedAchievements = new Set();
     this.sfx = new SoundFX();
 
@@ -161,6 +169,7 @@ export class MainScene extends Phaser.Scene {
 
     this._startMenuBackground();
     this._bindInput();
+    this._installMiddleClickGuard();
     this._updateMenuLayers();
 
     this.scale.on('resize', (gameSize) => {
@@ -256,6 +265,29 @@ export class MainScene extends Phaser.Scene {
   _removedSet(kind) {
     if (!this.removedByKind[kind]) this.removedByKind[kind] = new Set();
     return this.removedByKind[kind];
+  }
+
+  // Orta fare tuşu tarayıcının otomatik kaydırmasını tetiklemesin; işaretçi
+  // bırakma girdisi Phaser'a ulaşsın. Dinleyici sahne kapanırken temizlenir.
+  _installMiddleClickGuard() {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    if (this._domBlockMiddle) return;
+    this._domBlockMiddle = (event) => {
+      if (event && event.button === 1) event.preventDefault();
+    };
+    window.addEventListener('mousedown', this._domBlockMiddle, { passive: false });
+    window.addEventListener('auxclick', this._domBlockMiddle, { passive: false });
+    if (this.events && typeof this.events.once === 'function') {
+      this.events.once('shutdown', () => this._removeMiddleClickGuard());
+    }
+  }
+
+  _removeMiddleClickGuard() {
+    if (typeof window === 'undefined' || typeof window.removeEventListener !== 'function') return;
+    if (!this._domBlockMiddle) return;
+    window.removeEventListener('mousedown', this._domBlockMiddle);
+    window.removeEventListener('auxclick', this._domBlockMiddle);
+    this._domBlockMiddle = null;
   }
 
   _bindInput() {
@@ -469,6 +501,11 @@ export class MainScene extends Phaser.Scene {
 
   _pointerDown(pointer) {
     if (this._isWorldInputBlocked()) return;
+    if (pointer && pointer.button === 1) {
+      const point = this._worldPoint(pointer);
+      this._sendMapPing(point.x, point.y);
+      return;
+    }
     if (pointer && pointer.button !== undefined && pointer.button !== 0) return;
     const point = this._worldPoint(pointer);
     const cursorX = point.x + CURSOR_TIP_OFFSET_X;
@@ -911,6 +948,93 @@ export class MainScene extends Phaser.Scene {
     this.network.sendViewport(width, height);
   }
 
+  // Orta fare: sunucuya/çevrimdışı sunucuya harita işaretçisi isteği gönder.
+  // Menzil, bekleme süresi ve isim doğrulaması sunucudadır.
+  _sendMapPing(worldX, worldY) {
+    const x = Number(worldX);
+    const y = Number(worldY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const cfg = getPingDefs();
+    if (!cfg.enabled) return;
+    if (this.network && typeof this.network.sendPing === 'function') {
+      this.network.sendPing(x, y);
+    }
+  }
+
+  // Sunucudan/çevrimdışı sunucudan gelen işaretçi: dünyada ve mini haritada
+  // süresi dolana kadar parlar. Konum ve renk yalnızca doğrulanmış veriyle
+  // kullanılır; bozuk yükler sessizce yok sayılır.
+  onMapPing(data) {
+    if (!data) return;
+    const x = Number(data.x);
+    const y = Number(data.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const now = Date.now();
+    const durationMs = Math.max(1200, Math.min(15000, Number(data.durationMs) || 4500));
+    const rawColor = Number(data.color);
+    const color = Number.isFinite(rawColor) ? (rawColor >>> 0) : 0xffe066;
+    const name = String(data.name || 'Oyuncu').slice(0, 24);
+    const ping = {
+      id: String(data.id || 'ping').slice(0, 64),
+      name,
+      x,
+      y,
+      at: now,
+      durationMs,
+      expiresAt: now + durationMs,
+      color
+    };
+    this.mapPings = (Array.isArray(this.mapPings) ? this.mapPings : [])
+      .filter((entry) => entry && Number(entry.expiresAt) > now);
+    this.mapPings.push(ping);
+    if (this.mapPings.length > 12) this.mapPings.splice(0, this.mapPings.length - 12);
+    if (this.eventBanner) {
+      const own = Boolean(this.playerName && name === this.playerName);
+      this.eventBanner.push({
+        id: `mapPing:${ping.id}:${now}`,
+        kind: 'notice',
+        title: own ? 'İşaret Bırakıldı' : 'Harita İşareti',
+        text: own ? 'İşaretçi dünyada ve mini haritada görünüyor.' : `${name} haritada bir noktayı işaretledi.`,
+        durationMs: Math.min(2400, durationMs)
+      });
+    }
+  }
+
+  // Aktif harita işaretçilerini dünya katmanında çizer: iç içe dalga halkası,
+  // baklava ucu ve yukarı bakan kısa ışın. Süresi dolanlar her karede atılır.
+  _updateMapPings() {
+    const now = Date.now();
+    if (Array.isArray(this.mapPings) && this.mapPings.length) {
+      this.mapPings = this.mapPings.filter((ping) => ping && Number(ping.expiresAt) > now);
+    }
+    if (!Array.isArray(this.mapPings) || !this.mapPings.length) {
+      if (this.mapPingGraphics) this.mapPingGraphics.clear();
+      return;
+    }
+    if (!this.mapPingGraphics) {
+      this.mapPingGraphics = this.add.graphics().setDepth(8990);
+    }
+    const g = this.mapPingGraphics;
+    g.clear();
+    for (const ping of this.mapPings) {
+      const elapsed = Math.max(0, now - ping.at);
+      const life = Math.max(0.2, 1 - elapsed / Math.max(1, ping.durationMs));
+      const phase = (elapsed % 900) / 900;
+      const color = Number.isFinite(Number(ping.color)) ? Number(ping.color) : 0xffe066;
+      g.lineStyle(2.5, color, 0.7 * life);
+      g.strokeCircle(ping.x, ping.y, 12 + phase * 40);
+      g.lineStyle(2, color, 0.95 * life);
+      g.strokeCircle(ping.x, ping.y, 11);
+      g.fillStyle(color, 0.95 * life);
+      g.fillTriangle(ping.x, ping.y - 8, ping.x + 8, ping.y, ping.x - 8, ping.y);
+      g.fillTriangle(ping.x, ping.y + 8, ping.x + 8, ping.y, ping.x - 8, ping.y);
+      g.lineStyle(2, color, 0.7 * life);
+      g.lineBetween(ping.x, ping.y - 18, ping.x, ping.y - 54);
+      g.lineBetween(ping.x - 7, ping.y - 46, ping.x, ping.y - 54);
+      g.lineBetween(ping.x + 7, ping.y - 46, ping.x, ping.y - 54);
+    }
+  }
+
   _pointerMove(pointer) {
     const point = this._worldPoint(pointer);
     this.chopCursor = { x: point.x + CURSOR_TIP_OFFSET_X, y: point.y + CURSOR_TIP_OFFSET_Y };
@@ -1018,6 +1142,7 @@ export class MainScene extends Phaser.Scene {
       return;
     }
     if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
+    this.bestiaryPanel.setKills(this.bestiaryKills);
     this.bestiaryPanel.show();
     this.bestiaryOpen = true;
   }
@@ -1950,9 +2075,55 @@ export class MainScene extends Phaser.Scene {
     if (!data) return;
     const x = Number(data.x) || 0;
     const y = Number(data.y) || 0;
+    if (data.name) {
+      this.bestiaryKills[data.name] = (Number(this.bestiaryKills[data.name]) || 0) + 1;
+    }
     if (this.sfx && this.sfx.enemyDown) this.sfx.enemyDown();
     this.spawnClickEffect(x, y);
     this.spawnKillBurst(x, y);
+  }
+
+  // Canavar saat penceresi açılıp kapanırken oyuncuyu bilgilendirir. Kanlı ay
+  // sırasında tüm doğal türler zaten uyanık olduğundan ayrı ayrı duyuru
+  // yapılmaz; kanlı ayın kendi bildirimi vardır.
+  _syncEnemyWindowAnnouncements() {
+    if (!this.isStarted || !this.dayNight) return;
+    const minutes = typeof this.dayNight.currentMinutes === 'function'
+      ? this.dayNight.currentMinutes()
+      : null;
+    if (!Number.isFinite(minutes)) return;
+    const bloodMoon = Boolean(this.dayNight.bloodMoon);
+    const defs = getEnemyDefs() || {};
+    const events = getEventsDefs() || {};
+    const canAnnounce = !this._isWorldInputBlocked() && this.eventBanner;
+    for (const [name, def] of Object.entries(defs)) {
+      const spawn = def && def.spawn;
+      if (!spawn || spawn.ruinGuardian) continue;
+      const active = isEnemyWindowActive(spawn, minutes, { bloodMoon: false });
+      const previous = this._enemyWindowState.get(name);
+      this._enemyWindowState.set(name, active);
+      if (!this._enemyWindowsReady || previous === undefined || previous === active) continue;
+      if (bloodMoon || !canAnnounce) continue;
+      const philosophy = philosophyOf(def);
+      const template = active ? events.enemyWindowOpen : events.enemyWindowClose;
+      if (!template) continue;
+      const vars = {
+        name,
+        philosophy: philosophy.label || philosophy.id,
+        description: philosophy.description || '',
+        window: enemyWindowText(spawn)
+      };
+      const fill = (text) => String(text || '').replace(/\{(\w+)\}/g, (match, key) =>
+        (vars[key] !== undefined ? vars[key] : match));
+      this.eventBanner.push({
+        id: `${template.id || 'enemyWindow'}:${name}:${active ? 'open' : 'close'}:${Date.now()}`,
+        kind: template.kind || 'notice',
+        title: fill(template.title),
+        text: fill(template.text),
+        durationMs: Number(template.durationMs) || 4200
+      });
+    }
+    this._enemyWindowsReady = true;
   }
 
   spawnKillBurst(x, y) {
@@ -2029,7 +2200,7 @@ export class MainScene extends Phaser.Scene {
   // --- Frame döngüsü ---
 
   update(time, delta) {
-    if (this.isStarted && this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen && !this.achievementsOpen) {
+    if (this.isStarted && this.player && !this.dead && !this.menuOpen && !this.inventoryOpen && !this.settingsOpen && !this.achievementsOpen && !this.bestiaryOpen) {
       if (this._isWorldInputBlocked() && this.player.isDrawingBow && this.player.isDrawingBow()) {
         this.player.cancelBowDraw();
       }
@@ -2053,6 +2224,8 @@ export class MainScene extends Phaser.Scene {
     this._updateWaterRipples(delta);
     this.ground.updateWater(time);
     this.dayNight.update(delta);
+    this._syncEnemyWindowAnnouncements();
+    this._updateMapPings();
     if (!this.isStarted) this._updateMenuBackground(delta);
     this._updateEnvironmentBanners();
     this._updateLowHealthWarning(delta);

@@ -69,7 +69,8 @@ const UNIT_TESTS = [
   'performance.test.mjs',
   'enemy-philosophy.test.mjs',
   'security-rules.test.mjs',
-  'bestiary.test.mjs'
+  'bestiary.test.mjs',
+  'map-ping.test.mjs'
 ];
 
 const E2E_TESTS = [
@@ -83,6 +84,7 @@ const E2E_TESTS = [
   'e2e-gameplay.mjs',
   'e2e-trade.mjs',
   'e2e-wildlife.mjs',
+  'e2e-map-ping.mjs',
   'http-assets.mjs',
   'auth-http.mjs'
 ];

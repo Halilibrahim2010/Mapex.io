@@ -1118,6 +1118,20 @@
       "title": "Yem Harcandı",
       "text": "{item} nadir av şansını artırdı ve harcandı.",
       "durationMs": 2600
+    },
+    "enemyWindowOpen": {
+      "id": "enemyWindowOpen",
+      "kind": "warning",
+      "title": "{name} Uyandı",
+      "text": "{window} penceresi açıldı — {philosophy}: {description}",
+      "durationMs": 5200
+    },
+    "enemyWindowClose": {
+      "id": "enemyWindowClose",
+      "kind": "notice",
+      "title": "{name} Uykuya Çekildi",
+      "text": "{name} için {window} penceresi kapandı; izini kaybettiler.",
+      "durationMs": 3800
     }
   },
   "help": {
@@ -1136,7 +1150,8 @@
           "Kum Hayaleti yalnızca çölde belirir; Çöl Camı düşürür. Çöl Camı + çilek + çubukla Çöl Şerbeti üret (can, enerji ve kısa hız).",
           "Canavarlar saat dilimlerine göre uyanır: Şafak Sürüsü 05:30-09:00, Kor Topçusu 12:00-15:30, Kırağı Dokuyucusu 15:30-18:30, Çöl Serabı 10:00-16:00, Gece Avcısı 18:30-04:00.",
           "Her türün felsefesi farklıdır: sürü birlikte güçlenir, Kor Topçusu uzaktan yelpaze atar, Kırağı Dokuyucusu yaklaşınca ışınlanır, Çöl Serabı yanına sıçrar, Gece Avcısı arkadan vurur.",
-          "N: canavar günlüğü — türlerin saat pencereleri, felsefeleri ve ganimetleri."
+          "N: canavar günlüğü — türlerin saat pencereleri, felsefeleri ve ganimetleri.",
+          "Orta fare tuşu: haritada işaretçi bırak; arkadaşların hem dünyada hem mini haritada görür."
         ]
       },
       {
@@ -1193,5 +1208,12 @@
         ]
       }
     ]
+  },
+  "ping": {
+    "enabled": true,
+    "range": 1200,
+    "cooldownMs": 800,
+    "durationMs": 4500,
+    "color": 16769126
   }
 }

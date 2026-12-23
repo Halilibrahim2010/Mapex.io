@@ -461,6 +461,10 @@ export class NetworkManager {
       if (this.scene.onConsumeFailed) this.scene.onConsumeFailed(data || {});
     });
 
+    this.on("mapPing", (data) => {
+      if (this.scene && typeof this.scene.onMapPing === 'function') this.scene.onMapPing(data);
+    });
+
     this.on("timeState", (state) => {
       if (this.scene.dayNight) this.scene.dayNight.syncTime(state);
       if (this.scene.weather && typeof this.scene.weather.syncState === 'function') {
@@ -623,6 +627,11 @@ export class NetworkManager {
 
   sendTimeSkip(ms) {
     this.emit("timeSkip", { ms });
+  }
+
+  // Harita işaretçisi (orta fare): konum/mesafe/bekleme sunucuda doğrulanır.
+  sendPing(x, y) {
+    this.emit("mapPingRequest", { x, y });
   }
 
   // Sohbet: sunucu mesajı doğrular, yayar ve son mesajları saklar.

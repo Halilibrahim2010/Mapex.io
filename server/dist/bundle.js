@@ -38696,6 +38696,7 @@ var require_GameData = __commonJS({
         { itemId: "rare_fish", weight: 20, count: 1 }
       ]
     };
+    var ping = gameplay.ping || { enabled: true, range: 1200, cooldownMs: 800, durationMs: 4500, color: 16769126 };
     var shop = economy.shop || { items: [] };
     var audio = environment.audio || {};
     var weather = environment.weather || {};
@@ -38742,6 +38743,16 @@ var require_GameData = __commonJS({
     }
     function fishingDefs() {
       return fishing;
+    }
+    function pingDefs() {
+      const cfg = ping || {};
+      return {
+        enabled: cfg.enabled !== false,
+        range: Math.max(80, Number(cfg.range) || 1200),
+        cooldownMs: Math.max(0, Number(cfg.cooldownMs) || 800),
+        durationMs: Math.max(800, Number(cfg.durationMs) || 4500),
+        color: Number.isFinite(Number(cfg.color)) ? Number(cfg.color) : 16769126
+      };
     }
     function shopDefs() {
       const items = Array.isArray(shop.items) ? shop.items : [];
@@ -38879,6 +38890,7 @@ var require_GameData = __commonJS({
       achievementsDefs,
       progressionDefs,
       fishingDefs,
+      pingDefs,
       shopDefs,
       shopSellDefs,
       typeOfItem,
@@ -46888,6 +46900,7 @@ var require_SocketHandlers = __commonJS({
       }
       const lastConsumeAt = /* @__PURE__ */ new Map();
       const lastFishAt = /* @__PURE__ */ new Map();
+      const lastPingAt = /* @__PURE__ */ new Map();
       const lastHarvestAt = /* @__PURE__ */ new Map();
       const pendingPickups = /* @__PURE__ */ new Map();
       const economyLocks = /* @__PURE__ */ new Map();
@@ -48529,6 +48542,32 @@ var require_SocketHandlers = __commonJS({
           }
           clock2.skip(data && data.ms);
         });
+        socket.on("mapPingRequest", (data) => {
+          if (!data) return;
+          const cfg = GameData2.pingDefs ? GameData2.pingDefs() : null;
+          if (cfg && cfg.enabled === false) return;
+          const player = players2.get(socket.id);
+          if (!player || deadPlayers.has(socket.id)) return;
+          const x = Number(data.x);
+          const y = Number(data.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+          const range = cfg ? cfg.range : 1200;
+          const dist = Math.hypot(x - (Number(player.x) || 0), y - (Number(player.y) || 0));
+          if (dist > range) return;
+          const now = Date.now();
+          const cooldown = cfg ? cfg.cooldownMs : 800;
+          if (now - (lastPingAt.get(socket.id) || 0) < cooldown) return;
+          lastPingAt.set(socket.id, now);
+          io2.emit("mapPing", {
+            id: socket.id,
+            name: player.name || "Oyuncu",
+            x,
+            y,
+            at: now,
+            durationMs: cfg ? cfg.durationMs : 4500,
+            color: cfg ? cfg.color : 16769126
+          });
+        });
         socket.on("chatSend", async (data) => {
           const player = players2.get(socket.id);
           const rawText = data && typeof data.text === "string" ? data.text.trim() : "";
@@ -48591,6 +48630,7 @@ var require_SocketHandlers = __commonJS({
           lastStateSave.delete(socket.id);
           lastConsumeAt.delete(socket.id);
           lastFishAt.delete(socket.id);
+          lastPingAt.delete(socket.id);
           lastHarvestAt.delete(socket.id);
           pendingPickups.delete(socket.id);
           economyLocks.delete(socket.id);

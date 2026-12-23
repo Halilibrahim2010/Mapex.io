@@ -101,6 +101,7 @@ let weatherData = null;
 let progressionData = null;
 let helpData = null;
 let fishingData = null;
+let pingData = null;
 let shopData = null;
 let wildlifeData = {};
 
@@ -174,6 +175,7 @@ export async function ensureGameData() {
   progressionData = (economy && economy.progression) || {};
   helpData = (gameplay && gameplay.help) || {};
   fishingData = (gameplay && gameplay.fishing) || {};
+  pingData = (gameplay && gameplay.ping) || {};
   shopData = (economy && economy.shop) || { items: [] };
   wildlifeData = wildlife || { global: {}, animals: {} };
   return gameData;
@@ -373,6 +375,18 @@ export function getFishingDefs() {
     range: Number(data.range) > 0 ? Number(data.range) : 96,
     requiresItem: data.requiresItem || 'fishing_rod',
     pool: Array.isArray(data.pool) ? data.pool : []
+  };
+}
+
+// Harita işaretçisi (ping) tanımları: orta fare tuşuyla bırakılan işaret.
+export function getPingDefs() {
+  const data = pingData || {};
+  return {
+    enabled: data.enabled !== false,
+    range: Math.max(80, Number(data.range) || 1200),
+    cooldownMs: Math.max(0, Number(data.cooldownMs) || 800),
+    durationMs: Math.max(800, Number(data.durationMs) || 4500),
+    color: Number.isFinite(Number(data.color)) ? Number(data.color) : 0xffe066
   };
 }
 

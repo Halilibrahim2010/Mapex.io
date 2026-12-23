@@ -35,6 +35,21 @@ export class BestiaryPanel {
     this.page = 0;
     this.nav = null;
     this._onWheel = null;
+    this.kills = new Map();
+  }
+
+  // Oturum içinde öldürülen canavar sayıları (sunucu/çevrimdışı enemyKilled
+  // olaylarından sahne tarafından beslenir).
+  setKills(kills) {
+    const next = new Map();
+    if (kills && typeof kills === 'object') {
+      for (const [name, count] of Object.entries(kills)) {
+        const n = Math.max(0, Math.floor(Number(count) || 0));
+        if (n > 0) next.set(name, n);
+      }
+    }
+    this.kills = next;
+    if (this.open) this._rebuild();
   }
 
   get isOpen() { return this.open; }
@@ -197,6 +212,11 @@ export class BestiaryPanel {
       group.add(scene.add.text(left + 14, y + 66, `Ganimet: ${lootLabel(def)}`, {
         fontFamily: 'Monocraft', fontSize: '11px', color: '#c8b48a'
       }).setOrigin(0, 0).setDepth(UI_DEPTH + 4).setScrollFactor(0));
+      const killed = Number(this.kills.get(name) || 0);
+      group.add(scene.add.text(left + rowW - 14, y + 66, `Avlanan: ${killed}`, {
+        fontFamily: 'Monocraft', fontSize: '11px', fontStyle: killed > 0 ? 'bold' : 'normal',
+        color: killed > 0 ? '#9be7ff' : '#6f7d74'
+      }).setOrigin(1, 0).setDepth(UI_DEPTH + 4).setScrollFactor(0));
       y += ROW_H + ROW_GAP;
     }
 

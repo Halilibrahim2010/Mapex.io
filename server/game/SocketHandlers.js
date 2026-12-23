@@ -70,6 +70,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   // Tüketilebilir eşya (çilek vb.) için oyuncu başına son kullanım zamanı.
   const lastConsumeAt = new Map();
   const lastFishAt = new Map();
+  const lastPingAt = new Map();
   const lastHarvestAt = new Map();
   // Dünyadan toplanan nesneyle eşleşen bekleyen 'pick' isteği: istemci önce
   // objectRemoved, hemen ardından pick gönderir. Üretimde pick yalnızca bu
@@ -1977,6 +1978,35 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       clock.skip(data && data.ms);
     });
 
+    // Harita işaretçisi (orta fare): sunucu mesafe/bekleme süresini doğrular
+    // ve işaretçiyi tüm oyunculara yayınlar. İsim sunucudaki oyuncu adıdır.
+    socket.on('mapPingRequest', (data) => {
+      if (!data) return;
+      const cfg = GameData.pingDefs ? GameData.pingDefs() : null;
+      if (cfg && cfg.enabled === false) return;
+      const player = players.get(socket.id);
+      if (!player || deadPlayers.has(socket.id)) return;
+      const x = Number(data.x);
+      const y = Number(data.y);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const range = cfg ? cfg.range : 1200;
+      const dist = Math.hypot(x - (Number(player.x) || 0), y - (Number(player.y) || 0));
+      if (dist > range) return;
+      const now = Date.now();
+      const cooldown = cfg ? cfg.cooldownMs : 800;
+      if (now - (lastPingAt.get(socket.id) || 0) < cooldown) return;
+      lastPingAt.set(socket.id, now);
+      io.emit('mapPing', {
+        id: socket.id,
+        name: player.name || 'Oyuncu',
+        x,
+        y,
+        at: now,
+        durationMs: cfg ? cfg.durationMs : 4500,
+        color: cfg ? cfg.color : 0xffe066
+      });
+    });
+
     // Sohbet: mesaj doğrulanır (boş/uzun/spam reddedilir), sonra yayılır.
     // Genel mesaj herkese, özel mesaj yalnızca hedef oyuncuya gider.
     // "/" ile başlayan metin debug komutudur: sohbete düşmez, çalıştırılır.
@@ -2045,6 +2075,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       lastStateSave.delete(socket.id);
       lastConsumeAt.delete(socket.id);
       lastFishAt.delete(socket.id);
+      lastPingAt.delete(socket.id);
       lastHarvestAt.delete(socket.id);
       pendingPickups.delete(socket.id);
       economyLocks.delete(socket.id);

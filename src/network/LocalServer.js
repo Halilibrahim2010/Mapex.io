@@ -5,7 +5,7 @@ import {
   getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs, getEnemiesGlobal,
   getAdminSettings, getCombatDefs, getAchievementsDefs, getProgressionDefs,
   getFishingDefs, getShopDefs, getShopSellDefs, getWeatherDefs,
-  getWildlifeDefs, getWildlifeGlobal
+  getWildlifeDefs, getWildlifeGlobal, getPingDefs
 } from '../core/ObjectDefs.js';
 import { getRecipe } from '../core/Crafting.js';
 import {
@@ -247,6 +247,30 @@ export class LocalServer {
       case 'objectRemoved':
         this._fire('inventoryState', this._snapshot());
         break;
+      case 'mapPingRequest': {
+        if (this.dead) break;
+        const cfg = getPingDefs();
+        if (!cfg.enabled) break;
+        const player = this.scene && this.scene.player;
+        const x = Number(data && data.x);
+        const y = Number(data && data.y);
+        if (!player || !Number.isFinite(x) || !Number.isFinite(y)) break;
+        const dist = Math.hypot(x - (Number(player.x) || 0), y - (Number(player.y) || 0));
+        if (dist > cfg.range) break;
+        const now = Date.now();
+        if (now - (this._lastPingAt || 0) < cfg.cooldownMs) break;
+        this._lastPingAt = now;
+        this._fire('mapPing', {
+          id: 'local',
+          name: this._playerName(),
+          x,
+          y,
+          at: now,
+          durationMs: cfg.durationMs,
+          color: cfg.color
+        });
+        break;
+      }
       case 'chatSend':
         this._chatSend(data);
         break;

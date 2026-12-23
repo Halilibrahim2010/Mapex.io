@@ -308,6 +308,21 @@ export class Minimap {
         this._dot(animal.x, animal.y, aggressive ? 0xe07a3c : 0x9ad06a, 2);
       }
     }
+    // Harita işaretçileri (ping): süresi dolmamışları vurgulu baklava + halka.
+    if (Array.isArray(scene.mapPings)) {
+      const now = Date.now();
+      for (const ping of scene.mapPings) {
+        if (!ping || Number(ping.expiresAt) <= now) continue;
+        const { mx, my } = this._toMap(ping.x, ping.y);
+        if (mx < this.x || my < this.y || mx > this.x + SIZE || my > this.y + SIZE) continue;
+        const pingColor = Number.isFinite(Number(ping.color)) ? Number(ping.color) : 0xffe066;
+        g.fillStyle(pingColor, 1);
+        g.fillTriangle(mx, my - 4, mx + 4, my, mx - 4, my);
+        g.fillTriangle(mx, my + 4, mx + 4, my, mx - 4, my);
+        g.lineStyle(1.5, pingColor, 0.8);
+        g.strokeCircle(mx, my, 6);
+      }
+    }
     const remotes = scene.network && scene.network.remotePlayers;
     if (remotes) {
       for (const remote of remotes.values()) {

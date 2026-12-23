@@ -58,6 +58,7 @@ const fishing = (gameplay.fishing) || {
     { itemId: 'rare_fish', weight: 20, count: 1 }
   ]
 };
+const ping = gameplay.ping || { enabled: true, range: 1200, cooldownMs: 800, durationMs: 4500, color: 0xffe066 };
 const shop = economy.shop || { items: [] };
 const audio = environment.audio || {};
 const weather = environment.weather || {};
@@ -120,6 +121,17 @@ function progressionDefs() {
 
 function fishingDefs() {
   return fishing;
+}
+
+function pingDefs() {
+  const cfg = ping || {};
+  return {
+    enabled: cfg.enabled !== false,
+    range: Math.max(80, Number(cfg.range) || 1200),
+    cooldownMs: Math.max(0, Number(cfg.cooldownMs) || 800),
+    durationMs: Math.max(800, Number(cfg.durationMs) || 4500),
+    color: Number.isFinite(Number(cfg.color)) ? Number(cfg.color) : 0xffe066
+  };
 }
 
 function shopDefs() {
@@ -296,6 +308,7 @@ module.exports = {
   achievementsDefs,
   progressionDefs,
   fishingDefs,
+  pingDefs,
   shopDefs,
   shopSellDefs,
   typeOfItem,
