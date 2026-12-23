@@ -140,10 +140,16 @@ function texts(panel) {
   check('Canavar avı sayacı Av Rehberi sayılarına karışmaz',
     panel.kills.size === 0 && panel.wildlifeKills.get('Wolf') === 2);
 
-  panel.toggleMode();
-  check('Sekme ile Canavar Günlüğü’ne dönülür',
+  check('panelde tıklanabilir sekme etiketi bulunur',
+    panel.group.children.some((o) => o && o.text === '‹ Canavar Günlüğü' && (o._handlers.pointerup || []).length > 0));
+  const tab = panel.group.children.find((o) => o && o.text === '‹ Canavar Günlüğü');
+  if (tab) tab.emit('pointerup');
+  check('sekme etiketi tıklanınca Canavar Günlüğü’ne dönülür',
     panel.mode === 'enemies' && texts(panel).join('\n').includes('CANAVAR GÜNLÜĞÜ')
       && panel.nav.pageTxt.text === '1 / 2');
+  panel.toggleMode();
+  panel.setPage(2);
+  check('son sayfaya geçilebilir', panel.nav.pageTxt.text === '3 / 3', panel.nav.pageTxt.text);
   panel.close();
 }
 
@@ -184,8 +190,9 @@ function texts(panel) {
     sceneSrc.includes('this.wildlifeKills = {}')
       && sceneSrc.includes('this.wildlifeKills[payload.name]')
       && sceneSrc.includes('setWildlifeKills(this.wildlifeKills)'));
-  check('sahne Av Rehberi’nde Sekme tuşunu panele iletir',
-    sceneSrc.includes("event.key === 'Tab'") && sceneSrc.includes('toggleMode()'));
+  check('sahne Av Rehberi’nde Sekme ve yön tuşlarını panele iletir',
+    sceneSrc.includes("event.key === 'Tab'") && sceneSrc.includes('toggleMode()')
+      && sceneSrc.includes("event.key === 'ArrowLeft'") && sceneSrc.includes('setPage(this.bestiaryPanel.page + delta)'));
   const help = JSON.parse(fs.readFileSync(path.join(root, 'shared/gameplay.json'), 'utf8'))
     .help.sections.flatMap((s) => s.lines).join('\n');
   check('yardım metni Sekme ile Av Rehberi’ni anlatır',

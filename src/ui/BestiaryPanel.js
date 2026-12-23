@@ -271,9 +271,15 @@ export class BestiaryPanel {
       `Şu an ${clockText(minutes)} • ${period}`, {
         fontFamily: 'Monocraft', fontSize: '13px', color: bloodMoon ? '#ff9d9d' : '#a8c7b5'
       }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
-    group.add(scene.add.text(cw / 2, ch / 2 + PANEL_H / 2 - 18, 'N/ESC: kapat • Sekme: Canavar/Av • Tekerlek: sayfa', {
+    group.add(scene.add.text(cw / 2, ch / 2 + PANEL_H / 2 - 18, 'N/ESC kapat • Sekme: tür • ←/→ veya tekerlek: sayfa', {
       fontFamily: 'Monocraft', fontSize: '12px', color: '#a8b8ad'
     }).setOrigin(0.5).setDepth(UI_DEPTH + 3).setScrollFactor(0));
+    const toggleTab = scene.add.text(cw / 2 - PANEL_W / 2 + 26, ch / 2 - PANEL_H / 2 + 28,
+      isWildlife ? '‹ Canavar Günlüğü' : 'Av Rehberi ›', {
+        fontFamily: 'Monocraft', fontSize: '12px', color: '#9be7ff'
+      }).setOrigin(0, 0.5).setDepth(UI_DEPTH + 4).setScrollFactor(0).setInteractive();
+    toggleTab.on('pointerup', () => this.toggleMode());
+    group.add(toggleTab);
 
     const left = cw / 2 - PANEL_W / 2 + PADDING;
     const rowW = PANEL_W - PADDING * 2;

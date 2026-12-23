@@ -143,6 +143,7 @@ yeterlidir.
 | K | Başarımlar paneli |
 | N | Canavar günlüğü (saat pencereleri, felsefeler, ganimetler) |
 | Sekme (günlük açıkken) | Canavar Günlüğü ↔ Av Rehberi sekmesi |
+| ← / → (günlük açıkken) | Önceki / sonraki sayfa |
 | M | Mini haritayı göster / gizle |
 | Orta fare | Haritada işaretçi bırak (dünya + mini harita) |
 | `"` (tırnak) | Zamanı hızlandır (yönetici) |

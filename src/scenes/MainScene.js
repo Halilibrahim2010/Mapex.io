@@ -341,6 +341,13 @@ export class MainScene extends Phaser.Scene {
       this.bestiaryPanel.toggleMode();
       return;
     }
+    if (this.bestiaryOpen && (event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+      || event.key === 'PageUp' || event.key === 'PageDown')) {
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      const delta = (event.key === 'ArrowLeft' || event.key === 'PageUp') ? -1 : 1;
+      this.bestiaryPanel.setPage(this.bestiaryPanel.page + delta);
+      return;
+    }
     if (this.bestiaryOpen && (event.key === 'n' || event.key === 'N')) {
       this.toggleBestiary();
       return;
