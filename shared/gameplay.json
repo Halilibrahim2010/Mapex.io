@@ -1137,6 +1137,11 @@
           "Küçük ama azılıydı…",
           "Horoz sabahı göremedi ama seni de gördü…"
         ],
+        "Wolf": [
+          "Kurt sürüsü karanlıkta etrafını sardı…",
+          "Gece senin için çok derindi…",
+          "Kurtların dişleri ay ışığında parladı…"
+        ],
         "default": [
           "Vahşi doğa seni avladı…",
           "Hayvanlar bu sefer kazandı…",
@@ -1195,7 +1200,8 @@
           "Her türün felsefesi farklıdır: sürü birlikte güçlenir, Kor Topçusu uzaktan yelpaze atar, Kırağı Dokuyucusu yaklaşınca ışınlanır, Çöl Serabı yanına sıçrar, Gece Avcısı arkadan vurur.",
           "N: canavar günlüğü — türlerin saat pencereleri, felsefeleri ve ganimetleri.",
           "Orta fare tuşu: haritada işaretçi bırak; arkadaşların hem dünyada hem mini haritada görür.",
-          "Alev Yağı iç (G): 20 saniye boyunca yakın dövüş hasarın %35 artar; Kor Parçası + çilek + çubukla üretilir."
+          "Alev Yağı iç (G): 20 saniye boyunca yakın dövüş hasarın %35 artar; Kor Parçası + çilek + çubukla üretilir.",
+          "Kurtlar gece (19:30-04:30) orman ve ovalarda dolaşır; sürü halinde saldırır, Kurt Dişi düşürür."
         ]
       },
       {

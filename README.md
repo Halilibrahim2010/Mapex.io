@@ -32,6 +32,11 @@ yeterlidir.
   Serabı oyuncunun yanına sıçrar; Harabe Muhafızı yuvasından ayrılmaz. Kanlı
   ay tüm doğal türleri uyandırır. `N` ile açılan **Canavar Günlüğü** türlerin
   saatlerini, felsefelerini, ganimetlerini ve av sayılarını gösterir.
+- **Vahşi hayat** — Geyik, tavşan, tilki, yaban domuzu, boğa ve diğer
+  hayvanlar biyomlara ve saat pencerelerine göre doğar; otçullar kaçar,
+  saldırganlar bölgelerini korur. Gece (19:30-04:30) orman ve ovalarda dolaşan
+  **Kurt** sürüsü saldırgandır; avından Kurt Dişi düşer (5 kurt avı "Gece
+  Avcısı" başarımını açar).
 - **Gündüz / gece döngüsü** — 1 oyun günü 15 gerçek dakikadır. Gece karanlık
   çöker; oyuncunun ışığı, gaz lambaları ve ateş böcekleri görünür olur.
 - **Savaş ve enerji** — Sol tıkla yumruk at, Shift ile koş; enerji tükenince

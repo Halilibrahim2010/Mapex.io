@@ -367,6 +367,138 @@
         "feetOffset": 14
       }
     },
+    "Wolf": {
+      "displayName": "Kurt",
+      "temperament": "aggressive",
+      "frame": {
+        "width": 32,
+        "height": 32
+      },
+      "sprites": {
+        "assets/animals/PNG/Without_shadow/Wolf/Wolf_Idle.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Wolf/Wolf_walk.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Wolf/Wolf_Run.png": {
+          "frames": 6
+        },
+        "assets/animals/PNG/Without_shadow/Wolf/Wolf_Hurt.png": {
+          "frames": 4
+        },
+        "assets/animals/PNG/Without_shadow/Wolf/Wolf_Death.png": {
+          "frames": 6
+        }
+      },
+      "anims": {
+        "idle": {
+          "sheet": "assets/animals/PNG/Without_shadow/Wolf/Wolf_Idle.png",
+          "frameRate": 6,
+          "repeat": -1
+        },
+        "walk": {
+          "sheet": "assets/animals/PNG/Without_shadow/Wolf/Wolf_walk.png",
+          "frameRate": 11,
+          "repeat": -1
+        },
+        "run": {
+          "sheet": "assets/animals/PNG/Without_shadow/Wolf/Wolf_Run.png",
+          "frameRate": 14,
+          "repeat": -1,
+          "leftRow": 3,
+          "rightRow": 2
+        },
+        "attack": {
+          "sheet": "assets/animals/PNG/Without_shadow/Wolf/Wolf_Run.png",
+          "frameRate": 15,
+          "repeat": 0,
+          "leftRow": 3,
+          "rightRow": 2
+        },
+        "hurt": {
+          "sheet": "assets/animals/PNG/Without_shadow/Wolf/Wolf_Hurt.png",
+          "frameRate": 12,
+          "repeat": 0
+        },
+        "death": {
+          "sheet": "assets/animals/PNG/Without_shadow/Wolf/Wolf_Death.png",
+          "frameRate": 10,
+          "repeat": 0
+        }
+      },
+      "spawn": {
+        "biomes": [
+          "forest",
+          "plains"
+        ],
+        "weight": 2,
+        "startTime": "19:30",
+        "endTime": "04:30",
+        "maxAlive": 3
+      },
+      "stats": {
+        "health": 88,
+        "speed": 86,
+        "damage": 16
+      },
+      "attack": {
+        "detectionRange": 235,
+        "range": 54,
+        "hitRange": 68,
+        "cooldownMs": 1600,
+        "animationDurationMs": 380,
+        "hitDelayMs": 160,
+        "nightRangeBonus": 1.35,
+        "moveSpeedFactorDuringAttack": 0
+      },
+      "flee": {
+        "radius": 0,
+        "speedFactor": 1.6,
+        "panicMs": 1800
+      },
+      "herd": {
+        "separationRadius": 46,
+        "cohesionRadius": 230,
+        "cohesionWeight": 0.35
+      },
+      "behavior": {
+        "wanderRadius": 240,
+        "wanderMsMin": 1800,
+        "wanderMsMax": 3800,
+        "grazeChance": 0,
+        "grazeMsMin": 0,
+        "grazeMsMax": 0,
+        "drinkChance": 0.15,
+        "drinkScanRadius": 280,
+        "drinkMs": 1600
+      },
+      "loot": [
+        {
+          "itemId": "raw_meat",
+          "count": 1,
+          "countMax": 2
+        },
+        {
+          "itemId": "hide",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.8
+        },
+        {
+          "itemId": "wolf_fang",
+          "count": 1,
+          "countMax": 1,
+          "chance": 0.55
+        }
+      ],
+      "xp": 16,
+      "render": {
+        "scale": 3,
+        "feetOffset": 14
+      },
+      "territoryRadius": 230
+    },
     "Boar": {
       "displayName": "Yaban Domuzu",
       "temperament": "aggressive",

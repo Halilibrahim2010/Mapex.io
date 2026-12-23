@@ -202,6 +202,15 @@
       "trigger": "craft_item",
       "itemId": "flame_oil",
       "count": 1
+    },
+    {
+      "id": "wolf_hunter",
+      "name": "Gece Avcısı",
+      "desc": "Karanlıkta 5 kurt indirdin. Artık kurtlar ulurken senin adını anıyor.",
+      "gold": 80,
+      "trigger": "kill_animal_type",
+      "animal": "Wolf",
+      "count": 5
     }
   ],
   "progression": {
@@ -663,6 +672,10 @@
       {
         "itemId": "flame_oil",
         "price": 48
+      },
+      {
+        "itemId": "wolf_fang",
+        "price": 24
       }
     ]
   }
