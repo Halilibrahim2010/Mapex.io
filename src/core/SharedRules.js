@@ -54,6 +54,7 @@ export const {
   waterInfoAt,
   isWaterAtPoint,
   fishingRareMultiplier,
+  pickBiomeSpawnPoint,
   meleeAttackProfile,
   CRAFT_STATION_RANGE,
   nearbyPlaceable,

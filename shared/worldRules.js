@@ -775,6 +775,54 @@
     return mult;
   }
 
+  // Biyom kısıtlı düşman doğumu: oyuncunun karo çevresindeki halkalarda
+  // istenen biyoma sahip chunk'ları arar, görüş alanı dışında ve en az
+  // minDistance uzakta rastgele bir nokta seçer. Yakında uygun biyom yoksa
+  // null döner (ör. ormandaki Çöl Hayaleti doğmaz). Deterministik arama
+  // sayesinde kanlı ay dalgası gibi toplu doğumlar rastgeleliğe takılmaz.
+  function pickBiomeSpawnPoint(opts) {
+    const cfg = opts || {};
+    const player = cfg.player || {};
+    const px = Number(player.x) || 0;
+    const py = Number(player.y) || 0;
+    const vp = cfg.viewport || {};
+    const halfW = (Number(vp.width) > 0 ? Number(vp.width) : 960) / 2;
+    const halfH = (Number(vp.height) > 0 ? Number(vp.height) : 540) / 2;
+    const buffer = cfg.buffer || {};
+    const margin = Number(buffer.margin) >= 0 ? Number(buffer.margin) : 80;
+    const minDistance = Number(buffer.minDistance) || 240;
+    const worldSize = Number(cfg.worldSize) > 0 ? Number(cfg.worldSize) : 512;
+    const biomes = Array.isArray(cfg.biomes) ? cfg.biomes : [];
+    const biomeAt = cfg.biomeAt;
+    const random = typeof cfg.random === 'function' ? cfg.random : Math.random;
+    if (!biomes.length || typeof biomeAt !== 'function') return null;
+    const pcx = Math.floor(px / worldSize);
+    const pcy = Math.floor(py / worldSize);
+    const maxRing = Math.max(1, Math.min(8, Number(cfg.maxRing) || 6));
+    for (let ring = 1; ring <= maxRing; ring++) {
+      const chunks = [];
+      for (let cx = pcx - ring; cx <= pcx + ring; cx++) {
+        for (let cy = pcy - ring; cy <= pcy + ring; cy++) {
+          if (Math.max(Math.abs(cx - pcx), Math.abs(cy - pcy)) !== ring) continue;
+          let biome = null;
+          try { biome = biomeAt(cx, cy); } catch (error) { biome = null; }
+          if (biome && biomes.includes(biome)) chunks.push([cx, cy]);
+        }
+      }
+      if (!chunks.length) continue;
+      for (let attempt = 0; attempt < 48; attempt++) {
+        const chunk = chunks[Math.floor(random() * chunks.length) % chunks.length];
+        const x = chunk[0] * worldSize + random() * worldSize;
+        const y = chunk[1] * worldSize + random() * worldSize;
+        if (Math.abs(x - px) <= halfW + margin
+          && Math.abs(y - py) <= halfH + margin) continue;
+        if (Math.hypot(x - px, y - py) < minDistance) continue;
+        return { x, y };
+      }
+    }
+    return null;
+  }
+
   // Elde tutulan silah + temel yumruk ayarından melee vuruş profilini üretir.
   // Menzil, bekleme, enerji ve hasar hem istemcide hem sunucuda aynı kuraldan
   // hesaplanır; böylece mızrak/balyoz gibi silah türleri JSON ile eklenebilir.
@@ -1468,6 +1516,7 @@
     waterInfoAt,
     isWaterAtPoint,
     fishingRareMultiplier,
+    pickBiomeSpawnPoint,
     meleeAttackProfile,
     nearbyPlaceable,
     craftingStationNearby,

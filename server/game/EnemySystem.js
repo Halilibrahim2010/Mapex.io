@@ -254,13 +254,24 @@ class EnemySystem {
     const biomes = config && config.spawn && Array.isArray(config.spawn.biomes)
       && config.spawn.biomes.length ? config.spawn.biomes : null;
     const collision = this.worldCollision;
-    const canUseBiome = (x, y) => {
-      if (!biomes) return true;
-      if (!collision || typeof collision.biomeAt !== 'function') return true;
-      const worldSize = Number(collision.worldSize) || 512;
-      const biome = collision.biomeAt(Math.floor(x / worldSize), Math.floor(y / worldSize));
-      return biomes.includes(biome);
-    };
+    // Biyom kısıtlı türler (ör. Kum Hayaleti yalnızca çöl): oyuncunun
+    // çevresindeki chunk halkalarında uygun biyomu ara; yakında yoksa doğma.
+    if (biomes) {
+      if (!collision || typeof collision.biomeAt !== 'function') return null;
+      const spawnBuffer = { margin, minDistance, maxDistance };
+      const point = Rules.pickBiomeSpawnPoint({
+        player,
+        viewport: vp,
+        buffer: spawnBuffer,
+        worldSize: collision.worldSize,
+        biomes,
+        biomeAt: (cx, cy) => collision.biomeAt(cx, cy),
+        random: Math.random
+      });
+      if (!point) return null;
+      const edgeAngle = Math.atan2(point.y - player.y, point.x - player.x);
+      return { x: point.x, y: point.y, player, angle: edgeAngle, margin };
+    }
 
     const candidate = () => {
       const side = Math.floor(Math.random() * 4);
@@ -306,15 +317,7 @@ class EnemySystem {
       return { x, y };
     };
 
-    const attempts = biomes ? 16 : 1;
-    let point = null;
-    for (let i = 0; i < attempts; i++) {
-      const next = candidate();
-      point = next;
-      if (canUseBiome(next.x, next.y)) break;
-      point = null;
-    }
-    if (!point) return null;
+    const point = candidate();
     const edgeAngle = Math.atan2(point.y - player.y, point.x - player.x);
     return { x: point.x, y: point.y, player, angle: edgeAngle, margin };
   }

@@ -119,7 +119,7 @@ const { WorldCollision } = require('../game/WorldCollision.js');
   system.worldCollision.biomeAt = () => 'desert';
   const desertPoint = system.pickSpawnPoint(player, config);
   check('çöl biyomunda görüş dışı doğum noktası bulunur',
-    Boolean(desertPoint && Math.abs(desertPoint.x) >= 240
+    Boolean(desertPoint && Math.hypot(desertPoint.x, desertPoint.y) >= 240
       && (Math.abs(desertPoint.x) > 480 || Math.abs(desertPoint.y) > 270)),
     desertPoint);
   system.worldCollision.biomeAt = originalBiome;

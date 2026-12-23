@@ -958,8 +958,40 @@ export class LocalServer {
     const halfH = vp.height / 2;
     const terrain = this.scene && this.scene.terrain;
     const biomes = config && config.spawn && Array.isArray(config.spawn.biomes)
-      ? config.spawn.biomes : null;
+      && config.spawn.biomes.length ? config.spawn.biomes : null;
     const rand = (min, max) => min + Math.random() * (max - min);
+
+    // Biyom kısıtlı türler: sunucuyla aynı chunk halkası araması.
+    if (biomes) {
+      if (!terrain || typeof terrain.biomeAt !== 'function') return null;
+      const chunkWorldSize = Number(terrain.gen && terrain.gen.worldSize) > 0
+        ? Number(terrain.gen.worldSize) : 512;
+      for (let ring = 1; ring <= 6; ring++) {
+        const pcx = Math.floor(player.x / chunkWorldSize);
+        const pcy = Math.floor(player.y / chunkWorldSize);
+        const chunks = [];
+        for (let cx = pcx - ring; cx <= pcx + ring; cx++) {
+          for (let cy = pcy - ring; cy <= pcy + ring; cy++) {
+            if (Math.max(Math.abs(cx - pcx), Math.abs(cy - pcy)) !== ring) continue;
+            const biome = terrain.biomeAt(cx, cy);
+            if (biome && biomes.includes(biome)) chunks.push([cx, cy]);
+          }
+        }
+        if (!chunks.length) continue;
+        for (let attempt = 0; attempt < 48; attempt++) {
+          const chunk = chunks[Math.floor(Math.random() * chunks.length) % chunks.length];
+          const x = chunk[0] * chunkWorldSize + Math.random() * chunkWorldSize;
+          const y = chunk[1] * chunkWorldSize + Math.random() * chunkWorldSize;
+          if (Math.abs(x - player.x) <= halfW + margin
+            && Math.abs(y - player.y) <= halfH + margin) continue;
+          if (Math.hypot(x - player.x, y - player.y) < minDistance) continue;
+          if (terrain && typeof terrain.isWaterAt === 'function'
+            && terrain.isWaterAt(x, y)) continue;
+          return { x, y };
+        }
+      }
+      return null;
+    }
 
     for (let attempt = 0; attempt < 10; attempt++) {
       const side = Math.floor(Math.random() * 4);
@@ -1000,10 +1032,6 @@ export class LocalServer {
       }
       if (terrain && typeof terrain.isWaterAt === 'function'
         && terrain.isWaterAt(x, y)) continue;
-      if (biomes && biomes.length) {
-        const biome = this._biomeAtWorld(x, y);
-        if (!biomes.includes(biome)) continue;
-      }
       return { x, y };
     }
     return null;

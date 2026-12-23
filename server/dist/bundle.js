@@ -39554,6 +39554,51 @@ var require_worldRules = __commonJS({
         if (Number.isFinite(weatherMult) && weatherMult > 0) mult *= weatherMult;
         return mult;
       }
+      function pickBiomeSpawnPoint(opts) {
+        const cfg = opts || {};
+        const player = cfg.player || {};
+        const px = Number(player.x) || 0;
+        const py = Number(player.y) || 0;
+        const vp = cfg.viewport || {};
+        const halfW = (Number(vp.width) > 0 ? Number(vp.width) : 960) / 2;
+        const halfH = (Number(vp.height) > 0 ? Number(vp.height) : 540) / 2;
+        const buffer = cfg.buffer || {};
+        const margin = Number(buffer.margin) >= 0 ? Number(buffer.margin) : 80;
+        const minDistance = Number(buffer.minDistance) || 240;
+        const worldSize = Number(cfg.worldSize) > 0 ? Number(cfg.worldSize) : 512;
+        const biomes = Array.isArray(cfg.biomes) ? cfg.biomes : [];
+        const biomeAt2 = cfg.biomeAt;
+        const random = typeof cfg.random === "function" ? cfg.random : Math.random;
+        if (!biomes.length || typeof biomeAt2 !== "function") return null;
+        const pcx = Math.floor(px / worldSize);
+        const pcy = Math.floor(py / worldSize);
+        const maxRing = Math.max(1, Math.min(8, Number(cfg.maxRing) || 6));
+        for (let ring = 1; ring <= maxRing; ring++) {
+          const chunks = [];
+          for (let cx = pcx - ring; cx <= pcx + ring; cx++) {
+            for (let cy = pcy - ring; cy <= pcy + ring; cy++) {
+              if (Math.max(Math.abs(cx - pcx), Math.abs(cy - pcy)) !== ring) continue;
+              let biome = null;
+              try {
+                biome = biomeAt2(cx, cy);
+              } catch (error) {
+                biome = null;
+              }
+              if (biome && biomes.includes(biome)) chunks.push([cx, cy]);
+            }
+          }
+          if (!chunks.length) continue;
+          for (let attempt = 0; attempt < 48; attempt++) {
+            const chunk = chunks[Math.floor(random() * chunks.length) % chunks.length];
+            const x = chunk[0] * worldSize + random() * worldSize;
+            const y = chunk[1] * worldSize + random() * worldSize;
+            if (Math.abs(x - px) <= halfW + margin && Math.abs(y - py) <= halfH + margin) continue;
+            if (Math.hypot(x - px, y - py) < minDistance) continue;
+            return { x, y };
+          }
+        }
+        return null;
+      }
       function meleeAttackProfile(attackCfg, weaponDef, energyCfg) {
         const attack = attackCfg || {};
         const raw = weaponDef && weaponDef.weapon;
@@ -40181,6 +40226,7 @@ var require_worldRules = __commonJS({
         waterInfoAt,
         isWaterAtPoint,
         fishingRareMultiplier,
+        pickBiomeSpawnPoint,
         meleeAttackProfile,
         nearbyPlaceable,
         craftingStationNearby,
@@ -40978,13 +41024,22 @@ var require_EnemySystem = __commonJS({
         const halfH = vp.height / 2;
         const biomes = config && config.spawn && Array.isArray(config.spawn.biomes) && config.spawn.biomes.length ? config.spawn.biomes : null;
         const collision = this.worldCollision;
-        const canUseBiome = (x, y) => {
-          if (!biomes) return true;
-          if (!collision || typeof collision.biomeAt !== "function") return true;
-          const worldSize = Number(collision.worldSize) || 512;
-          const biome = collision.biomeAt(Math.floor(x / worldSize), Math.floor(y / worldSize));
-          return biomes.includes(biome);
-        };
+        if (biomes) {
+          if (!collision || typeof collision.biomeAt !== "function") return null;
+          const spawnBuffer = { margin, minDistance, maxDistance };
+          const point2 = Rules.pickBiomeSpawnPoint({
+            player,
+            viewport: vp,
+            buffer: spawnBuffer,
+            worldSize: collision.worldSize,
+            biomes,
+            biomeAt: (cx, cy) => collision.biomeAt(cx, cy),
+            random: Math.random
+          });
+          if (!point2) return null;
+          const edgeAngle2 = Math.atan2(point2.y - player.y, point2.x - player.x);
+          return { x: point2.x, y: point2.y, player, angle: edgeAngle2, margin };
+        }
         const candidate = () => {
           const side = Math.floor(Math.random() * 4);
           const out = margin + Math.random() * extraRange;
@@ -41025,15 +41080,7 @@ var require_EnemySystem = __commonJS({
           }
           return { x, y };
         };
-        const attempts = biomes ? 16 : 1;
-        let point = null;
-        for (let i = 0; i < attempts; i++) {
-          const next = candidate();
-          point = next;
-          if (canUseBiome(next.x, next.y)) break;
-          point = null;
-        }
-        if (!point) return null;
+        const point = candidate();
         const edgeAngle = Math.atan2(point.y - player.y, point.x - player.x);
         return { x: point.x, y: point.y, player, angle: edgeAngle, margin };
       }
