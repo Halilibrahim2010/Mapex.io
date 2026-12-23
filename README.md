@@ -24,15 +24,21 @@ yeterlidir.
 - **Başarımlar** — Ağaç kesmek, canavar avlamak, 5 gün hayatta kalmak, üretim
   yapmak ve çok oyunculuda rakip devirmek gibi hedefler; altın ödülleri ve
   eğlenceli isimleriyle.
-- **Yaratıklar** — Kırmızı Beyin sürüleri, Mor Canavar ve Ateş Canavarı;
-  kendi davranış stilleri, hasar ve ödülleriyle gündüz/gece döngüsüne bağlı
-  olarak ortaya çıkar.
+- **Yaratıklar** — Kırmızı Beyin sürüleri, Mor Canavar, Ateş Canavarı,
+  buz mermisiyle yavaşlatan Kırağı Cadısı ve yalnızca çöllerde beliren Kum
+  Hayaleti; kendi davranış stilleri, hasar ve ödülleriyle gündüz/gece
+  döngüsüne bağlı olarak ortaya çıkar. Harabeleri koruyan bekçiler ve kanlı ay
+  gecesi baskınları da cabası.
 - **Gündüz / gece döngüsü** — 1 oyun günü 15 gerçek dakikadır. Gece karanlık
   çöker; oyuncunun ışığı, gaz lambaları ve ateş böcekleri görünür olur.
 - **Savaş ve enerji** — Sol tıkla yumruk at, Shift ile koş; enerji tükenince
   yavaşlarsın. Ölünce envanterinin yarısı yere düşer; ölüm ve doğuş
   animasyonlarıyla rastgele bir noktada (her koordinat -100..100) yeniden
-  doğarsın. Uzak oyuncuların baş üstünde can barları görünür.
+  doğarsın; çadır kurduysan en yakın çadırında canlanırsın. Uzak oyuncuların
+  baş üstünde can barları görünür. Alet ve silahların dayanıklılığı dolar;
+  kritik seviyede ve kırılınca Türkçe uyarı alırsın, onarım tarifiyle tamir
+  edersin. Canın %30'un altında ekran kenarları kalp atışıyla kırmızı nabız
+  atar.
 - **Toplama, envanter ve üretim** — 15 slotluk envanter, 5 slotluk hotbar ve
   tarifle eşya üretme. Kırılan nesnelerden düşen eşyaları herkes görebilir;
   aynı türden yerdeki tüm düşenler tek seferde ve atomik olarak toplanır.
@@ -47,16 +53,24 @@ yeterlidir.
   sunucu bellek içi modda eksiksiz çalışır.
 - **Seviye ve deneyim (XP)** — Ağaç kesmek, avlamak, üretim yapmak ve başarım
   açmak XP kazandırır; seviye atlayınca şerit bildirimi gelir.
-- **Silahlar ve yapılar** — Tahta/taş kılıç, bıçak ve baltalar hasarı ya da
-  kesme hızını artırır; kamp ateşi, meşale, sandık ve fıçı gibi
-  yerleştirilebilir nesneler ışık verir, oyuncuyu iyileştirir veya ortak
-  depolama sunar (`F` ile yerleştir, `E` ile aç/geri al).
+- **Silahlar ve yapılar** — Tahta/taş kılıç, bıçak, mızrak, balta ve Taş
+  Balyoz (hedefi engel/su önüne kadar geri iter) hasarı, menzili, hızı ya da
+  kesme hızını değiştirir; Buz Hançeri vuruşta düşmanı yavaşlatır. Kamp ateşi,
+  çadır, meşale, sandık, fıçı, taş duvar, ahşap çit ve Kırağı Totemi (çevresini
+  yavaşlatan buz aurası) yerleştirilebilir (`F` ile koy, `E` ile aç/geri al);
+  totem mini haritada halkayla görünür. Kırağı Bombası (`G`) kalabalığı
+  yavaşlatır, Kırağı Totemi kalıcı alan yavaşlatması sağlar.
 - **Yiyecek, ganimet ve iksirler** — Çilek çalılarından çilek topla, çilek
-  yahnisi pişir; canavarlardan düşen özlerle Rüzgar İksiri, Taş Deri İksiri ve
-  Kahraman İksiri üret. Dünyada rastgele çıkan kırılabilir sandıkları
-  parçalayarak rastgele ödüller bul.
+  yahnisi pişir; kamp ateşi yanında Balık Çorbası ve Kamp Ziyafeti gibi
+  istasyon tarifleri yap. Canavarlardan düşen özlerle Rüzgar İksiri, Taş Deri
+  İksiri ve Kahraman İksiri üret. Kum Hayaleti'nden düşen Çöl Camı ile Çöl
+  Şerbeti hazırla; dünyada rastgele çıkan kırılabilir sandıkları parçalayarak
+  nadir ganimet bul.
 - **Balık tutma** — Olta üret, göl kenarında `G` ile oltayı at; balıkları
-  yiyebilir ya da şiş yapabilirsin. Şanslı Balık daha çok can/enerji verir.
+  yiyebilir ya da şiş yapabilirsin. Şanslı Balık daha çok can/enerji verir;
+  nadir av şansı su gövdesine (göl/büyük göl/deniz), yağmura ve envanterdeki
+  Tüy Yem'e göre artar (her avda 1 yem harcanır). Çok nadir Efsanevi Altın
+  Sazan özel fanfar ve başarımla gelir.
 - **Dükkan** — Başarımlardan ve canavarlardan kazandığın altınla `B` tuşuyla
   açılan dükkandan yemek, alet, yapı ve iksir satın al; fazla kaynaklarını
   aynı panelden altına sat.
@@ -65,11 +79,16 @@ yeterlidir.
 - **Seviye unvanları ve savaş geri bildirimi** — Seviye atladıkça unvanın
   değişir, can/enerji tavanın yükselir; vuruşlarda hasar sayıları ve özel
   sesler görünür.
-- **Hava durumu ve mini harita** — Yağmur ve gök gürültüsü yağış sisteminden,
-  haritanın küçük özeti `M` tuşuyla açılıp kapanan mini haritadan gelir.
+- **Hava durumu ve mini harita** — Sunucu yetkili açık/yağmur/kar döngüsü:
+  yağmurda nadir balık şansı artar, yaratıklar daha zor fark eder, kamp ateşi
+  zayıflar; karda görüş daha da düşer. Haritanın küçük özeti `M` tuşuyla
+  açılıp kapanan mini haritadan gelir; yerdeki eşyalar, yerleştirilen yapı
+  türleri, çadır doğuş halkası, düşmanlar ve oyuncunun yönü işaretlenir.
   Gece çöktüğünde ve gün ağardığında şerit bildirimi gelir.
 - **Başarımlar paneli ve yardım** — `K` tuşu ya da duraklatma menüsünden
-  başarımlar; duraklatma menüsündeki "Nasıl Oynanır?" ile tüm kontroller.
+  başarımlar (kilitli hedeflerde ilerleme çubuğu/sayaç, sayfalama); duraklatma
+  menüsündeki "Nasıl Oynanır?" ile tüm kontroller. Dükkan, başarımlar ve
+  yardım panelleri fare tekerleğiyle sayfa sayfa gezilir.
 - **Tamamen prosedürel ses** — Kuşlar, cırcır böcekleri, su, gündüz/gece
   melodisi ve tüm efektler Web Audio ile anlık üretilir; ses dosyası yoktur.
 
@@ -78,7 +97,8 @@ yeterlidir.
 1. Menüden karakterini seç, adını gir ve **OYUNA GİR**'e bas.
 2. **WASD** / ok tuşlarıyla hareket et, **Shift** ile koş.
 3. Taşları **E** ile al; ağaç ve kütükleri basılı sol tıkla kes.
-4. Düşmana veya başka bir oyuncuya tıklayarak yumruk at.
+4. Düşmana veya başka bir oyuncuya tıklayarak saldır; elinde Taş Balyoz varsa
+   hedefi geri iter, Buz Hançeri varsa yavaşlatır.
 5. **I** ile envanteri aç, **Q** ile eşya bırak, envanterden üretim yap.
 6. **F** ile seçili yiyecek/iksiri tüket ya da yerleştirilebilir eşyayı önüne koy;
    **E** ile aç/geri al, **G** ile de seçili yiyecek veya iksiri kullanabilirsin,
@@ -152,9 +172,9 @@ Oyun içeriği `shared/` altındaki JSON dosyalarından yönetilir:
 | `creatures.json` | Animasyon kare aralıkları, savaş/hareket/enerji ayarları, yaratık türleri ve AI |
 | `economy.json` | Başarımlar, deneyim/seviye ilerlemesi, dükkan ürün ve satış listeleri |
 | `gameplay.json` | Üretim tarifleri, balıkçılık, etkinlik/bildirim metinleri, yardım paneli |
-| `environment.json` | Gündüz/gece müzik notaları, yağmur/gök gürültüsü ayarları |
+| `environment.json` | Gündüz/gece müzik notaları, yağmur/kar/gök gürültüsü ayarları |
 | `settings.json` | Sunucu port/CORS/yaratık ayarları ve render ölçek ayarları |
-| `worldRules.js` | İstemci+sunucu ortak kurallar: chunk tohumu, göl, biyom, spawn, çarpışma, doğuş noktası, toplama menzili |
+| `worldRules.js` | İstemci+sunucu ortak kurallar: chunk tohumu, göl, biyom, spawn, çarpışma, doğuş noktası, toplama menzili, balık avı çarpanı, yavaşlatma/geri itme, başarım ilerlemesi |
 | `commands.js` | Ortak komut kataloğu ve ayrıştırıcı |
 | `adminSettings.json` | Yönetici ve engelli oyuncu listeleri (AdminStore tarafından yazılır) |
 
