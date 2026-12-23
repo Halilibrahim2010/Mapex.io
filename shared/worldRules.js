@@ -15,6 +15,7 @@
   // --- Paylaşılan sabitler --------------------------------------------------
   const PICKUP_RANGE = 60;        // oyuncu → yerdeki eşya / yerleştirilmiş nesne
   const PICKUP_TARGET_RANGE = 72; // hedeften hedefe toplu toplama payı
+  const MAX_DROPS = 200;          // dünyada aynı anda yerde durabilecek eşya sınırı
   const FEET_OFFSET = 34;         // oyuncu ayak noktası (sprite merkezinden)
   const WATER_FEET_OFFSET = 30;   // su kontrolünde kullanılan ayak ofseti
   const WATER_COLLISION_MARGIN = 14; // su collider'ının karaya doğru genişlemesi (px)
@@ -1549,6 +1550,7 @@
   return {
     PICKUP_RANGE,
     PICKUP_TARGET_RANGE,
+    MAX_DROPS,
     FEET_OFFSET,
     WATER_FEET_OFFSET,
     WATER_COLLISION_MARGIN,

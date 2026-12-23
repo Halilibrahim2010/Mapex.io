@@ -15,7 +15,7 @@ import {
   chooseDetour, spawnAllowed, meleeAttackProfile,
   craftingStationNearby, achievementProgress,
   isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt,
-  applyKnockback, applyDamageBoost, applyDamageBoostEffect,
+  applyKnockback, applyDamageBoost, applyDamageBoostEffect, MAX_DROPS,
   isEnemyWindowActive, philosophyOf, meleeDamageMultiplier, packCountOf
 } from '../core/SharedRules.js';
 import {
@@ -444,6 +444,20 @@ export class LocalServer {
     this._fire('inventoryState', this._snapshot());
   }
 
+  // Yere yeni eşya koyar ve tüm istemci tarafına bildirir. Sunucudaki
+  // MAX_DROPS sınırı gibi en eski kayıtlar düşürülür ve dropRemoved yayılır.
+  _pushDrops(drops) {
+    if (!Array.isArray(drops) || !drops.length) return;
+    this.drops.push(...drops);
+    const evicted = [];
+    while (this.drops.length > MAX_DROPS) {
+      const removed = this.drops.shift();
+      if (removed && removed.id) evicted.push(removed.id);
+    }
+    this._fire('dropsSpawned', { drops });
+    for (const id of evicted) this._fire('dropRemoved', { id });
+  }
+
   _inventoryDrop(data) {
     if (this.dead || !this.cursor || !this.cursor.itemId || this.cursor.count <= 0) return;
     const player = this.scene && this.scene.player;
@@ -457,9 +471,8 @@ export class LocalServer {
       if (cursor.durability !== undefined) drop.durability = cursor.durability;
       drops.push(drop);
     }
-    this.drops.push(...drops);
     this._fire('inventoryState', this._snapshot());
-    if (drops.length) this._fire('dropsSpawned', { drops });
+    this._pushDrops(drops);
   }
 
   // Envanteri sıralar (sunucudaki InventoryStore.sortInventory ile aynı kural).
@@ -2542,10 +2555,7 @@ export class LocalServer {
         drops.push({ id: `d${++this.dropSeq}`, itemId: entry.itemId, x: animal.x, y: animal.y, at: Date.now() });
       }
     }
-    if (drops.length) {
-      this.drops.push(...drops);
-      this._fire('dropsSpawned', { drops });
-    }
+    if (drops.length) this._pushDrops(drops);
     this.animalKillsByName[animal.name] = (this.animalKillsByName[animal.name] || 0) + 1;
     this._grantXp('killAnimal', Number(def.xp) || 0);
     this._unlockByTrigger('kill_animal');
@@ -2852,10 +2862,7 @@ export class LocalServer {
           drops.push({ id: `d${++this.dropSeq}`, itemId: entry.itemId, x: ex, y: ey, at: Date.now() });
         }
       }
-      if (drops.length) {
-        this.drops.push(...drops);
-        this._fire('dropsSpawned', { drops });
-      }
+      if (drops.length) this._pushDrops(drops);
     }
     const goldReward = Math.max(0, Math.floor(Number(enemyDefs[name] && enemyDefs[name].gold) || 0));
     if (goldReward > 0) {
@@ -2934,9 +2941,8 @@ export class LocalServer {
         drops.push(drop);
       }
     }
-    this.drops.push(...drops);
     this._fire('inventoryState', this._snapshot());
-    if (drops.length) this._fire('dropsSpawned', { drops });
+    this._pushDrops(drops);
   }
 
   _pickRespawnPoint() {
@@ -3433,7 +3439,6 @@ export class LocalServer {
         }
       }
     }
-    if (drops.length) this.drops.push(...drops);
     // Sayaç: ağaç ve kütük ayrı sayılır (JSON'daki "source" alanı).
     this._creditSource(data.kind, 1);
     const heldId = this.scene && this.scene.player && this.scene.player.heldItemId;
@@ -3442,7 +3447,7 @@ export class LocalServer {
       if (heldDef && heldDef.tool && heldDef.tool.action === 'chop') this._wearTool(heldId, 1);
     }
     this._fire('inventoryState', this._snapshot());
-    if (drops.length) this._fire('dropsSpawned', { drops });
+    this._pushDrops(drops);
     if (data.kind === 'tree') {
       this.treesChopped += 1;
       this._unlockByTrigger('chop', (def) => (def.source || 'tree') === 'tree');
@@ -3485,9 +3490,8 @@ export class LocalServer {
         drops.push({ id: `d${++this.dropSeq}`, itemId: data.itemId, x: data.x, y: data.y, at: Date.now() });
       }
     }
-    this.drops.push(...drops);
     this._fire('inventoryState', this._snapshot());
-    if (drops.length) this._fire('dropsSpawned', { drops });
+    this._pushDrops(drops);
   }
 
   // Yerdeki aynı türden eşyaları atomik olarak toplar. Envanter hepsini

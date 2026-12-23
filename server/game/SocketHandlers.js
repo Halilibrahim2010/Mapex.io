@@ -89,6 +89,17 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     return next;
   }
 
+  // Yeni düşen eşyaları yayınlar; MAX_DROPS nedeniyle dünyadan düşen eski
+  // kayıtları da dropRemoved ile bildirir (istemcide hayalet eşya kalmaz).
+  function broadcastDrops(drops) {
+    if (!io || typeof io.emit !== 'function') return;
+    if (Array.isArray(drops) && drops.length) io.emit('dropsSpawned', { drops });
+    const evicted = typeof store.takeEvictedDropIds === 'function'
+      ? store.takeEvictedDropIds()
+      : [];
+    for (const id of evicted) io.emit('dropRemoved', { id });
+  }
+
   // Yönetici yetkisi hesap oturumuna bağlıdır (misafir isim taklidi yetki
   // vermez). Test kancası açıkken eski isim tabanlı davranış korunur.
   function isAdminPlayer(socketId, player) {
@@ -338,9 +349,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     if (store.cancelCursor) store.cancelCursor(socketId);
     const result = store.dropOnDeath ? store.dropOnDeath(socketId, px, py) : null;
     if (result) {
-      if (result.drops.length && io && typeof io.emit === 'function') {
-        io.emit('dropsSpawned', { drops: result.drops });
-      }
+      if (result.drops.length) broadcastDrops(result.drops);
       const sock = io && io.sockets && io.sockets.sockets && io.sockets.sockets.get
         ? io.sockets.sockets.get(socketId)
         : null;
@@ -537,9 +546,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (loot.length && typeof store.dropLoot === 'function') {
         const drops = store.dropLoot(Number(enemy.x) || 0, Number(enemy.y) || 0, loot);
         if (drops.length) {
-          if (io && typeof io.emit === 'function') {
-            io.emit('dropsSpawned', { drops });
-          }
+          broadcastDrops(drops);
           void persistWorldNow();
         }
       }
@@ -601,7 +608,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (loot.length && typeof store.dropLoot === 'function') {
         const drops = store.dropLoot(Number(animal.x) || 0, Number(animal.y) || 0, loot);
         if (drops.length) {
-          if (io && typeof io.emit === 'function') io.emit('dropsSpawned', { drops });
+          broadcastDrops(drops);
           void persistWorldNow();
         }
       }
@@ -1162,7 +1169,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         }
       }
       socket.broadcast.emit('objectRemoved', { kind: data.kind, id: data.id });
-      if (result.drops.length) io.emit('dropsSpawned', { drops: result.drops });
+      if (result.drops.length) broadcastDrops(result.drops);
       if (result.removed) {
         achievements.recordChop(socket.id, data.kind, clock);
         void grantXp(socket.id, data.kind === 'tree' ? 'chopTree' : 'chopLog');
@@ -1316,7 +1323,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       const result = store.breakdown(socket.id, data.itemId, data.n, dx, dy);
       if (!result) return;
       socket.emit('inventoryState', result.snapshot);
-      io.emit('dropsSpawned', { drops: result.drops });
+      broadcastDrops(result.drops);
       void persistInventory(socket.id, result.snapshot);
       void persistWorldNow();
     });
@@ -1379,9 +1386,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       const result = store.dropCursor ? store.dropCursor(socket.id, x, y) : null;
       if (!result) return;
       socket.emit('inventoryState', result.snapshot);
-      if (result.drops && result.drops.length) {
-        if (io && typeof io.emit === 'function') io.emit('dropsSpawned', { drops: result.drops });
-      }
+      if (result.drops && result.drops.length) broadcastDrops(result.drops);
       void persistInventory(socket.id, result.snapshot);
       void persistWorldNow();
     });

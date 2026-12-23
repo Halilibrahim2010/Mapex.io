@@ -3,7 +3,8 @@
 const GameData = require('./GameData');
 const CraftingData = require('./CraftingData');
 const StatsTracker = require('./StatsTracker').StatsTracker;
-const MAX_DROPS = 200;
+const Rules = require('../../shared/worldRules.js');
+const MAX_DROPS = Math.max(1, Math.floor(Number(Rules.MAX_DROPS) || 200));
 
 class InventoryStore {
   constructor(gameWorld) {
@@ -296,8 +297,25 @@ class InventoryStore {
       drop.durability = Math.max(0, Number(durability) || 0);
     }
     this.gameWorld.drops.push(drop);
-    while (this.gameWorld.drops.length > MAX_DROPS) this.gameWorld.drops.shift();
+    // Sınır aşılınca en eski eşya dünyadan düşer; istemcilerin hayalet eşya
+    // göstermemesi için kimliği kaydedilir ve çağıran taraf dropRemoved yayar.
+    while (this.gameWorld.drops.length > MAX_DROPS) {
+      const evicted = this.gameWorld.drops.shift();
+      if (evicted && evicted.id) {
+        if (!Array.isArray(this.gameWorld.evictedDropIds)) this.gameWorld.evictedDropIds = [];
+        this.gameWorld.evictedDropIds.push(evicted.id);
+      }
+    }
     return drop;
+  }
+
+  // _pushDrop sırasında sınır nedeniyle dünyadan düşen eşya kimliklerini
+  // döndürür ve temizler; SocketHandlers bunları dropRemoved olarak yayınlar.
+  takeEvictedDropIds() {
+    const ids = Array.isArray(this.gameWorld.evictedDropIds)
+      ? this.gameWorld.evictedDropIds.splice(0)
+      : [];
+    return ids;
   }
 
   // Ölüm: envanterdeki her yığının yarısı yere düşer, kalan yarısı kaybolur.

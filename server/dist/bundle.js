@@ -38922,6 +38922,7 @@ var require_worldRules = __commonJS({
       "use strict";
       const PICKUP_RANGE = 60;
       const PICKUP_TARGET_RANGE = 72;
+      const MAX_DROPS = 200;
       const FEET_OFFSET = 34;
       const WATER_FEET_OFFSET = 30;
       const WATER_COLLISION_MARGIN = 14;
@@ -40261,6 +40262,7 @@ var require_worldRules = __commonJS({
       return {
         PICKUP_RANGE,
         PICKUP_TARGET_RANGE,
+        MAX_DROPS,
         FEET_OFFSET,
         WATER_FEET_OFFSET,
         WATER_COLLISION_MARGIN,
@@ -44474,7 +44476,8 @@ var require_InventoryStore = __commonJS({
     var GameData2 = require_GameData();
     var CraftingData = require_CraftingData();
     var StatsTracker = require_StatsTracker().StatsTracker;
-    var MAX_DROPS = 200;
+    var Rules = require_worldRules();
+    var MAX_DROPS = Math.max(1, Math.floor(Number(Rules.MAX_DROPS) || 200));
     var InventoryStore2 = class {
       constructor(gameWorld) {
         this.gameWorld = gameWorld;
@@ -44739,8 +44742,20 @@ var require_InventoryStore = __commonJS({
           drop.durability = Math.max(0, Number(durability) || 0);
         }
         this.gameWorld.drops.push(drop);
-        while (this.gameWorld.drops.length > MAX_DROPS) this.gameWorld.drops.shift();
+        while (this.gameWorld.drops.length > MAX_DROPS) {
+          const evicted = this.gameWorld.drops.shift();
+          if (evicted && evicted.id) {
+            if (!Array.isArray(this.gameWorld.evictedDropIds)) this.gameWorld.evictedDropIds = [];
+            this.gameWorld.evictedDropIds.push(evicted.id);
+          }
+        }
         return drop;
+      }
+      // _pushDrop sırasında sınır nedeniyle dünyadan düşen eşya kimliklerini
+      // döndürür ve temizler; SocketHandlers bunları dropRemoved olarak yayınlar.
+      takeEvictedDropIds() {
+        const ids = Array.isArray(this.gameWorld.evictedDropIds) ? this.gameWorld.evictedDropIds.splice(0) : [];
+        return ids;
       }
       // Ölüm: envanterdeki her yığının yarısı yere düşer, kalan yarısı kaybolur.
       // Tek adetli (tek sayı) yığınlarda artan 1 eşya %50 düşer, %50 yok olur.
@@ -46995,6 +47010,12 @@ var require_SocketHandlers = __commonJS({
         });
         return next;
       }
+      function broadcastDrops(drops) {
+        if (!io2 || typeof io2.emit !== "function") return;
+        if (Array.isArray(drops) && drops.length) io2.emit("dropsSpawned", { drops });
+        const evicted = typeof store2.takeEvictedDropIds === "function" ? store2.takeEvictedDropIds() : [];
+        for (const id of evicted) io2.emit("dropRemoved", { id });
+      }
       function isAdminPlayer(socketId, player) {
         if (process.env.MAPEX_ALLOW_TEST_HOOKS === "1" && player && adminStore2.isAdmin(player.name)) return true;
         const session = sessionOf.get(socketId);
@@ -47207,9 +47228,7 @@ var require_SocketHandlers = __commonJS({
         if (store2.cancelCursor) store2.cancelCursor(socketId);
         const result = store2.dropOnDeath ? store2.dropOnDeath(socketId, px, py) : null;
         if (result) {
-          if (result.drops.length && io2 && typeof io2.emit === "function") {
-            io2.emit("dropsSpawned", { drops: result.drops });
-          }
+          if (result.drops.length) broadcastDrops(result.drops);
           const sock = io2 && io2.sockets && io2.sockets.sockets && io2.sockets.sockets.get ? io2.sockets.sockets.get(socketId) : null;
           if (sock) sock.emit("inventoryState", result.snapshot);
           void persistInventory(socketId, result.snapshot);
@@ -47361,9 +47380,7 @@ var require_SocketHandlers = __commonJS({
           if (loot.length && typeof store2.dropLoot === "function") {
             const drops = store2.dropLoot(Number(enemy.x) || 0, Number(enemy.y) || 0, loot);
             if (drops.length) {
-              if (io2 && typeof io2.emit === "function") {
-                io2.emit("dropsSpawned", { drops });
-              }
+              broadcastDrops(drops);
               void persistWorldNow();
             }
           }
@@ -47420,7 +47437,7 @@ var require_SocketHandlers = __commonJS({
           if (loot.length && typeof store2.dropLoot === "function") {
             const drops = store2.dropLoot(Number(animal.x) || 0, Number(animal.y) || 0, loot);
             if (drops.length) {
-              if (io2 && typeof io2.emit === "function") io2.emit("dropsSpawned", { drops });
+              broadcastDrops(drops);
               void persistWorldNow();
             }
           }
@@ -47886,7 +47903,7 @@ var require_SocketHandlers = __commonJS({
             }
           }
           socket.broadcast.emit("objectRemoved", { kind: data.kind, id: data.id });
-          if (result.drops.length) io2.emit("dropsSpawned", { drops: result.drops });
+          if (result.drops.length) broadcastDrops(result.drops);
           if (result.removed) {
             achievements.recordChop(socket.id, data.kind, clock2);
             void grantXp(socket.id, data.kind === "tree" ? "chopTree" : "chopLog");
@@ -48014,7 +48031,7 @@ var require_SocketHandlers = __commonJS({
           const result = store2.breakdown(socket.id, data.itemId, data.n, dx, dy);
           if (!result) return;
           socket.emit("inventoryState", result.snapshot);
-          io2.emit("dropsSpawned", { drops: result.drops });
+          broadcastDrops(result.drops);
           void persistInventory(socket.id, result.snapshot);
           void persistWorldNow();
         });
@@ -48069,9 +48086,7 @@ var require_SocketHandlers = __commonJS({
           const result = store2.dropCursor ? store2.dropCursor(socket.id, x, y) : null;
           if (!result) return;
           socket.emit("inventoryState", result.snapshot);
-          if (result.drops && result.drops.length) {
-            if (io2 && typeof io2.emit === "function") io2.emit("dropsSpawned", { drops: result.drops });
-          }
+          if (result.drops && result.drops.length) broadcastDrops(result.drops);
           void persistInventory(socket.id, result.snapshot);
           void persistWorldNow();
         });
