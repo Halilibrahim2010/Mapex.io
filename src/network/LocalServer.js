@@ -1087,6 +1087,7 @@ export class LocalServer {
     const state = this._timeState();
     const bloodMoon = Boolean(state.bloodMoon);
     const nowAbs = Date.now();
+    const minutes = this._gameMinutes();
     let despawned = false;
 
     // 1) Doğal düşmanların despawn'ı: görülüp viewport dışında kalma / ömür.
@@ -1121,6 +1122,18 @@ export class LocalServer {
         }
       }
     }
+    // Zaman penceresi kapanan doğal düşmanlar hemen silinmez; sunucudaki
+    // gibi "leaving" işaretlenip oyuncudan uzaklaşarak ayrılır.
+    for (const enemy of this.localEnemies) {
+      if (!enemy || !enemy.natural) continue;
+      const def = defs[enemy.name] || {};
+      if (!def.spawn) continue;
+      const shouldLeave = !this._enemyWindowActive(def.spawn, minutes, bloodMoon);
+      if (Boolean(enemy.leaving) !== shouldLeave) {
+        enemy.leaving = shouldLeave;
+        despawned = true;
+      }
+    }
     if (despawned) {
       this._fire('enemiesUpdate', {
         t: nowAbs,
@@ -1128,8 +1141,6 @@ export class LocalServer {
         projectiles: this._serializeLocalProjectiles()
       });
     }
-
-    const minutes = this._gameMinutes();
     const pressure = bloodMoon ? bloodMoonPressure(this._localNowMs(), this._dayLength()) : 0;
     const rateMult = bloodMoon ? 1.5 + pressure * 0.9 : 1;
     const aliveMult = bloodMoon ? 1.4 + pressure * 0.6 : 1;
@@ -1354,11 +1365,21 @@ export class LocalServer {
           chasing = false;
         }
       }
+      // Zaman penceresi kapanan düşman saldırmaz, oyuncudan uzaklaşarak ayrılır.
+      let leaveFactor = 1;
+      if (enemy.leaving) {
+        movingHome = true;
+        moveDx = -dx;
+        moveDy = -dy;
+        moveDist = dist;
+        chasing = true;
+        leaveFactor = Number(((getEnemiesGlobal() || {}).despawn || {}).leaveSpeedFactor) || 1.15;
+      }
       if (!chasing) continue;
       const slowActive = Number(enemy.slowUntil) > nowMs;
       const slowMul = slowActive ? Number(enemy.slowMultiplier) : 1;
       const slowFactor = Number.isFinite(slowMul) && slowMul > 0 && slowMul < 1 ? slowMul : 1;
-      const speed = (Number(def.stats && def.stats.speed) || 70) * slowFactor;
+      const speed = (Number(def.stats && def.stats.speed) || 70) * slowFactor * leaveFactor;
       const attackCfg = def.attack || {};
       const ranged = attackCfg.type === 'ranged';
       const attackRange = Number(attackCfg.range) || 60;

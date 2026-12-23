@@ -62,6 +62,7 @@ const UNIT_TESTS = [
   'combat-feedback.test.mjs',
   'knockback.test.mjs',
   'local-enemy-anim.test.mjs',
+  'local-enemy-leaving.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];
