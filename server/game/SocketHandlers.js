@@ -71,6 +71,10 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   const lastConsumeAt = new Map();
   const lastFishAt = new Map();
   const lastHarvestAt = new Map();
+  // Dünyadan toplanan nesneyle eşleşen bekleyen 'pick' isteği: istemci önce
+  // objectRemoved, hemen ardından pick gönderir. Üretimde pick yalnızca bu
+  // doğrulanmış nesnenin eşyasını kabul eder.
+  const pendingPickups = new Map();
   // Ekonomi işlemleri (dükkan al/sat) oyuncu başına sıraya alınır; böylece
   // await sırasında araya giren ikinci istek envanteri/altını tutarsız bırakmaz.
   const economyLocks = new Map();
@@ -82,6 +86,43 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (economyLocks.get(socketId) === next) economyLocks.delete(socketId);
     });
     return next;
+  }
+
+  // Yönetici yetkisi hesap oturumuna bağlıdır (misafir isim taklidi yetki
+  // vermez). Test kancası açıkken eski isim tabanlı davranış korunur.
+  function isAdminPlayer(socketId, player) {
+    if (process.env.MAPEX_ALLOW_TEST_HOOKS === '1' && player && adminStore.isAdmin(player.name)) return true;
+    const session = sessionOf.get(socketId);
+    if (!session) return false;
+    if (session.isAdmin) return true;
+    if (!session.isGuest && adminStore.isAdmin(session.displayName)) return true;
+    return false;
+  }
+
+  // "tür:chunkX,chunkY:index" id'sini deterministik dünya üretimiyle doğrular.
+  // Oyuncunun yakınındaki chunk'lar dışına çıkıp pahalı üretim tetiklenemez.
+  function locateWorldObject(kind, id, player) {
+    if (typeof kind !== 'string' || typeof id !== 'string' || id.length > 160) return null;
+    const match = /^([A-Za-z0-9_]+):(-?\d+),(-?\d+):(\d+)$/.exec(id);
+    if (!match || match[1] !== kind) return null;
+    const cx = Number(match[2]);
+    const cy = Number(match[3]);
+    const index = Number(match[4]);
+    if (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cy) || !Number.isSafeInteger(index)) return null;
+    const collision = world && world.enemySystem && world.enemySystem.worldCollision;
+    if (!collision || typeof collision.generateObjects !== 'function') return null;
+    const worldSize = Number(collision.worldSize) || 512;
+    const px = Number(player && player.x) || 0;
+    const py = Number(player && player.y) || 0;
+    const pcx = Math.floor(px / worldSize);
+    const pcy = Math.floor(py / worldSize);
+    if (Math.abs(cx - pcx) > 2 || Math.abs(cy - pcy) > 2) return null;
+    const perType = collision.generateObjects(cx, cy);
+    const list = perType && perType[kind];
+    if (!Array.isArray(list)) return null;
+    const data = list.find((entry) => entry && Number(entry.index) === index);
+    if (!data) return null;
+    return { x: Number(data.x) || 0, y: Number(data.y) || 0, data };
   }
 
   // --- Kalıcı dünya köprüsü ------------------------------------------------
@@ -658,7 +699,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   // gibi istemci tarafindaki yetkili eylemler yalnizca op icin calisir.
   function emitAdminState(socket, player) {
     if (!socket || !player) return;
-    socket.emit('adminState', { isAdmin: adminStore.isAdmin(player.name) });
+    socket.emit('adminState', { isAdmin: isAdminPlayer(socket.id, player) });
   }
 
   function broadcastAdminStates() {
@@ -725,6 +766,12 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       });
       return resolved.then((session) => {
         sessionOf.set(socket.id, session);
+        // Kayıtlı hesapta görünen ad hesabın kullanıcı adıdır; isim taklidi
+        // (ör. başka bir yöneticinin adıyla girmek) engellenir.
+        if (!session.isGuest && session.displayName && player.name !== session.displayName) {
+          const renamed = players.setName(socket.id, { name: session.displayName });
+          if (renamed) player = renamed;
+        }
         // Seçilmemiş isimle giren misafire benzersiz Oyuncu#### verilir.
         if (session.isGuest && guestNames.isUnnamed(player && player.name)) {
           const assigned = guestNames.allocate(
@@ -734,6 +781,15 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
           if (assigned) {
             const renamed = players.setName(socket.id, { name: assigned });
             if (renamed) player = renamed;
+            session.displayName = assigned;
+          }
+        }
+        // Üretimde misafir oyuncu yönetici listesindeki bir adı alamaz.
+        if (session.isGuest && process.env.MAPEX_ALLOW_TEST_HOOKS !== '1'
+          && adminStore.isAdmin(player && player.name)) {
+          const assigned = guestNames.allocate(socket.id, activePlayerNames());
+          if (assigned && players.setName(socket.id, { name: assigned })) {
+            player = players.get(socket.id);
             session.displayName = assigned;
           }
         }
@@ -802,10 +858,16 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
           guestNames.release(socket.id);
         }
       }
-      const player = players.setName(socket.id, payload);
+      const previous = players.get(socket.id);
+      let player = players.setName(socket.id, payload);
       if (!player) return;
       players.setChar(socket.id, payload && payload.char);
       const session = sessionOf.get(socket.id);
+      // Misafir oyuncu ismini değiştirerek yönetici adına bürünemez.
+      if (session && session.isGuest && process.env.MAPEX_ALLOW_TEST_HOOKS !== '1'
+        && adminStore.isAdmin(player.name) && previous && previous.name) {
+        player = players.setName(socket.id, { name: previous.name }) || player;
+      }
       if (session && session.isGuest) session.displayName = player.name;
       socket.broadcast.emit('playerNameSet', { id: socket.id, name: player.name, char: player.char });
       emitAdminState(socket, player);
@@ -837,12 +899,51 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         }
         payload = { ...payload, heldItem: allowed };
       }
+      // Üretimde hareket sunucu tarafından sınırlanır: ışınlanma hilesi
+      // (tek pakette haritanın öbür ucuna atlama) ve su/engel içine geçiş
+      // engellenir. Test kancası açıkken e2e testleri serbestçe ışınlanabilir.
+      let correction = null;
+      if (process.env.MAPEX_ALLOW_TEST_HOOKS !== '1' && payload && existing) {
+        const nx = Number(payload.x);
+        const ny = Number(payload.y);
+        if (!Number.isFinite(nx) || !Number.isFinite(ny)
+          || Math.abs(nx) > 1e7 || Math.abs(ny) > 1e7) return;
+        const now = Date.now();
+        const elapsed = Math.max(0, Math.min(1.5, (now - (existing.lastMoveAt || now)) / 1000));
+        const cap = 600;
+        const current = Number.isFinite(existing.moveBudget) ? existing.moveBudget : cap;
+        let budget = Math.max(0, Math.min(cap, current + elapsed * 420));
+        const dx = nx - existing.x;
+        const dy = ny - existing.y;
+        const dist = Math.hypot(dx, dy);
+        let tx = nx;
+        let ty = ny;
+        if (dist > budget && dist > 1e-6) {
+          const ratio = budget / dist;
+          tx = existing.x + dx * ratio;
+          ty = existing.y + dy * ratio;
+        }
+        budget = Math.max(0, budget - Math.min(dist, budget));
+        const collision = world && world.enemySystem && world.enemySystem.worldCollision;
+        if (collision && typeof collision.resolveEntity === 'function') {
+          const temp = { x: tx, y: ty };
+          collision.resolveEntity(temp, existing.x, existing.y);
+          tx = temp.x;
+          ty = temp.y;
+        }
+        existing.moveBudget = budget;
+        if (Math.hypot(tx - nx, ty - ny) > 6) correction = { x: tx, y: ty };
+        payload = { ...payload, x: tx, y: ty };
+      }
       const player = players.move(socket.id, payload);
       if (player) {
         refreshHeldToolState(socket.id, player);
         socket.broadcast.emit('playerMoved', player);
         achievements.recordPosition(socket.id, player.x, player.y);
         maybePersistPlayerState(socket.id);
+        if (correction) {
+          socket.emit('playerTeleport', { id: socket.id, x: player.x, y: player.y });
+        }
       }
     });
 
@@ -974,6 +1075,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     socket.on('playerDeath', (data) => {
       const player = players.get(socket.id);
       if (!player) return;
+      // Üretimde ölüm sunucunun can durumuna bağlıdır; istemci canı dolu
+      // oyuncu için ölüm tetikleyemez ve ölüm koordinatı sunucudan gelir.
+      if (process.env.MAPEX_ALLOW_TEST_HOOKS !== '1') {
+        if (Number(player.health) > 0) return;
+        handlePlayerDeath(socket.id, player, null, data && data.cause);
+        return;
+      }
       if (data && Number.isFinite(Number(data.x))) player.x = Number(data.x);
       if (data && Number.isFinite(Number(data.y))) player.y = Number(data.y);
       handlePlayerDeath(socket.id, player, null, data && data.cause);
@@ -987,7 +1095,17 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       const def = GameData.def(data.kind);
       if (!def || !def.pickable || !world.isRemovable(data.kind)) return;
       if (data.id.length > 160) return;
+      const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === '1';
+      if (!testHooks) {
+        const player = players.get(socket.id);
+        if (!player) return;
+        const located = locateWorldObject(data.kind, data.id, player);
+        if (!located) return;
+        const range = Math.max(48, Number(def.pickup && def.pickup.range) || 60) + 64;
+        if (Math.hypot(located.x - (Number(player.x) || 0), located.y - (Number(player.y) || 0)) > range) return;
+      }
       if (!world.remove(data.kind, data.id)) return;
+      pendingPickups.set(socket.id, { itemId: def.id || data.kind, at: Date.now() });
       socket.broadcast.emit('objectRemoved', { kind: data.kind, id: data.id });
       socket.emit('inventoryState', store.snapshot(storageKeyOf(socket)));
       void persistWorldNow();
@@ -1006,12 +1124,15 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       // uydurduğu uzak koordinat aşağıdaki mesafe kontrolüne takılır.
       const rawX = Number(data.x);
       const rawY = Number(data.y);
-      const x = Number.isFinite(rawX) ? rawX : (Number(harvester.x) || 0);
-      const y = Number.isFinite(rawY) ? rawY : (Number(harvester.y) || 0);
-      // Üretimde (test kancası kapalıyken) mesafe ve kesme süresi sunucuda
-      // uygulanır; hileli istemci anında/uzaktan ağaç kesemez.
+      let x = Number.isFinite(rawX) ? rawX : (Number(harvester.x) || 0);
+      let y = Number.isFinite(rawY) ? rawY : (Number(harvester.y) || 0);
+      // Üretimde (test kancası kapalıyken) nesnenin gerçekten var olması,
+      // mesafe ve kesme süresi sunucuda uygulanır; hileli istemci sahte id
+      // veya uzak koordinatla anında ağaç kesemez.
       const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === '1';
       if (!testHooks) {
+        const located = locateWorldObject(data.kind, data.id, harvester);
+        if (!located) return;
         const holdTime = Math.max(0, Number(harvestDef.harvest.holdTime) || 0);
         const heldDef = harvester.heldItem ? GameData.def(harvester.heldItem) : null;
         const mult = heldDef && heldDef.tool && heldDef.tool.action === 'chop'
@@ -1020,9 +1141,11 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         const now = Date.now();
         if (needed > 0 && now - (lastHarvestAt.get(socket.id) || 0) < needed * 0.85) return;
         const range = Math.max(40, Number(harvestDef.harvest.range) || 70);
-        const dist = Math.hypot(x - (Number(harvester.x) || 0), y - (Number(harvester.y) || 0));
+        const dist = Math.hypot(located.x - (Number(harvester.x) || 0), located.y - (Number(harvester.y) || 0));
         if (dist > range + 40) return;
         lastHarvestAt.set(socket.id, now);
+        x = located.x;
+        y = located.y;
       }
       const result = store.chop(socket.id, data.kind, data.id, x, y);
       if (!result) return;
@@ -1054,6 +1177,18 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       if (!itemId || !GameData.isKnownItem(itemId)) {
         socket.emit('pickResult', { ok: false, itemId: itemId || null, added: 0 });
         return;
+      }
+      // Üretimde pick yalnızca biraz önce doğrulanmış dünya nesnesiyle
+      // eşleşen eşyayı verir; istemci rastgele eşya talep edemez.
+      if (process.env.MAPEX_ALLOW_TEST_HOOKS !== '1') {
+        const player = players.get(socket.id);
+        const pending = pendingPickups.get(socket.id);
+        pendingPickups.delete(socket.id);
+        if (!player || deadPlayers.has(socket.id) || !pending || pending.itemId !== itemId
+          || Date.now() - pending.at > 3000) {
+          socket.emit('pickResult', { ok: false, itemId, added: 0 });
+          return;
+        }
       }
       const result = store.pick(socket.id, itemId);
       if (result) {
@@ -1796,7 +1931,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     // Shift ile zaman hizlandirma yalnizca yonetici (op) yetkisi olanlara acik.
     socket.on('timeSkip', (data) => {
       const player = players.get(socket.id);
-      if (!player || !adminStore.isAdmin(player.name)) {
+      if (!player || !isAdminPlayer(socket.id, player)) {
         // Istemcinin yetki bilgisi bayatsa duzelt.
         emitAdminState(socket, player);
         return;
@@ -1873,6 +2008,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       lastConsumeAt.delete(socket.id);
       lastFishAt.delete(socket.id);
       lastHarvestAt.delete(socket.id);
+      pendingPickups.delete(socket.id);
       economyLocks.delete(socket.id);
       pendingWrites.delete(socket.id);
       chat.forget(socket.id);

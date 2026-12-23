@@ -2944,6 +2944,7 @@ export class LocalServer {
     const created = [];
     const groupCfg = (config.spawn && config.spawn.group) || {};
     const groupId = total > 1 && groupCfg.enabled ? `local_g${++this.localGroupSeq}` : null;
+    const philosophy = philosophyOf(config);
     for (let i = 0; i < total; i++) {
       let px = baseX;
       let py = baseY;
@@ -2968,6 +2969,8 @@ export class LocalServer {
         maxHealth: health,
         leaving: false,
         aiState: 'IDLE',
+        philosophy: philosophy.id,
+        philosophyLabel: philosophy.label || null,
         targetId: null,
         targetName: null,
         groupId,

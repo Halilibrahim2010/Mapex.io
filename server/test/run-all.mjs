@@ -66,7 +66,9 @@ const UNIT_TESTS = [
   'particle-biome.test.mjs',
   'offline-hurt-feedback.test.mjs',
   'polish.test.mjs',
-  'performance.test.mjs'
+  'performance.test.mjs',
+  'enemy-philosophy.test.mjs',
+  'security-rules.test.mjs'
 ];
 
 const E2E_TESTS = [

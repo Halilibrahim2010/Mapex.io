@@ -299,7 +299,9 @@ export class DebugOverlay {
         this.aiLabels.set(enemy.id, label);
       }
       const state = String(enemy.aiState || "IDLE");
-      if (label.text !== state) label.setText(state);
+      const phil = enemy.philosophyLabel || enemy.philosophy || "";
+      const text = phil ? `${state} · ${phil}` : state;
+      if (label.text !== text) label.setText(text);
       label.setPosition(enemy.x - cam.scrollX, enemy.y - 100 - cam.scrollY);
       label.setVisible(true);
 

@@ -2268,6 +2268,7 @@ class EnemySystem {
       leaving: Boolean(enemy.leaving),
       aiState: enemy.aiState || 'IDLE',
       philosophy: EnemyRules.philosophyOf(enemy.config).id,
+      philosophyLabel: EnemyRules.philosophyOf(enemy.config).label || null,
       targetId: enemy.targetId || null,
       targetName: enemy.targetName || null,
       slowed: Boolean(enemy.slowUntil

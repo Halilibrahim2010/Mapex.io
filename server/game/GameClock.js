@@ -112,7 +112,13 @@ const PLAYER_DEFAULTS = {
     height: Number(enemyGlobal.defaultViewportHeight) || 540
   }
 };
-const MAX_CHAR_ID = 18;
+const characterDefs = (GameData.data && GameData.data.characters) || {};
+const MAX_CHAR_ID = Math.max(1, Math.min(
+  Array.isArray(characterDefs.files) && characterDefs.files.length ? characterDefs.files.length : 99,
+  Number.isInteger(Number(characterDefs.count)) && Number(characterDefs.count) > 0
+    ? Number(characterDefs.count)
+    : (Array.isArray(characterDefs.names) && characterDefs.names.length) || 14
+));
 
 class PlayerRegistry {
   constructor() {
@@ -190,6 +196,9 @@ class PlayerRegistry {
     player.y = nextY;
     player.vx = 0;
     player.vy = 0;
+    // Isinlama/baslangic: hareket butcesi sifirlanir; dogru konumdan devam.
+    player.moveBudget = 600;
+    player.lastMoveAt = 0;
     return player;
   }
 

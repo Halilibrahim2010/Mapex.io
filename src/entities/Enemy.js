@@ -43,6 +43,8 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     this.animName = config.anim || "idle";
     this.attackSeq = Number(config.attackSeq) || 0;
     this.aiState = config.aiState || "IDLE";
+    this.philosophy = config.philosophy || null;
+    this.philosophyLabel = config.philosophyLabel || null;
     this.targetId = config.targetId || null;
     this.targetName = config.targetName || null;
     this.forceAnim = true;
@@ -113,6 +115,12 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
     }
     if (typeof data.aiState === "string" && data.aiState) {
       this.aiState = data.aiState;
+    }
+    if (typeof data.philosophy === "string" && data.philosophy) {
+      this.philosophy = data.philosophy;
+    }
+    if (typeof data.philosophyLabel === "string" && data.philosophyLabel) {
+      this.philosophyLabel = data.philosophyLabel;
     }
     this.targetId = data.targetId || null;
     this.targetName = data.targetName || null;

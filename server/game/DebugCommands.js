@@ -90,6 +90,27 @@ function requiresAdmin(parsed) {
   return ADMIN_COMMANDS.has(parsed.name);
 }
 
+// Yonetici yetkisi hesap oturumuna baglidir: rol 'admin' olan kayitli hesap
+// veya kullanici adi adminSettings.json listesinde olan kayitli hesap. Misafir
+// oyuncu yalnizca ismini degistirerek admin olamaz. Test kancasi acikken eski
+// isim tabanli davranis korunur (izole e2e testleri).
+function isAdminAuthority(ctx, issuer) {
+  if (!issuer) return false;
+  const store = adminStoreOf(ctx);
+  const playerName = issuer.player && issuer.player.name;
+  if (process.env.MAPEX_ALLOW_TEST_HOOKS === '1' && store.isAdmin(playerName)) return true;
+  const sessions = ctx && ctx.sessions;
+  // Oturum haritasi verilmemis dogrudan cagrilar (birim testleri / eski
+  // entegrasyonlar) isim tabanli davranisi korur; gercek sunucu her zaman
+  // sessions haritasini gecirir.
+  if (!sessions || typeof sessions.get !== 'function') return store.isAdmin(playerName);
+  const session = sessions.get(issuer.id);
+  if (!session) return false;
+  if (session.isAdmin) return true;
+  if (!session.isGuest && store.isAdmin(session.displayName)) return true;
+  return false;
+}
+
 const ADMIN_COMMANDS = new Set(['hitbox', 'grid', 'ray', 'ai', 'hp', 'heal', 'invincible', 'give', 'tp', 'spawn']);
 
 const DEBUG_LABELS = {
@@ -473,9 +494,7 @@ async function run(ctx, text) {
     return { ok: false, reply: parsed.error, broadcast: null };
   }
   if (requiresAdmin(parsed)) {
-    const store = adminStoreOf(ctx);
-    const name = issuer && issuer.player ? issuer.player.name : null;
-    if (!store.isAdmin(name)) {
+    if (!isAdminAuthority(ctx, issuer)) {
       return fail(ADMIN_DENIED);
     }
   }
@@ -494,5 +513,6 @@ module.exports = {
   isCommand,
   run,
   findPlayerByName,
-  loadShared
+  loadShared,
+  isAdminAuthority
 };
