@@ -1,4 +1,7 @@
 {
-  "admins": [],
+  "admins": [
+    "oyuncu",
+    "halil"
+  ],
   "blocked": []
 }
