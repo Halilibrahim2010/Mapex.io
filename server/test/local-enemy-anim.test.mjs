@@ -90,6 +90,9 @@ function makeLocal(enemyName, enemyX, playerHealth = 100) {
   check('saldırı animasyonu enemiesUpdate yükünde istemciye gider',
     Boolean(serialized && serialized.attackSeq === 1 && serialized.anim === 'punch'),
     serialized && { seq: serialized.attackSeq, anim: serialized.anim });
+  check('saldırıda AI durumu ATTACK ve hedef yerel oyuncu',
+    enemy.aiState === 'ATTACK' && enemy.targetId === 'local',
+    { aiState: enemy.aiState, targetId: enemy.targetId, targetName: enemy.targetName });
 
   // Animasyon süresi dolunca idle'a döner ve bu da yayınlanır.
   enemy.attackUntil = Date.now() - 10;
@@ -104,6 +107,8 @@ function makeLocal(enemyName, enemyX, playerHealth = 100) {
       && fired.some((entry) => entry.event === 'enemiesUpdate'
         && entry.payload.enemies[0].anim === 'idle'),
     { anim: enemy.anim, events: fired.map((entry) => entry.event) });
+  check('saldırı sonrası bekleme süresinde AI durumu COOLDOWN olur',
+    enemy.aiState === 'COOLDOWN', enemy.aiState);
 }
 
 // --- 2. Menzilli büyücü saldırısı: throw animasyonu + mermi ------------------

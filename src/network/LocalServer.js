@@ -1428,8 +1428,26 @@ export class LocalServer {
           }
         }
       }
-      if (!(Number(enemy.attackUntil) > Date.now()) && !moved && enemy.anim !== 'idle') {
+      const attackCooldownMs = Number(attackCfg.cooldownMs) || 1200;
+      const attackingNow = Number(enemy.attackUntil) > Date.now();
+      if (!attackingNow && !moved && enemy.anim !== 'idle') {
         enemy.anim = 'idle';
+        changed = true;
+      }
+      // Sunucudaki EnemySystem.update ile aynı AI durum etiketleri (/ai debug).
+      let nextAi;
+      if (enemy.leaving) nextAi = 'LEAVING';
+      else if (attackingNow) nextAi = 'ATTACK';
+      else if (Date.now() - (enemy.lastAttackAt || 0) < attackCooldownMs) nextAi = 'COOLDOWN';
+      else nextAi = 'CHASE';
+      const nextTargetId = !enemy.leaving ? 'local' : null;
+      const nextTargetName = nextTargetId ? this._playerName() : null;
+      if (enemy.aiState !== nextAi
+        || (enemy.targetId || null) !== nextTargetId
+        || (enemy.targetName || null) !== nextTargetName) {
+        enemy.aiState = nextAi;
+        enemy.targetId = nextTargetId;
+        enemy.targetName = nextTargetName;
         changed = true;
       }
     }
