@@ -169,13 +169,21 @@ class AccountSession extends UserSession {
       if (!itemId) continue;
       const count = Math.max(0, Math.floor(Number(item.count) || 0));
       if (count <= 0) continue;
-      const existing = merged.get(itemId);
+      // Dayanıklılık taşıyan eşyalar (alet/silah) farklı dayanıklılıkla ayrı
+      // satır olarak korunur; aynı eşya olsa bile birleştirilmez.
+      const hasDurability = item.durability !== undefined && item.durability !== null;
+      const key = hasDurability ? `${itemId}|${Math.max(0, Number(item.durability) || 0)}` : itemId;
+      const existing = merged.get(key);
       if (existing) existing.count += count;
-      else merged.set(itemId, {
-        itemId,
-        itemType: item.itemType || item.item_type || 'misc',
-        count
-      });
+      else {
+        const entry = {
+          itemId,
+          itemType: item.itemType || item.item_type || 'misc',
+          count
+        };
+        if (hasDurability) entry.durability = Math.max(0, Number(item.durability) || 0);
+        merged.set(key, entry);
+      }
     }
     this._items = Array.from(merged.values());
     if (this.provider && this.provider.inventory && this.provider.inventory.syncInventory) {

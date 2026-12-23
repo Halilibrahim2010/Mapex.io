@@ -186,7 +186,8 @@
           "mutationScale": 0.12,
           "rewardPerDamage": 0.25
         }
-      }
+      },
+      "maxNaturalAlive": 12
     },
     "enemies": {
       "Kırmızı Beyin": {
@@ -195,7 +196,7 @@
           "startTime": "05:30",
           "endTime": "09:00",
           "ratePerSecond": 0.14,
-          "maxAlive": 7,
+          "maxAlive": 6,
           "group": {
             "enabled": true,
             "minSize": 3,
@@ -259,7 +260,13 @@
             "countMax": 2
           }
         ],
-        "gold": 2
+        "gold": 2,
+        "philosophy": {
+          "id": "dawnPack",
+          "label": "Şafak Sürüsü",
+          "packDamageMult": 1.2,
+          "packRadius": 180
+        }
       },
       "Mor Canavar": {
         "charKey": "char16",
@@ -267,7 +274,7 @@
           "startTime": "18:30",
           "endTime": "04:00",
           "ratePerSecond": 0.22,
-          "maxAlive": 8,
+          "maxAlive": 7,
           "group": {
             "enabled": false
           }
@@ -321,7 +328,14 @@
             "countMax": 2
           }
         ],
-        "gold": 7
+        "gold": 7,
+        "philosophy": {
+          "id": "nightStalker",
+          "label": "Gece Avcısı",
+          "backstabMult": 1.35,
+          "retreatMs": 600,
+          "retreatDistance": 70
+        }
       },
       "Ateş Canavarı": {
         "charKey": "char15",
@@ -329,7 +343,7 @@
           "startTime": "12:00",
           "endTime": "15:30",
           "ratePerSecond": 0.28,
-          "maxAlive": 10,
+          "maxAlive": 6,
           "group": {
             "enabled": false
           }
@@ -397,7 +411,15 @@
             "countMax": 2
           }
         ],
-        "gold": 4
+        "gold": 4,
+        "philosophy": {
+          "id": "emberArtillery",
+          "label": "Kor Topçusu",
+          "salvoCount": 3,
+          "salvoSpreadRad": 0.16,
+          "salvoMinDistance": 200,
+          "salvoDamageMult": 0.7
+        }
       },
       "Kırağı Cadısı": {
         "charKey": "char19",
@@ -479,13 +501,21 @@
             "countMax": 2
           }
         ],
-        "gold": 6
+        "gold": 6,
+        "philosophy": {
+          "id": "frostWeaver",
+          "label": "Kırağı Dokuyucusu",
+          "blinkDistance": 130,
+          "blinkCooldownMs": 4200,
+          "blinkTriggerRange": 100,
+          "blinkMaxRange": 320
+        }
       },
       "Kum Hayaleti": {
         "charKey": "char20",
         "spawn": {
-          "startTime": "00:00",
-          "endTime": "00:00",
+          "startTime": "10:00",
+          "endTime": "16:00",
           "ratePerSecond": 0.14,
           "maxAlive": 4,
           "biomes": [
@@ -554,7 +584,15 @@
             "countMax": 1
           }
         ],
-        "gold": 5
+        "gold": 5,
+        "philosophy": {
+          "id": "sandMirage",
+          "label": "Çöl Serabı",
+          "dashCooldownMs": 4800,
+          "dashRange": 330,
+          "dashMinRange": 90,
+          "dashOffset": 70
+        }
       },
       "Harabe Bekçisi": {
         "charKey": "char18",
@@ -631,7 +669,12 @@
             "countMax": 1
           }
         ],
-        "gold": 3
+        "gold": 3,
+        "philosophy": {
+          "id": "ruinGuardian",
+          "label": "Harabe Muhafızı",
+          "homeDamageMult": 1.25
+        }
       }
     }
   }

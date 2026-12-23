@@ -124,7 +124,7 @@ const { AchievementSystem } = require('../game/AchievementSystem.js');
   const scene = {
     playerName: 'Test',
     player: { x: 0, y: 0, health: 100, maxHealth: 100, xp: 0, energy: 100, maxEnergy: 100 },
-    terrain: { isWaterAt: () => false },
+    terrain: { isWaterAt: () => true },
     layer: { colliders: [] },
     session: {
       xp: 0, gold: 0,

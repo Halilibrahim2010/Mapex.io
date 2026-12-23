@@ -327,7 +327,9 @@ class MemoryUserRepository {
         const bag = new Map();
         for (const item of Array.isArray(items) ? items : []) {
           if (!item || !item.itemId) continue;
-          bag.set(item.itemId, { ...item });
+          const hasDurability = item.durability !== undefined && item.durability !== null;
+          const key = hasDurability ? `${item.itemId}|${Math.max(0, Number(item.durability) || 0)}` : item.itemId;
+          bag.set(key, { ...item });
         }
         this.inventory.set(String(userId), bag);
       }
@@ -410,14 +412,20 @@ class MemoryUserRepository {
       if (!itemId) continue;
       const count = Math.max(0, Math.floor(Number(item.count) || 0));
       if (count <= 0) continue;
-      const existing = bag.get(itemId);
+      const hasDurability = item.durability !== undefined && item.durability !== null;
+      const key = hasDurability ? `${itemId}|${Math.max(0, Number(item.durability) || 0)}` : itemId;
+      const existing = bag.get(key);
       if (existing) existing.count += count;
-      else bag.set(itemId, {
-        itemId,
-        itemType: item.itemType || item.item_type || 'misc',
-        count,
-        acquiredAt: item.acquiredAt || new Date()
-      });
+      else {
+        const entry = {
+          itemId,
+          itemType: item.itemType || item.item_type || 'misc',
+          count,
+          acquiredAt: item.acquiredAt || new Date()
+        };
+        if (hasDurability) entry.durability = Math.max(0, Number(item.durability) || 0);
+        bag.set(key, entry);
+      }
     }
     this.inventory.set(String(userId), bag);
     this._scheduleAccountSave();

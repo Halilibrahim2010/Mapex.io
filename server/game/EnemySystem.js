@@ -11,6 +11,7 @@ const { WorldCollision } = require('./WorldCollision');
 const { bloodMoonPressure, DEFAULT_DAY_LENGTH_MS } = require('../../shared/timeRules.js');
 const ArcheryRules = require('../../shared/archeryRules.js');
 const Rules = require('../../shared/worldRules.js');
+const EnemyRules = require('../../shared/enemyRules.js');
 
 const TWO_PI = Math.PI * 2;
 const BLOOD_MOON_RATE_MULT = 1.5;
@@ -49,19 +50,14 @@ function pointToSegmentDist(px, py, ax, ay, bx, by) {
 }
 
 function timeToMinutes(value) {
-  if (!value || typeof value !== 'string') return 0;
-  const parts = value.split(':');
-  const hours = parseInt(parts[0], 10);
-  const minutes = parseInt(parts[1], 10);
-  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return 0;
-  return hours * 60 + minutes;
+  return EnemyRules.parseClockMinutes(value);
 }
 
+// Zaman penceresi kuralları paylaşılan shared/enemyRules.js'ten gelir
+// (sunucu, çevrimdışı LocalServer ve istemci aynı sonucu üretir).
 function isInTimeRange(current, start, end) {
-  if (start === end) return true;
-  if (start < end) return current >= start && current < end;
-  // Gece yarısını aşan aralık (örn. 18:30 -> 04:20)
-  return current >= start || current < end;
+  return EnemyRules.isWindowActive({ startTime: start === null ? null : `${Math.floor(start / 60)}:${start % 60}`,
+    endTime: end === null ? null : `${Math.floor(end / 60)}:${end % 60}` }, current, null);
 }
 
 // Küçük, bağımlılıksız ileri beslemeli sinir ağı.
@@ -195,13 +191,8 @@ class EnemySystem {
         continue;
       }
       // Kanlı ay: tüm yaratıklar zaman penceresinden bağımsız etkindir.
-      if (bloodMoon) {
-        next.set(name, true);
-        continue;
-      }
-      const start = timeToMinutes(spawn.startTime);
-      const end = timeToMinutes(spawn.endTime);
-      next.set(name, isInTimeRange(minutes, start, end));
+      // Harabe bekçileri saate bağlı değildir; yuvalarında her zaman etkindir.
+      next.set(name, EnemyRules.isWindowActive(spawn, minutes, { bloodMoon }));
     }
     this.windowActive = next;
   }
@@ -445,11 +436,23 @@ class EnemySystem {
     }
   }
 
+  naturalAliveCount() {
+    let count = 0;
+    for (const enemy of this.enemies.values()) {
+      if (enemy.manual) continue;
+      const spawn = enemy.config && enemy.config.spawn;
+      if (spawn && spawn.ruinGuardian) continue;
+      count++;
+    }
+    return count;
+  }
+
   updateSpawning(playersArr, dtSec, now) {
     const alivePlayers = playersArr.filter(
       (p) => p.health === undefined || p.health > 0
     );
     if (!alivePlayers.length) return;
+    const globalCap = Math.max(0, Number(this.globalConfig().maxNaturalAlive) || 0);
 
     for (const name of GameData.enemyNames()) {
       const config = GameData.enemyDef(name);
@@ -479,6 +482,11 @@ class EnemySystem {
       }
       while (acc >= 1) {
         if (this.countAlive(name) >= maxAlive) break;
+        // Toplam doğal yaratık tavanı: aynı anda haritayı canavar doldurmasın.
+        if (globalCap > 0 && this.naturalAliveCount() >= globalCap) {
+          acc = Math.min(acc, 0.5);
+          break;
+        }
         acc -= 1;
         const spawned = this.spawnForConfig(name, config, alivePlayers, now);
         if (spawned <= 0) {
@@ -494,14 +502,25 @@ class EnemySystem {
   // beklemeden), tür başına yükseltilmiş canlı sınırına kadar doldur.
   triggerBloodMoonBurst(playersArr, now) {
     if (!playersArr.length) return;
-    for (const name of GameData.enemyNames()) {
+    const globalCap = Math.max(0, Number(this.globalConfig().maxNaturalAlive) || 0);
+    const naturalTypes = GameData.enemyNames().filter((name) => {
       const config = GameData.enemyDef(name);
-      if (!config || !config.spawn) continue;
-      if (config.spawn.ruinGuardian) continue;
+      return config && config.spawn && !config.spawn.ruinGuardian;
+    });
+    // Önce her türden en az bir tane: tavan dolsa bile tüm türler görünür.
+    for (const name of naturalTypes) {
+      const config = GameData.enemyDef(name);
+      if (this.countAlive(name) > 0) continue;
+      this.spawnForConfig(name, config, playersArr, now);
+      this.spawnAcc.set(name, 0);
+    }
+    for (const name of naturalTypes) {
+      const config = GameData.enemyDef(name);
       const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
       const target = Math.max(1, Math.ceil(baseMaxAlive * (this.bloodMoonMaxAliveMult || BLOOD_MOON_MAX_ALIVE_MULT)));
       let guard = 0;
       while (this.countAlive(name) < target && guard++ < target + 6) {
+        if (globalCap > 0 && this.naturalAliveCount() >= globalCap) break;
         const spawned = this.spawnForConfig(name, config, playersArr, now);
         if (spawned <= 0) break;
       }
@@ -1049,6 +1068,67 @@ class EnemySystem {
         enemy.aggro && nearest && minDist <= breakRange && !enemy.leaving
       );
 
+      // Felsefeye özel konumlanma:
+      //  - Kırağı Cadısı (frostWeaver): çok yaklaşan oyuncudan ışınlanarak kaçar.
+      //  - Kum Hayaleti (sandMirage): kumun içinde kaybolup oyuncunun yanına
+      //    yeniden belirir (kısa menzilli sıçrama).
+      if (inCombat && nearest) {
+        const philosophy = EnemyRules.philosophyOf(config);
+        const blockedAt = (px, py) => {
+          const col = this.worldCollision;
+          if (!col) return false;
+          return Boolean((typeof col.isBlockedAt === 'function' && col.isBlockedAt(px, py))
+            || (typeof col.isWaterAt === 'function' && col.isWaterAt(px, py)));
+        };
+        if (philosophy.id === 'frostWeaver') {
+          const triggerRange = Number(philosophy.blinkTriggerRange) || 100;
+          const cd = Math.max(800, Number(philosophy.blinkCooldownMs) || 4200);
+          if (enemy.nextBlinkAt === undefined) enemy.nextBlinkAt = now + cd;
+          if (minDist < triggerRange && now >= enemy.nextBlinkAt) {
+            const distOut = Math.max(60, Number(philosophy.blinkDistance) || 130);
+            const maxOut = Math.max(distOut, Number(philosophy.blinkMaxRange) || 320);
+            const baseAngle = Math.atan2(enemy.y - nearest.y, enemy.x - nearest.x);
+            for (let i = 0; i < 10; i++) {
+              const offset = (i === 0 ? 0 : (i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * 0.5);
+              const angle = baseAngle + offset;
+              const nx = enemy.x + Math.cos(angle) * distOut;
+              const ny = enemy.y + Math.sin(angle) * distOut;
+              const playerDist = Math.hypot(nx - nearest.x, ny - nearest.y);
+              if (playerDist > maxOut || playerDist < triggerRange * 0.7) continue;
+              if (blockedAt(nx, ny)) continue;
+              enemy.x = nx;
+              enemy.y = ny;
+              enemy.pendingAttack = null;
+              enemy.attackUntil = 0;
+              enemy.nextBlinkAt = now + cd;
+              enemy.hasSteer = false;
+              break;
+            }
+          }
+        } else if (philosophy.id === 'sandMirage') {
+          const cd = Math.max(1200, Number(philosophy.dashCooldownMs) || 4800);
+          if (enemy.nextMirageAt === undefined) enemy.nextMirageAt = now + cd;
+          const dashRange = Math.max(80, Number(philosophy.dashRange) || 330);
+          const dashMin = Math.max(1, Number(philosophy.dashMinRange) || 90);
+          if (now >= enemy.nextMirageAt && minDist <= dashRange && minDist >= dashMin) {
+            const offset = Math.max(24, Number(philosophy.dashOffset) || 70);
+            const baseAngle = Math.atan2(enemy.y - nearest.y, enemy.x - nearest.x);
+            for (let i = 0; i < 8; i++) {
+              const angle = baseAngle + (i % 2 === 0 ? 1 : -1) * (Math.PI / 2 + Math.floor(i / 2) * 0.35);
+              const nx = nearest.x + Math.cos(angle) * offset;
+              const ny = nearest.y + Math.sin(angle) * offset;
+              if (blockedAt(nx, ny)) continue;
+              if (Math.hypot(nx - enemy.x, ny - enemy.y) > dashRange + 40) continue;
+              enemy.x = nx;
+              enemy.y = ny;
+              enemy.nextMirageAt = now + cd;
+              enemy.hasSteer = false;
+              break;
+            }
+          }
+        }
+      }
+
       // Bekleyen saldırıyı vurma/zamanı gelince çöz.
       if (enemy.pendingAttack && now >= enemy.pendingAttack.deliverAt) {
         this.resolveEnemyAttack(io, enemy, playersArr, now);
@@ -1119,7 +1199,19 @@ class EnemySystem {
       let cohesionWeight = 0;
       let alignmentWeight = 0;
 
-      if (enemy.leaving) {
+      const retreating = !enemy.leaving && now < (Number(enemy.retreatUntil) || 0) && Boolean(nearest);
+      if (retreating) {
+        // Gece avcısı vuruş sonrası kısa süre geri çekilir.
+        const away = normalize(enemy.x - nearest.x, enemy.y - nearest.y);
+        if (away.len > 0) {
+          targetVecX = away.x;
+          targetVecY = away.y;
+        } else {
+          targetVecX = Math.cos(enemy.seed * TWO_PI);
+          targetVecY = Math.sin(enemy.seed * TWO_PI);
+        }
+        targetWeight = 1.45;
+      } else if (enemy.leaving) {
         if (nearest) {
           const away = normalize(enemy.x - nearest.x, enemy.y - nearest.y);
           if (away.len > 0) {
@@ -1466,6 +1558,8 @@ class EnemySystem {
       let speedFactor = 1;
       if (enemy.leaving) {
         speedFactor = Number(despawnGlobal.leaveSpeedFactor) || 1.15;
+      } else if (retreating) {
+        speedFactor = 1.25;
       } else if (!inCombat) {
         speedFactor = Number(ai.wanderSpeedFactor) || 0.4;
       } else {
@@ -1518,6 +1612,7 @@ class EnemySystem {
       // Saldırı başlatma.
       if (
         !enemy.leaving &&
+        !retreating &&
         inCombat &&
         enemy.aggro &&
         nearest &&
@@ -1613,6 +1708,7 @@ class EnemySystem {
 
     if (pending.type === 'ranged') {
       const projCfg = cfg.projectile || {};
+      const philosophy = EnemyRules.philosophyOf(enemy.config);
       const speed = Math.max(1, Number(projCfg.speed) || 240);
       // Gecikmeli nişan: mermi oyuncunun şu anki değil, birkaç yüz ms
       // önceki konumuna nişan alır. Böylece yön değiştirmek kaçmayı kolaylaştırır
@@ -1632,27 +1728,47 @@ class EnemySystem {
       const dir = normalize(aimX - enemy.x, aimY - enemy.y);
       if (dir.len === 0) return;
       const originOffset = Number(projCfg.originOffset) || 20;
-      const id = `p${++this.projectileSeq}`;
-      const projectile = {
-        id,
-        ownerId: enemy.id,
-        enemyName: enemy.name,
-        x: enemy.x + dir.x * originOffset,
-        y: enemy.y + dir.y * originOffset,
-        vx: dir.x * speed,
-        vy: dir.y * speed,
-        radius: Number(projCfg.radius) || 8,
-        color: Number(projCfg.color) || 0xff5a1f,
-        outlineColor: Number(projCfg.outlineColor) || 0xffd166,
-        hitRadius: Number(projCfg.hitRadius) || 16,
-        damage: Number(enemy.damage) || Number(cfg.damage) || 10,
-        slow: projCfg.slow || null,
-        texture: projCfg.texture || null,
-        scale: projCfg.scale || null,
-        createdAt: now,
-        expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
-      };
-      this.projectiles.set(id, projectile);
+      // Kor Topçusu (Ateş Canavarı) uzaktayken taraftan yelpaze atışı yapar;
+      // her mermi biraz daha zayıftır ki toplam hasar bozulmasın.
+      let count = 1;
+      let spread = 0;
+      let damageScale = 1;
+      if (philosophy.id === 'emberArtillery') {
+        const salvoMin = Number(philosophy.salvoMinDistance) || 200;
+        if (dist >= salvoMin) {
+          count = Math.max(1, Math.min(5, Math.floor(Number(philosophy.salvoCount) || 1)));
+          spread = Math.max(0, Math.min(0.6, Number(philosophy.salvoSpreadRad) || 0));
+          damageScale = count > 1 ? Math.max(0.35, Number(philosophy.salvoDamageMult) || 0.7) : 1;
+        }
+      }
+      const baseAngle = Math.atan2(dir.y, dir.x);
+      const baseDamage = Number(enemy.damage) || Number(cfg.damage) || 10;
+      for (let shot = 0; shot < count; shot++) {
+        const angle = baseAngle + (count > 1 ? spread * (shot - (count - 1) / 2) : 0);
+        const sx = Math.cos(angle);
+        const sy = Math.sin(angle);
+        const id = `p${++this.projectileSeq}`;
+        const projectile = {
+          id,
+          ownerId: enemy.id,
+          enemyName: enemy.name,
+          x: enemy.x + sx * originOffset,
+          y: enemy.y + sy * originOffset,
+          vx: sx * speed,
+          vy: sy * speed,
+          radius: Number(projCfg.radius) || 8,
+          color: Number(projCfg.color) || 0xff5a1f,
+          outlineColor: Number(projCfg.outlineColor) || 0xffd166,
+          hitRadius: Number(projCfg.hitRadius) || 16,
+          damage: baseDamage * damageScale,
+          slow: projCfg.slow || null,
+          texture: projCfg.texture || null,
+          scale: projCfg.scale || null,
+          createdAt: now,
+          expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
+        };
+        this.projectiles.set(id, projectile);
+      }
       return;
     }
 
@@ -1661,7 +1777,21 @@ class EnemySystem {
       Number(cfg.hitRange) || (Number(cfg.range) || 48) * 1.4;
     const dist = Math.hypot(target.x - enemy.x, target.y - enemy.y);
     if (dist <= hitRange) {
-      this.damagePlayer(io, target, enemy.damage, enemy, now);
+      const philosophy = EnemyRules.philosophyOf(enemy.config);
+      const packCount = EnemyRules.packCountOf(this.enemies, enemy);
+      const tetherRadius = Number(enemy.tetherRadius) || 0;
+      const withinHome = tetherRadius > 0 && Number.isFinite(Number(enemy.homeX))
+        ? Math.hypot(enemy.x - enemy.homeX, enemy.y - enemy.homeY) <= tetherRadius
+        : false;
+      const mult = EnemyRules.meleeDamageMultiplier(enemy.config, enemy, { target, packCount, withinHome });
+      let damage = enemy.damage * mult;
+      this.damagePlayer(io, target, damage, enemy, now);
+      // Gece Avcısı yalnızca arka arkaya (backstab) vurduktan sonra kısa
+      // süre geri çekilir; önden gelen dövüşte tempoyu bozmaz.
+      if (philosophy.id === 'nightStalker' && EnemyRules.isBehindTarget(enemy, target)) {
+        const retreatMs = Math.max(0, Number(philosophy.retreatMs) || 0);
+        if (retreatMs > 0) enemy.retreatUntil = now + retreatMs;
+      }
     }
   }
 
@@ -2137,6 +2267,7 @@ class EnemySystem {
       maxHealth: enemy.maxHealth,
       leaving: Boolean(enemy.leaving),
       aiState: enemy.aiState || 'IDLE',
+      philosophy: EnemyRules.philosophyOf(enemy.config).id,
       targetId: enemy.targetId || null,
       targetName: enemy.targetName || null,
       slowed: Boolean(enemy.slowUntil

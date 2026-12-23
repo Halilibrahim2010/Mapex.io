@@ -13,6 +13,9 @@ class ChatStore {
   constructor() {
     // Eski tarihli bir zaman damgası: ilk mesaj her zaman gönderilebilir.
     this.lastAt = 0;
+    // Spam koruması oyuncu başınadır; bir oyuncunun hızlı yazması diğer
+    // oyuncuların mesajlarını engellemez.
+    this.lastAtByPlayer = new Map();
     this.history = [];
     this.seq = 0;
   }
@@ -23,12 +26,22 @@ class ChatStore {
     const text = String(data.text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT);
     if (!text) return null;
     const now = Date.now();
-    if (now - this.lastAt < MIN_INTERVAL_MS) return null;
-    this.lastAt = now;
+    const key = String(player.id || player.name || 'anon');
+    if (now - (this.lastAtByPlayer.get(key) || 0) < MIN_INTERVAL_MS) return null;
+    this.lastAtByPlayer.set(key, now);
+    if (this.lastAtByPlayer.size > 500) {
+      for (const [id, at] of this.lastAtByPlayer) {
+        if (now - at > 60000) this.lastAtByPlayer.delete(id);
+      }
+    }
     const kind = data.kind === 'private' ? 'private' : 'chat';
     const to = kind === 'private' ? this.sanitizeName(data.to) : null;
     if (kind === 'private' && !to) return null;
     return this.store({ kind, fromId: player.id, from: player.name, to, text });
+  }
+
+  forget(playerId) {
+    this.lastAtByPlayer.delete(String(playerId));
   }
 
   sanitizeName(value) {

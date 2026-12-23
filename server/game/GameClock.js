@@ -150,7 +150,10 @@ class PlayerRegistry {
     const player = this.get(socketId);
     if (!player) return null;
     const name = typeof value === 'string' ? value : (value && value.name);
-    if (typeof name === 'string' && name.trim()) player.name = name.trim();
+    if (typeof name !== 'string') return player;
+    // Kontrol karakterlerini temizle, boşlukları toparla, uzunluğu sınırla.
+    const clean = name.replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20);
+    if (clean) player.name = clean;
     return player;
   }
 
@@ -221,9 +224,11 @@ class PlayerRegistry {
       player.bow = this.sanitizeBow(data.bow);
     }
     // İstemci enerji değerini bildirir (koşma/yumruk sonrası güncel değer).
+    // Yalnızca düşüşler kabul edilir; istemci enerjiyi anında yükseltemez,
+    // yenilenme sunucu tarafındaki saldırı/ok kontrolünde zamanla uygulanır.
     if (data.energy !== undefined && Number.isFinite(Number(data.energy))) {
-      const energy = Number(data.energy);
-      player.energy = Math.max(0, Math.min(player.maxEnergy, energy));
+      const energy = Math.max(0, Math.min(player.maxEnergy, Number(data.energy)));
+      if (energy <= player.energy) player.energy = energy;
     }
     return player;
   }

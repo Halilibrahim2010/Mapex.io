@@ -97,6 +97,7 @@ model UserInventory {
   itemId     String   @map("item_id") @db.VarChar(64)
   itemType   String   @map("item_type") @db.VarChar(32)
   count      Int      @default(1)
+  durability Int?     @map("durability")
   acquiredAt DateTime @default(now()) @map("acquired_at")
 
   // Aynı kullanıcı + aynı eşya tek satır: stok artışı UPDATE ile yapılır.

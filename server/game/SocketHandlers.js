@@ -70,6 +70,19 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   // Tüketilebilir eşya (çilek vb.) için oyuncu başına son kullanım zamanı.
   const lastConsumeAt = new Map();
   const lastFishAt = new Map();
+  const lastHarvestAt = new Map();
+  // Ekonomi işlemleri (dükkan al/sat) oyuncu başına sıraya alınır; böylece
+  // await sırasında araya giren ikinci istek envanteri/altını tutarsız bırakmaz.
+  const economyLocks = new Map();
+  function withEconomyLock(socketId, task) {
+    const previous = economyLocks.get(socketId) || Promise.resolve();
+    const next = previous.then(task, task).catch(() => {});
+    economyLocks.set(socketId, next);
+    next.finally(() => {
+      if (economyLocks.get(socketId) === next) economyLocks.delete(socketId);
+    });
+    return next;
+  }
 
   // --- Kalıcı dünya köprüsü ------------------------------------------------
   // Kesilen nesneler ve yerdeki eşyalar veritabanına (varsa) sırayla yazılır.
@@ -385,23 +398,27 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
   // kalir ve artimli yazmalarda olusan cift sayim olmaz. Misafirler harictir.
   function inventoryItemsFromSnapshot(snapshot) {
     const items = [];
-    const pushItem = (itemId, rawCount) => {
+    const pushItem = (itemId, rawCount, durability) => {
       if (!itemId) return;
       const count = Math.max(0, Math.floor(Number(rawCount) || 0));
       if (count <= 0) return;
-      items.push({
+      const entry = {
         itemId,
         itemType: GameData.typeOfItem(itemId),
         count
-      });
+      };
+      if (durability !== undefined && durability !== null) {
+        entry.durability = Math.max(0, Number(durability) || 0);
+      }
+      items.push(entry);
     };
     for (const slot of (snapshot && snapshot.slots) || []) {
       if (!slot) continue;
-      pushItem(slot.itemId, slot.count);
+      pushItem(slot.itemId, slot.count, slot.durability);
     }
     // Taşıma kipindeki imleç de oyuncunun malıdır; araya giren bir kayıt
     // işlemi eşyayı veritabanından düşürmesin.
-    if (snapshot && snapshot.cursor) pushItem(snapshot.cursor.itemId, snapshot.cursor.count);
+    if (snapshot && snapshot.cursor) pushItem(snapshot.cursor.itemId, snapshot.cursor.count, snapshot.cursor.durability);
     return items;
   }
 
@@ -670,7 +687,14 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     });
     socket.broadcast.emit('playerJoined', players.get(socket.id));
 
+    // Aynı sokete art arda gelen hello istekleri tek seferde çözülür;
+    // ikinci istek ilk çözümleme tamamlanmadan oturum/envanteri ikinci kez
+    // yüklemez (yarış durumu koruması).
+    let helloInFlight = null;
     socket.on('hello', (data) => {
+      if (helloInFlight) return helloInFlight;
+      helloInFlight = Promise.resolve().then(() => {
+
       let player = players.setName(socket.id, data) || players.get(socket.id);
       players.setChar(socket.id, data && data.char);
 
@@ -764,6 +788,8 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         }
         socket.emit('welcome', { firstJoin });
       });
+      }).finally(() => { helloInFlight = null; });
+      return helloInFlight;
     });
 
     socket.on('setName', (data) => {
@@ -797,6 +823,19 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         // noktası korunur. Sonraki paketler istemcinin güncel konumudur.
         existing.respawnGraceUntil = 0;
         payload = { ...data, x: existing.x, y: existing.y };
+      }
+      // Elde tutulan eşya yalnızca envanterde gerçekten bulunan bir eşya
+      // olabilir; sahte silah beyanı engellenir.
+      if (payload && payload.heldItem !== undefined) {
+        const requested = payload.heldItem ? String(payload.heldItem).slice(0, 64) : null;
+        let allowed = null;
+        if (requested && GameData.isDefinedItem(requested)) {
+          const trackerId = store.stats.idOf(socket.id);
+          const inv = trackerId ? store.of(trackerId) : null;
+          const owns = !inv || inv.slots.some((slot) => slot && slot.itemId === requested && slot.count > 0);
+          if (owns) allowed = requested;
+        }
+        payload = { ...payload, heldItem: allowed };
       }
       const player = players.move(socket.id, payload);
       if (player) {
@@ -896,25 +935,38 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       world.enemySystem.emitState(io, Date.now());
     });
 
+    // Can sunucu yetkilidir: istemcinin gönderdiği can/maxHealth değerleri
+    // kabul edilmez. Bu olay yalnızca "ölümden dönme" niyetini taşır; can
+    // değişimleri düşman/hayvan hasarı, tüketim ve kamp ateşi gibi sunucu
+    // kaynaklarından gelir.
     socket.on('playerHealth', (data) => {
       if (!data) return;
-      const player = players.setHealth(socket.id, data.health, data.maxHealth);
+      const player = players.get(socket.id);
       if (!player) return;
-      socket.broadcast.emit('playerHealthUpdate', {
-        id: socket.id,
-        health: player.health,
-        maxHealth: player.maxHealth
-      });
-      if (player.health <= 0) {
-        persistPlayerStateNow(socket.id, player);
-        handlePlayerDeath(socket.id, player, null, data.cause);
+      const reported = Number(data.health);
+      if (!Number.isFinite(reported)) return;
+      // Yalnızca test ortamı: kalıcılık testleri sunucu canını doğrudan
+      // ayarlayabilsin (üretimde bu yol kapalıdır; can sunucu yetkilidir).
+      if (process.env.MAPEX_ALLOW_TEST_HOOKS === '1') {
+        players.setHealth(socket.id, reported, data.maxHealth);
+        socket.broadcast.emit('playerHealthUpdate', {
+          id: socket.id,
+          health: player.health,
+          maxHealth: player.maxHealth
+        });
+        if (player.health <= 0) {
+          persistPlayerStateNow(socket.id, player);
+          handlePlayerDeath(socket.id, player, null, data.cause);
+          return;
+        }
+        if (deadPlayers.has(socket.id)) respawnPlayerAtRandom(socket.id);
+        else persistPlayerStateNow(socket.id, player);
         return;
       }
-      const wasDead = deadPlayers.has(socket.id);
-      if (wasDead) {
+      if (reported > 0 && deadPlayers.has(socket.id)) {
+        const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+        players.setHealth(socket.id, max, max);
         respawnPlayerAtRandom(socket.id);
-      } else {
-        persistPlayerStateNow(socket.id, player);
       }
     });
 
@@ -930,7 +982,11 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     // İstemci yerel olarak kaldırılan nesneyi bildirir (kesme tamamlanmadan
     // veya yerel mod uyumu için). Sunucu dünya durumunu günceller.
     socket.on('objectRemoved', (data) => {
-      if (!data || !store.stats.idOf(socket.id)) return;
+      if (!data || typeof data.kind !== 'string' || typeof data.id !== 'string') return;
+      if (!store.stats.idOf(socket.id) || deadPlayers.has(socket.id)) return;
+      const def = GameData.def(data.kind);
+      if (!def || !def.pickable || !world.isRemovable(data.kind)) return;
+      if (data.id.length > 160) return;
       if (!world.remove(data.kind, data.id)) return;
       socket.broadcast.emit('objectRemoved', { kind: data.kind, id: data.id });
       socket.emit('inventoryState', store.snapshot(storageKeyOf(socket)));
@@ -940,11 +996,37 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     // Kesme tamamlandı: nesne dünyadan düşer, tanımındaki drop eşyası yere
     // serilir ve herkese yayınlanır.
     socket.on('harvest', (data) => {
-      if (!data || typeof data.id !== 'string') return;
-      const result = store.chop(socket.id, data.kind, data.id, data.x, data.y);
-      if (!result) return;
+      if (!data || typeof data.id !== 'string' || typeof data.kind !== 'string') return;
+      if (!store.stats.idOf(socket.id)) return;
       const harvester = players.get(socket.id);
-      if (harvester && harvester.heldItem) {
+      if (!harvester || deadPlayers.has(socket.id)) return;
+      const harvestDef = GameData.def(data.kind);
+      if (!harvestDef || !harvestDef.harvest || !world.isRemovable(data.kind)) return;
+      // Koordinat gelmezse oyuncunun kendi konumu kullanılır; istemcinin
+      // uydurduğu uzak koordinat aşağıdaki mesafe kontrolüne takılır.
+      const rawX = Number(data.x);
+      const rawY = Number(data.y);
+      const x = Number.isFinite(rawX) ? rawX : (Number(harvester.x) || 0);
+      const y = Number.isFinite(rawY) ? rawY : (Number(harvester.y) || 0);
+      // Üretimde (test kancası kapalıyken) mesafe ve kesme süresi sunucuda
+      // uygulanır; hileli istemci anında/uzaktan ağaç kesemez.
+      const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === '1';
+      if (!testHooks) {
+        const holdTime = Math.max(0, Number(harvestDef.harvest.holdTime) || 0);
+        const heldDef = harvester.heldItem ? GameData.def(harvester.heldItem) : null;
+        const mult = heldDef && heldDef.tool && heldDef.tool.action === 'chop'
+          ? Math.max(1, Number(heldDef.tool.speedMultiplier) || 1) : 1;
+        const needed = holdTime > 0 ? (holdTime * 1000) / mult : 0;
+        const now = Date.now();
+        if (needed > 0 && now - (lastHarvestAt.get(socket.id) || 0) < needed * 0.85) return;
+        const range = Math.max(40, Number(harvestDef.harvest.range) || 70);
+        const dist = Math.hypot(x - (Number(harvester.x) || 0), y - (Number(harvester.y) || 0));
+        if (dist > range + 40) return;
+        lastHarvestAt.set(socket.id, now);
+      }
+      const result = store.chop(socket.id, data.kind, data.id, x, y);
+      if (!result) return;
+      if (harvester.heldItem) {
         const heldDef = GameData.def(harvester.heldItem);
         if (heldDef && heldDef.tool && heldDef.tool.action === 'chop') {
           store.wearTool(socket.id, harvester.heldItem, 1);
@@ -999,18 +1081,30 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         return;
       }
       const player = players.get(socket.id);
-      const px = player ? Number(player.x) || 0 : 0;
-      const py = player ? Number(player.y) || 0 : 0;
+      if (!player || deadPlayers.has(socket.id)) return;
+      const px = Number(player.x) || 0;
+      const py = Number(player.y) || 0;
       const tx = Number(target.x) || 0;
       const ty = Number(target.y) || 0;
+      // Hedef drop oyuncunun erişim alanında olmalı; aksi halde haritanın
+      // öbür ucundaki eşyalar uzaktan toplanabilirdi.
+      const targetDist = Math.hypot(tx - px, ty - py);
+      const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === '1';
+      if (!testHooks && targetDist > Rules.PICKUP_RANGE + 24) {
+        socket.emit('pickupResult', { ok: false, id: target.id, itemId: target.itemId, count: 0, removedIds: [] });
+        return;
+      }
       // Aynı türden yakındaki tüm düşenler tek atomik istekte toplanır.
       // İstemcinin bildirdiği ek kimlikler yalnızca aynı tür ve mevcut ise
       // dikkate alınır (sunucu doğrulaması).
+      const nearPlayer = (drop) =>
+        Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) <= Rules.PICKUP_RANGE;
       const nearby = (world.drops || [])
         .filter((drop) => drop && drop.itemId === target.itemId && (
-          drop.id === target.id ||
-          Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) <= Rules.PICKUP_RANGE ||
-          Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) <= Rules.PICKUP_TARGET_RANGE
+          (drop.id === target.id && (testHooks || targetDist <= Rules.PICKUP_RANGE + 24)) ||
+          nearPlayer(drop) ||
+          ((testHooks || targetDist <= Rules.PICKUP_RANGE + 24) &&
+            Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) <= Rules.PICKUP_TARGET_RANGE)
         ))
         .map((drop) => drop.id);
       const candidateIds = [...nearby];
@@ -1019,8 +1113,10 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
           if (typeof id !== 'string' || candidateIds.includes(id)) continue;
           const drop = (world.drops || []).find((d) => d && d.id === id);
           if (!drop || drop.itemId !== target.itemId) continue;
-          if (Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) > Rules.PICKUP_TARGET_RANGE &&
-            Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) > Rules.PICKUP_RANGE) continue;
+          const dropDist = Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py);
+          const targetDistDrop = Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty);
+          if (!testHooks && dropDist > Rules.PICKUP_RANGE &&
+            !(targetDist <= Rules.PICKUP_RANGE + 24 && targetDistDrop <= Rules.PICKUP_TARGET_RANGE)) continue;
           candidateIds.push(id);
         }
       }
@@ -1367,95 +1463,127 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
 
     // Dükkan: altınla eşya satın alma (fiyat/ürün shared/economy.json (shop)).
     socket.on('shopBuy', async (data) => {
-      const session = sessionOf.get(socket.id);
-      const player = players.get(socket.id);
-      if (!session || !player || deadPlayers.has(socket.id)) return;
-      const entry = (GameData.shopDefs() || []).find((item) => item.id === (data && data.id));
-      if (!entry) {
-        socket.emit('shopResult', { ok: false, error: 'Ürün bulunamadı.' });
-        return;
-      }
-      const trackerId = store.stats.idOf(socket.id);
-      const inv = trackerId ? store.of(trackerId) : null;
-      if (!inv) return;
-      const previewSlots = inv.slots.map((slot) => (slot ? { ...slot } : null));
-      const simulated = GameData.addToInventory({ slots: previewSlots }, entry.itemId, entry.count);
-      if (simulated.added < entry.count) {
-        socket.emit('shopResult', { ok: false, error: 'Envanter dolu.' });
-        return;
-      }
-      if (typeof session.spendGold !== 'function') {
-        socket.emit('shopResult', { ok: false, error: 'Ödeme yapılamadı.' });
-        return;
-      }
-      try {
-        const paid = await session.spendGold(entry.price, 'shop:' + entry.id);
+      await withEconomyLock(socket.id, async () => {
+        const session = sessionOf.get(socket.id);
+        const player = players.get(socket.id);
+        if (!session || !player || deadPlayers.has(socket.id)) return;
+        const entry = (GameData.shopDefs() || []).find((item) => item.id === (data && data.id));
+        if (!entry) {
+          socket.emit('shopResult', { ok: false, error: 'Ürün bulunamadı.' });
+          return;
+        }
+        const trackerId = store.stats.idOf(socket.id);
+        const inv = trackerId ? store.of(trackerId) : null;
+        if (!inv) return;
+        const price = Math.max(0, Number(entry.price) || 0);
+        const count = Math.max(1, Math.floor(Number(entry.count) || 1));
+        const previewSlots = inv.slots.map((slot) => (slot ? { ...slot } : null));
+        const simulated = GameData.addToInventory({ slots: previewSlots }, entry.itemId, count);
+        if (simulated.added < count) {
+          socket.emit('shopResult', { ok: false, error: 'Envanter dolu.' });
+          return;
+        }
+        if (typeof session.spendGold !== 'function') {
+          socket.emit('shopResult', { ok: false, error: 'Ödeme yapılamadı.' });
+          return;
+        }
+        let paid = null;
+        try {
+          paid = await session.spendGold(price, 'shop:' + entry.id);
+        } catch (error) {
+          socket.emit('shopResult', { ok: false, error: 'Ödeme yapılamadı.' });
+          return;
+        }
         if (!paid || !paid.ok) {
           socket.emit('shopResult', { ok: false, error: (paid && paid.error) || 'Yetersiz altın.' });
           return;
         }
-      } catch (error) {
-        socket.emit('shopResult', { ok: false, error: 'Ödeme yapılamadı.' });
-        return;
-      }
-      const result = store.give(socket.id, entry.itemId, entry.count);
-      if (!result || result.added < entry.count) {
-        if (typeof session.addGold === 'function') {
-          try { await session.addGold(entry.price, 'shop:refund'); } catch (error) { /* yoksay */ }
+        // Ödeme ile teslimat arasında envanter yeniden kontrol edilir; kısmi
+        // teslimatta eklenen kısım geri alınır ve ödeme iade edilir.
+        const result = store.give(socket.id, entry.itemId, count);
+        if (!result || result.added < count) {
+          if (result && result.added > 0) {
+            GameData.removeFromInventory(store.of(trackerId), entry.itemId, result.added);
+          }
+          let refunded = false;
+          if (typeof session.addGold === 'function') {
+            try { await session.addGold(price, 'shop:refund'); refunded = true; } catch (error) { /* yoksay */ }
+          }
+          if (!refunded) console.warn('[shop] iade edilemedi:', socket.id, price);
+          socket.emit('inventoryState', store.snapshot(storageKeyOf(socket)));
+          socket.emit('shopResult', { ok: false, error: 'Envanter dolu.' });
+          return;
         }
-        socket.emit('shopResult', { ok: false, error: 'Envanter dolu.' });
-        return;
-      }
-      emitSessionState(socket, session);
-      socket.emit('inventoryState', result.snapshot);
-      socket.emit('shopResult', {
-        ok: true,
-        id: entry.id,
-        itemId: entry.itemId,
-        count: result.added,
-        name: (GameData.def(entry.itemId) || {}).name || entry.itemId,
-        price: entry.price,
-        economy: session.snapshot()
+        emitSessionState(socket, session);
+        socket.emit('inventoryState', result.snapshot);
+        socket.emit('shopResult', {
+          ok: true,
+          id: entry.id,
+          itemId: entry.itemId,
+          count: result.added,
+          name: (GameData.def(entry.itemId) || {}).name || entry.itemId,
+          price,
+          economy: session.snapshot()
+        });
+        void persistGrant(socket.id, entry.itemId, result.added, result.snapshot);
       });
-      void persistGrant(socket.id, entry.itemId, result.added, result.snapshot);
     });
 
     // Dükkan: envanterdeki eşyayı altına satma.
     socket.on('shopSell', async (data) => {
-      const session = sessionOf.get(socket.id);
-      const player = players.get(socket.id);
-      if (!session || !player || deadPlayers.has(socket.id)) return;
-      const itemId = data && typeof data.itemId === 'string' ? data.itemId : '';
-      const entry = (GameData.shopSellDefs() || []).find((item) => item.itemId === itemId);
-      if (!entry) {
-        socket.emit('shopResult', { ok: false, error: 'Bu eşya satılamaz.' });
-        return;
-      }
-      const count = Math.max(1, Math.min(99, Math.floor(Number(data && data.count) || 1)));
-      const result = store.removeItem(socket.id, entry.itemId, count);
-      if (!result) {
-        socket.emit('shopResult', { ok: false, error: 'Envanterde yeterli eşya yok.' });
-        return;
-      }
-      const earned = entry.price * result.removed;
-      try {
-        if (typeof session.addGold === 'function') await session.addGold(earned, 'shopSell:' + entry.itemId);
-      } catch (error) {
-        console.warn('[shop] satış altını eklenemedi:', error.message);
-      }
-      emitSessionState(socket, session);
-      socket.emit('inventoryState', result.snapshot);
-      socket.emit('shopResult', {
-        ok: true,
-        action: 'sell',
-        itemId: entry.itemId,
-        name: (GameData.def(entry.itemId) || {}).name || entry.itemId,
-        count: result.removed,
-        goldEarned: earned,
-        price: entry.price,
-        economy: session.snapshot()
+      await withEconomyLock(socket.id, async () => {
+        const session = sessionOf.get(socket.id);
+        const player = players.get(socket.id);
+        if (!session || !player || deadPlayers.has(socket.id)) return;
+        const itemId = data && typeof data.itemId === 'string' ? data.itemId : '';
+        const entry = (GameData.shopSellDefs() || []).find((item) => item.itemId === itemId);
+        if (!entry) {
+          socket.emit('shopResult', { ok: false, error: 'Bu eşya satılamaz.' });
+          return;
+        }
+        const trackerId = store.stats.idOf(socket.id);
+        if (!trackerId) return;
+        const inv = store.of(trackerId);
+        // Hata durumunda envanteri birebir geri getirmek için anlık kopya.
+        const backupSlots = inv.slots.map((slot) => (slot ? { ...slot } : null));
+        const count = Math.max(1, Math.min(99, Math.floor(Number(data && data.count) || 1)));
+        const result = store.removeItem(socket.id, entry.itemId, count);
+        if (!result) {
+          socket.emit('shopResult', { ok: false, error: 'Envanterde yeterli eşya yok.' });
+          return;
+        }
+        const earned = Math.max(0, Number(entry.price) || 0) * result.removed;
+        let credited = null;
+        try {
+          if (typeof session.addGold === 'function') {
+            credited = await session.addGold(earned, 'shopSell:' + entry.itemId);
+          } else {
+            credited = { ok: true };
+          }
+        } catch (error) {
+          credited = null;
+        }
+        if (!credited || credited.ok === false) {
+          // Altın eklenemedi: eşyalar iade edilir, satış iptal edilir.
+          inv.slots = backupSlots;
+          socket.emit('inventoryState', store.snapshot(storageKeyOf(socket)));
+          socket.emit('shopResult', { ok: false, error: 'Satış tamamlanamadı.' });
+          return;
+        }
+        emitSessionState(socket, session);
+        socket.emit('inventoryState', result.snapshot);
+        socket.emit('shopResult', {
+          ok: true,
+          action: 'sell',
+          itemId: entry.itemId,
+          name: (GameData.def(entry.itemId) || {}).name || entry.itemId,
+          count: result.removed,
+          goldEarned: earned,
+          price: entry.price,
+          economy: session.snapshot()
+        });
+        void persistInventory(socket.id, result.snapshot);
       });
-      void persistInventory(socket.id, result.snapshot);
     });
 
     // Balık tutma: olta gerekir, bekleme süresi sunucuda uygulanır. Su gövdesi
@@ -1481,6 +1609,15 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
             );
           }
         }
+      }
+      // Balık yalnızca su kenarında tutulabilir; susuz yerde istek reddedilir.
+      // (Test kancası açıkken eski e2e senaryoları için esnek kalınır.)
+      const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === '1';
+      if (!waterKind && !testHooks) return;
+      if (defs.requiresItem && GameData.durabilityOf(defs.requiresItem)
+        && !store.hasUsableTool(socket.id, defs.requiresItem)) {
+        socket.emit('fishFailed', { reason: 'broken', itemId: defs.requiresItem });
+        return;
       }
       const rareMultiplier = Rules.fishingRareMultiplier(
         defs, GameData.weatherDefs(), waterKind || 'lake', weatherType
@@ -1607,7 +1744,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     socket.on('removePlaced', (data) => {
       if (!data || typeof data.id !== 'string') return;
       const player = players.get(socket.id);
-      if (!player) return;
+      if (!player || deadPlayers.has(socket.id)) return;
       const placed = (world.placed || []).find((item) => item.id === data.id);
       if (!placed) return;
       if (Math.hypot(placed.x - player.x, placed.y - player.y) > 96) return;
@@ -1624,6 +1761,10 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     // yerleştirilmiş nesne yoksa ret nedeni istemciye bildirilir.
     socket.on('craft', (data) => {
       if (!data || typeof data.recipeId !== 'string') return;
+      if (!players.get(socket.id) || deadPlayers.has(socket.id)) {
+        socket.emit('craftFailed', { recipeId: data.recipeId, reason: 'failed' });
+        return;
+      }
       const recipe = CraftingData.getRecipe(data.recipeId);
       if (!recipe) {
         socket.emit('craftFailed', { recipeId: data.recipeId, reason: 'recipe' });
@@ -1685,6 +1826,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         }
         return;
       }
+      if (!player) return;
+      // Özel mesaj yalnızca çevrimiçi bir alıcıya gönderilebilir.
+      if (data && data.kind === 'private') {
+        const wanted = String(data.to || '').trim().slice(0, 16);
+        const targets = Object.values(players.all()).filter((target) => target && target.name === wanted);
+        if (!targets.length) return;
+      }
       const message = chat.sanitize(data, player);
       if (!message) return;
       if (message.kind !== 'private') {
@@ -1724,6 +1872,10 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       lastStateSave.delete(socket.id);
       lastConsumeAt.delete(socket.id);
       lastFishAt.delete(socket.id);
+      lastHarvestAt.delete(socket.id);
+      economyLocks.delete(socket.id);
+      pendingWrites.delete(socket.id);
+      chat.forget(socket.id);
       sessionOf.delete(socket.id);
       guestNames.release(socket.id);
       achievements.unregister(socket.id);

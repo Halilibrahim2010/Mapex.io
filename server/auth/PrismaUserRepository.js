@@ -308,10 +308,22 @@ class PrismaUserRepository {
   // --- Envanter (aynı sınıfta toplandı: tek bağlantı, tek işlem sınırı) ---
   async list(userId) {
     const rows = await this.db.$queryRaw`
-      SELECT item_id AS "itemId", item_type AS "itemType", count,
+      SELECT item_id AS "itemId", item_type AS "itemType", count, durability,
              acquired_at AS "acquiredAt"
       FROM user_inventory WHERE user_id = ${userId}::uuid ORDER BY acquired_at ASC`;
-    return rows.map((row) => ({ ...row, count: Number(row.count || 0) }));
+    return rows.map((row) => {
+      const out = { ...row, count: Number(row.count || 0) };
+      if (out.durability !== null && out.durability !== undefined) out.durability = Number(out.durability);
+      else if (typeof out.itemId === 'string' && out.itemId.includes('#')) {
+        const idx = out.itemId.lastIndexOf('#');
+        const raw = out.itemId.slice(idx + 1);
+        if (/^\d+$/.test(raw)) {
+          out.itemId = out.itemId.slice(0, idx);
+          out.durability = Number(raw);
+        }
+      }
+      return out;
+    });
   }
 
   // (user_id, item_id) tekil: yarışta iki istek gelse bile satır ikiye katlanmaz.
@@ -336,21 +348,31 @@ class PrismaUserRepository {
       if (!itemId) continue;
       const count = Math.max(0, Math.floor(Number(item.count) || 0));
       if (count <= 0) continue;
-      const existing = merged.get(itemId);
+      const hasDurability = item.durability !== undefined && item.durability !== null;
+      const key = hasDurability ? `${itemId}|${Math.max(0, Number(item.durability) || 0)}` : itemId;
+      const existing = merged.get(key);
       if (existing) existing.count += count;
-      else merged.set(itemId, {
-        itemId,
-        itemType: item.itemType || item.item_type || 'misc',
-        count
-      });
+      else {
+        const entry = {
+          itemId,
+          itemType: item.itemType || item.item_type || 'misc',
+          count,
+          durability: hasDurability ? Math.max(0, Number(item.durability) || 0) : null
+        };
+        merged.set(key, entry);
+      }
     }
     return this.db.$transaction(async (tx) => {
       await tx.$executeRaw`
         DELETE FROM user_inventory WHERE user_id = ${userId}::uuid`;
       for (const item of merged.values()) {
+        // Dayanıklılık taşıyan aletler aynı item_id ile birden fazla satır
+        // olabilir; şemadaki (user_id, item_id) tekilliği için satırın
+        // item_id'sine dayanıklılık eklenerek saklanır, okurken geri çözülür.
+        const storedId = item.durability === null ? item.itemId : `${item.itemId}#${item.durability}`;
         await tx.$executeRaw`
-          INSERT INTO user_inventory (user_id, item_id, item_type, count)
-          VALUES (${userId}::uuid, ${item.itemId}, ${item.itemType}, ${item.count})`;
+          INSERT INTO user_inventory (user_id, item_id, item_type, count, durability)
+          VALUES (${userId}::uuid, ${storedId}, ${item.itemType}, ${item.count}, ${item.durability})`;
       }
       return true;
     });

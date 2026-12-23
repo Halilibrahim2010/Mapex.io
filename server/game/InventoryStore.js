@@ -36,7 +36,11 @@ class InventoryStore {
     for (const item of items || []) {
       if (!item || !GameData.isDefinedItem(item.itemId)) continue;
       const count = Math.max(1, Math.floor(Number(item.count) || 1));
-      const result = GameData.addToInventory(inv, item.itemId, count);
+      const stack = { itemId: item.itemId, count };
+      if (item.durability !== undefined && item.durability !== null) {
+        stack.durability = Math.max(0, Number(item.durability) || 0);
+      }
+      const result = GameData.addStackToInventory(inv, stack);
       if (result.added > 0) loaded = true;
     }
     return loaded;
@@ -148,7 +152,7 @@ class InventoryStore {
     this.cursors.delete(trackerId);
     const drops = [];
     for (let i = 0; i < cursor.count; i++) {
-      drops.push(this._pushDrop(cursor.itemId, x, y));
+      drops.push(this._pushDrop(cursor.itemId, x, y, cursor.durability));
     }
     return { drops, snapshot: this.snapshot(trackerId) };
   }
@@ -195,13 +199,20 @@ class InventoryStore {
   // üretilir; böylece tüm istemciler aynı düşenleri görür.
   chop(socketId, kind, id, x, y) {
     const trackerId = this.stats.idOf(socketId);
-    if (!trackerId) return null;
+    if (!trackerId || typeof kind !== 'string' || typeof id !== 'string') return null;
     const ox = Number(x) || 0;
     const oy = Number(y) || 0;
 
+    // Yalnızca gerçekten kesilebilir (harvest tanımlı) dünya nesneleri
+    // ödül üretir. İstemcinin uydurduğu "kind" veya zaten kaldırılmış bir
+    // nesne için drop üretilmez (eski çoğaltma açığı).
     const def = GameData.def(kind);
-    const drop = def && def.drop;
+    if (!def || !def.harvest) return null;
+    const removed = this.gameWorld.remove(kind, id);
+    if (!removed) return null;
+
     const drops = [];
+    const drop = def.drop;
     if (drop) {
       const min = Math.max(1, Math.floor(drop.count || 1));
       const max = Math.max(min, Math.floor(drop.countMax || min));
@@ -209,15 +220,11 @@ class InventoryStore {
       for (let i = 0; i < count; i++) drops.push(this._pushDrop(drop.itemId, ox, oy));
     }
     // Ekstra ganimet (ör. erzak sandığı): "loot" listesi de yere serpilir.
-    if (def && Array.isArray(def.loot) && def.loot.length) {
+    if (Array.isArray(def.loot) && def.loot.length) {
       drops.push(...this.dropLoot(ox, oy, def.loot));
     }
 
-    // Nesne zaten başka istemci tarafından kaldırılmışsa düşenleri yine de ver.
-    const removed = this.gameWorld.remove(kind, id);
-    if (!removed && drops.length === 0) return null;
-    // Sayaç yalnızca gerçekten kırıldığında artar (çift sayım olmaz).
-    if (removed) this._creditSource(trackerId, kind, 1);
+    this._creditSource(trackerId, kind, 1);
     return { drops, removed, kind };
   }
 
@@ -247,17 +254,47 @@ class InventoryStore {
     if (!trackerId || !GameData.isKnownItem(itemId)) return null;
     const requested = Math.max(0, Math.min(99, Math.floor(Number(n) || 0)));
     if (requested === 0) return this.snapshot(trackerId);
-    const result = GameData.removeFromInventory(this.of(trackerId), itemId, requested);
-    if (result.removed === 0) return this.snapshot(trackerId);
+    const inv = this.of(trackerId);
+    const dur = GameData.durabilityOf(itemId);
     const drops = [];
-    for (let i = 0; i < result.removed; i++) {
+    let removed = 0;
+    if (dur) {
+      // Dayanıklılık taşıyan eşyalar (alet/silah): her birim kendi
+      // dayanıklılığıyla yere düşer. Önce en körelmiş olanlar bırakılır.
+      for (let pass = 0; pass < requested * 2 && removed < requested; pass++) {
+        let pick = -1;
+        let pickValue = Infinity;
+        for (let i = 0; i < inv.slots.length; i++) {
+          const slot = inv.slots[i];
+          if (!slot || slot.itemId !== itemId || !(slot.count > 0)) continue;
+          const value = slot.durability === undefined ? Number(dur.max) : Number(slot.durability);
+          if (value < pickValue) { pickValue = value; pick = i; }
+        }
+        if (pick < 0) break;
+        const slot = inv.slots[pick];
+        const value = slot.durability === undefined ? Number(dur.max) : Number(slot.durability);
+        drops.push(this._pushDrop(itemId, x, y, value));
+        slot.count -= 1;
+        removed += 1;
+        if (slot.count <= 0) inv.slots[pick] = null;
+      }
+      if (removed === 0) return { snapshot: this.snapshot(trackerId), drops: [] };
+      return { snapshot: this.snapshot(trackerId), drops };
+    }
+    const result = GameData.removeFromInventory(inv, itemId, requested);
+    removed = result.removed;
+    if (removed === 0) return { snapshot: this.snapshot(trackerId), drops: [] };
+    for (let i = 0; i < removed; i++) {
       drops.push(this._pushDrop(itemId, x, y));
     }
     return { snapshot: this.snapshot(trackerId), drops };
   }
 
-  _pushDrop(itemId, x, y) {
+  _pushDrop(itemId, x, y, durability) {
     const drop = { id: `d${++this.dropSeq}`, itemId, x: Number(x) || 0, y: Number(y) || 0, at: Date.now() };
+    if (durability !== undefined && durability !== null) {
+      drop.durability = Math.max(0, Number(durability) || 0);
+    }
     this.gameWorld.drops.push(drop);
     while (this.gameWorld.drops.length > MAX_DROPS) this.gameWorld.drops.shift();
     return drop;
@@ -280,7 +317,7 @@ class InventoryStore {
       if (count % 2 === 1 && Math.random() < 0.5) dropCount += 1;
       inv.slots[i] = null;
       for (let n = 0; n < dropCount; n++) {
-        drops.push(this._pushDrop(slot.itemId, px, py));
+        drops.push(this._pushDrop(slot.itemId, px, py, slot.durability));
       }
     }
     return { drops, snapshot: this.snapshot(trackerId) };
@@ -307,8 +344,11 @@ class InventoryStore {
     const inv = this.of(trackerId);
     const cfg = defs || {};
     const requires = cfg.requiresItem;
-    if (requires && !inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0)) {
-      return null;
+    if (requires) {
+      const usable = GameData.durabilityOf(requires)
+        ? this.hasUsableTool(socketId, requires)
+        : inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0);
+      if (!usable) return null;
     }
     const rareMultiplierBase = Number(context && context.rareMultiplier) > 0
       ? Number(context.rareMultiplier) : 1;
@@ -421,7 +461,9 @@ class InventoryStore {
     if (!Number.isInteger(index) || index < 0 || index >= inv.slots.length) return null;
     const slot = inv.slots[index];
     if (!slot || !slot.itemId || slot.count <= 0) return null;
-    const result = GameData.addToInventory({ slots: chest.items }, slot.itemId, slot.count);
+    const stack = { itemId: slot.itemId, count: slot.count };
+    if (slot.durability !== undefined) stack.durability = Number(slot.durability) || 0;
+    const result = GameData.addStackToInventory({ slots: chest.items }, stack);
     if (result.added <= 0) return null;
     const remaining = slot.count - result.added;
     if (remaining > 0) slot.count = remaining;
@@ -438,7 +480,9 @@ class InventoryStore {
     const slot = chest.items[index];
     if (!slot || !slot.itemId || slot.count <= 0) return null;
     const inv = this.of(trackerId);
-    const result = GameData.addToInventory(inv, slot.itemId, slot.count);
+    const stack = { itemId: slot.itemId, count: slot.count };
+    if (slot.durability !== undefined) stack.durability = Number(slot.durability) || 0;
+    const result = GameData.addStackToInventory(inv, stack);
     if (result.added <= 0) return null;
     const remaining = slot.count - result.added;
     if (remaining > 0) slot.count = remaining;
@@ -510,8 +554,21 @@ class InventoryStore {
     const total = matching.length;
     const inv = this.of(trackerId);
     const previewSlots = inv.slots.map((slot) => (slot ? { ...slot } : null));
-    const added = GameData.addToInventory({ slots: previewSlots }, itemId, total);
-    if (added.added < total) {
+    const dur = GameData.durabilityOf(itemId);
+    let addedTotal = 0;
+    if (dur) {
+      // Dayanıklı eşyalar birleşmez; her biri kendi dayanıklılığıyla eklenir.
+      for (const drop of matching) {
+        const stack = { itemId, count: 1, durability: drop.durability === undefined ? Number(dur.max) : Number(drop.durability) };
+        const added = GameData.addStackToInventory({ slots: previewSlots }, stack);
+        if (added.added < 1) { addedTotal = -1; break; }
+        addedTotal += 1;
+      }
+    } else {
+      const added = GameData.addToInventory({ slots: previewSlots }, itemId, total);
+      addedTotal = added.added;
+    }
+    if (addedTotal < total) {
       // Envanter dolu: hiçbir şey değişmez, hiçbir eşya kaldırılmış sayılmaz.
       return {
         snapshot: this.snapshot(trackerId),

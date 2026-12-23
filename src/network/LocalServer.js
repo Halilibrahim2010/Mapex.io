@@ -15,7 +15,8 @@ import {
   chooseDetour, spawnAllowed, meleeAttackProfile,
   craftingStationNearby, achievementProgress,
   isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt,
-  applyKnockback
+  applyKnockback,
+  isEnemyWindowActive, philosophyOf, meleeDamageMultiplier, packCountOf
 } from '../core/SharedRules.js';
 import {
   parseCommand,
@@ -427,7 +428,9 @@ export class LocalServer {
     this.cursor = null;
     const drops = [];
     for (let i = 0; i < cursor.count; i++) {
-      drops.push({ id: `d${++this.dropSeq}`, itemId: cursor.itemId, x, y, at: Date.now() });
+      const drop = { id: `d${++this.dropSeq}`, itemId: cursor.itemId, x, y, at: Date.now() };
+      if (cursor.durability !== undefined) drop.durability = cursor.durability;
+      drops.push(drop);
     }
     this.drops.push(...drops);
     this._fire('inventoryState', this._snapshot());
@@ -542,6 +545,23 @@ export class LocalServer {
     return added;
   }
 
+  // Meta verisiyle (dayanıklılık) yığın ekler; dayanıklı eşyalar birleşmez.
+  _addStackToSlots(slots, stack) {
+    if (!stack || !stack.itemId || !getObjectDef(stack.itemId)) return 0;
+    const count = Math.max(0, Math.floor(Number(stack.count) || 0));
+    if (count <= 0) return 0;
+    const def = getObjectDef(stack.itemId);
+    const dur = def && def.durability && Number(def.durability.max) > 0 ? def.durability : null;
+    if (dur && stack.durability !== undefined) {
+      const empty = slots.findIndex((slot) => slot === null);
+      if (empty < 0) return 0;
+      const entry = { itemId: stack.itemId, count, durability: Math.max(0, Number(stack.durability) || 0) };
+      slots[empty] = entry;
+      return count;
+    }
+    return this._addToSlotArray(slots, stack.itemId, count);
+  }
+
   _emitChest(id, chest) {
     this._fire('chestState', { id, slots: chest.placed.items, capacity: chest.capacity });
   }
@@ -557,7 +577,9 @@ export class LocalServer {
     if (!Number.isInteger(index) || index < 0 || index >= this.inventory.length) return false;
     const slot = this.inventory[index];
     if (!slot || !slot.itemId || slot.count <= 0) return false;
-    const added = this._addToSlotArray(chest.placed.items, slot.itemId, slot.count);
+    const stack = { itemId: slot.itemId, count: slot.count };
+    if (slot.durability !== undefined) stack.durability = Number(slot.durability) || 0;
+    const added = this._addStackToSlots(chest.placed.items, stack);
     if (added <= 0) return false;
     const remaining = slot.count - added;
     if (remaining > 0) slot.count = remaining;
@@ -569,7 +591,9 @@ export class LocalServer {
     if (!Number.isInteger(index) || index < 0 || index >= chest.placed.items.length) return false;
     const slot = chest.placed.items[index];
     if (!slot || !slot.itemId || slot.count <= 0) return false;
-    const added = this._addToSlotArray(this.inventory, slot.itemId, slot.count);
+    const stack = { itemId: slot.itemId, count: slot.count };
+    if (slot.durability !== undefined) stack.durability = Number(slot.durability) || 0;
+    const added = this._addStackToSlots(this.inventory, stack);
     if (added <= 0) return false;
     const remaining = slot.count - added;
     if (remaining > 0) slot.count = remaining;
@@ -723,8 +747,14 @@ export class LocalServer {
     const defs = getFishingDefs();
     const now = Date.now();
     if (now - (this._lastFishAt || 0) < defs.cooldownMs) return;
-    if (defs.requiresItem && !this.inventory.some((slot) =>
-      slot && slot.itemId === defs.requiresItem && slot.count > 0)) return;
+    if (defs.requiresItem) {
+      const rodDef = getObjectDef(defs.requiresItem);
+      const hasRod = this.inventory.some((slot) =>
+        slot && slot.itemId === defs.requiresItem && slot.count > 0
+        && (slot.durability === undefined || Number(slot.durability) > 0));
+      if (!hasRod) return;
+      if (rodDef && rodDef.durability && !this._toolUsable(defs.requiresItem)) return;
+    }
     const terrain = this.scene && this.scene.terrain;
     let waterKind = null;
     const player = this.scene && this.scene.player;
@@ -744,6 +774,8 @@ export class LocalServer {
         }
       }
     }
+    // Su kenarında değilse balık tutulamaz (sunucuyla aynı kural).
+    if (!waterKind) return;
     const timeState = this._timeState();
     const weatherType = (timeState.weather && timeState.weather.type) || 'clear';
     // Tüy Yem gibi yemler: nadir av şansını çarpar ve başarılı avda bir adet
@@ -923,12 +955,7 @@ export class LocalServer {
 
   _enemyWindowActive(spawn, minutes, bloodMoon) {
     if (!spawn || spawn.ruinGuardian) return false;
-    if (bloodMoon) return true;
-    const start = this._enemyTimeToMinutes(spawn.startTime);
-    const end = this._enemyTimeToMinutes(spawn.endTime);
-    if (start === null || end === null || start === end) return true;
-    if (start < end) return minutes >= start && minutes < end;
-    return minutes >= start || minutes < end;
+    return isEnemyWindowActive(spawn, minutes, { bloodMoon });
   }
 
   _localPlayerViewport(player) {
@@ -1148,16 +1175,30 @@ export class LocalServer {
       const base = Math.max(1, Number(config.spawn && config.spawn.maxAlive) || 1);
       return bloodMoon ? Math.max(base, Math.ceil(base * aliveMult)) : base;
     };
+    // Toplam doğal yaratık tavanı (sunucudaki maxNaturalAlive ile aynı kural).
+    const globalCap = Math.max(0, Number(g.maxNaturalAlive) || 0);
+    const naturalAlive = () => this.localEnemies.filter((enemy) => enemy && enemy.natural
+      && !enemy.ruinId).length;
 
-    // 2) Kanlı aya girer girmez tüm türlerden ani doğum dalgası.
+    // 2) Kanlı aya girer girmez tüm türlerden ani doğum dalgası. Önce her
+    // türden en az bir tane, sonra tavan dahilinde doldur.
     if (bloodMoon && !this._localBloodMoon) {
-      for (const name of Object.keys(defs)) {
+      const naturalNames = Object.keys(defs).filter((name) => {
         const config = defs[name];
-        if (!config || !config.spawn || config.spawn.ruinGuardian) continue;
+        return config && config.spawn && !config.spawn.ruinGuardian;
+      });
+      for (const name of naturalNames) {
+        if (this.localEnemies.some((enemy) => enemy && enemy.name === name)) continue;
+        this._spawnLocalEnemyForConfig(name, defs[name], player, maxAliveFor(defs[name]));
+        this._localEnemySpawnAcc.set(name, 0);
+      }
+      for (const name of naturalNames) {
+        const config = defs[name];
         const target = maxAliveFor(config);
         let guard = 0;
         while (this.localEnemies.filter((enemy) => enemy && enemy.name === name).length < target
           && guard++ < target + 6) {
+          if (globalCap > 0 && naturalAlive() >= globalCap) break;
           if (this._spawnLocalEnemyForConfig(name, config, player, target) <= 0) break;
         }
         this._localEnemySpawnAcc.set(name, 0);
@@ -1186,6 +1227,10 @@ export class LocalServer {
       }
       while (acc >= 1) {
         if (this.localEnemies.filter((enemy) => enemy && enemy.name === name).length >= maxAlive) break;
+        if (globalCap > 0 && naturalAlive() >= globalCap) {
+          acc = Math.min(acc, 0.5);
+          break;
+        }
         acc -= 1;
         if (this._spawnLocalEnemyForConfig(name, config, player, maxAlive) <= 0) {
           acc = Math.min(acc + 0.1, 1);
@@ -1403,6 +1448,58 @@ export class LocalServer {
         leaveFactor = Number(((getEnemiesGlobal() || {}).despawn || {}).leaveSpeedFactor) || 1.15;
       }
       if (!chasing) continue;
+      const philosophy = philosophyOf(def);
+      if (!enemy.philosophy) enemy.philosophy = philosophy.id;
+      const blockedAtLocal = (px, py) => Boolean(this.scene && this.scene.terrain
+        && typeof this.scene.terrain.isWaterAt === 'function' && this.scene.terrain.isWaterAt(px, py));
+      // Kırağı Cadısı: çok yaklaşan oyuncudan ışınlanarak kaçar.
+      if (!enemy.leaving && philosophy.id === 'frostWeaver') {
+        const triggerRange = Number(philosophy.blinkTriggerRange) || 100;
+        const cd = Math.max(800, Number(philosophy.blinkCooldownMs) || 4200);
+        if (enemy.nextBlinkAt === undefined) enemy.nextBlinkAt = nowMs + cd;
+        if (dist < triggerRange && nowMs >= enemy.nextBlinkAt) {
+          const distOut = Math.max(60, Number(philosophy.blinkDistance) || 130);
+          const maxOut = Math.max(distOut, Number(philosophy.blinkMaxRange) || 320);
+          const baseAngle = Math.atan2(enemy.y - player.y, enemy.x - player.x);
+          for (let i = 0; i < 10; i++) {
+            const offset = (i === 0 ? 0 : (i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * 0.5);
+            const angle = baseAngle + offset;
+            const nx = enemy.x + Math.cos(angle) * distOut;
+            const ny = enemy.y + Math.sin(angle) * distOut;
+            const playerDist = Math.hypot(nx - player.x, ny - player.y);
+            if (playerDist > maxOut || playerDist < triggerRange * 0.7) continue;
+            if (blockedAtLocal(nx, ny)) continue;
+            enemy.x = nx;
+            enemy.y = ny;
+            enemy.nextBlinkAt = nowMs + cd;
+            changed = true;
+            break;
+          }
+        }
+      }
+      // Kum Hayaleti: kumda kaybolup oyuncunun yanında yeniden belirir.
+      if (!enemy.leaving && philosophy.id === 'sandMirage') {
+        const cd = Math.max(1200, Number(philosophy.dashCooldownMs) || 4800);
+        if (enemy.nextMirageAt === undefined) enemy.nextMirageAt = nowMs + cd;
+        const dashRange = Math.max(80, Number(philosophy.dashRange) || 330);
+        const dashMin = Math.max(1, Number(philosophy.dashMinRange) || 90);
+        if (nowMs >= enemy.nextMirageAt && dist <= dashRange && dist >= dashMin && !enemy.leaving) {
+          const offset = Math.max(24, Number(philosophy.dashOffset) || 70);
+          const baseAngle = Math.atan2(enemy.y - player.y, enemy.x - player.x);
+          for (let i = 0; i < 8; i++) {
+            const angle = baseAngle + (i % 2 === 0 ? 1 : -1) * (Math.PI / 2 + Math.floor(i / 2) * 0.35);
+            const nx = player.x + Math.cos(angle) * offset;
+            const ny = player.y + Math.sin(angle) * offset;
+            if (blockedAtLocal(nx, ny)) continue;
+            if (Math.hypot(nx - enemy.x, ny - enemy.y) > dashRange + 40) continue;
+            enemy.x = nx;
+            enemy.y = ny;
+            enemy.nextMirageAt = nowMs + cd;
+            changed = true;
+            break;
+          }
+        }
+      }
       const slowActive = Number(enemy.slowUntil) > nowMs;
       const slowMul = slowActive ? Number(enemy.slowMultiplier) : 1;
       const slowFactor = Number.isFinite(slowMul) && slowMul > 0 && slowMul < 1 ? slowMul : 1;
@@ -1430,7 +1527,14 @@ export class LocalServer {
         // Kiter: çok yaklaşan oyuncudan uzaklaşarak mesafe korur.
         moveEnemy(-dx, -dy, dist);
       }
+      const retreatUntil = Number(enemy.retreatUntil) || 0;
+      const retreating = !enemy.leaving && retreatUntil > Date.now();
+      if (retreating) {
+        // Gece Avcısı vuruştan sonra kısa süre geri çekilir.
+        moveEnemy(-dx, -dy, dist);
+      }
       const shouldAttack = !movingHome
+        && !retreating
         && dist <= attackRange
         && (!ranged || dist >= minRange * 0.75);
       if (shouldAttack && Date.now() - (enemy.lastAttackAt || 0) >= (Number(attackCfg.cooldownMs) || 1200)) {
@@ -1445,9 +1549,34 @@ export class LocalServer {
         enemy.facingLeft = player.x < enemy.x;
         changed = true;
         if (ranged) {
-          if (this._shootLocalEnemyProjectile(enemy, def, player)) changed = true;
+          // Kor Topçusu uzaktayken yelpaze atışı yapar.
+          const salvoMin = Number(philosophy.salvoMinDistance) || 200;
+          const count = philosophy.id === 'emberArtillery'
+            ? Math.max(1, Math.min(5, Math.floor(Number(philosophy.salvoCount) || 1)))
+            : 1;
+          const spread = philosophy.id === 'emberArtillery'
+            ? Math.max(0, Math.min(0.6, Number(philosophy.salvoSpreadRad) || 0)) : 0;
+          const damageScale = count > 1
+            ? Math.max(0.35, Number(philosophy.salvoDamageMult) || 0.7) : 1;
+          const shots = (count > 1 && dist >= salvoMin) ? count : 1;
+          for (let shot = 0; shot < shots; shot++) {
+            const offset = shots > 1 ? spread * (shot - (shots - 1) / 2) : 0;
+            if (this._shootLocalEnemyProjectile(enemy, def, player, { angleOffset: offset, damageScale })) changed = true;
+          }
         } else {
-          const damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
+          let damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
+          const homeWithin = tetherRadius > 0 && Number.isFinite(Number(enemy.homeX))
+            && Math.hypot(enemy.x - enemy.homeX, enemy.y - enemy.homeY) <= tetherRadius;
+          const pack = packCountOf(this.localEnemies, enemy, def);
+          damage *= meleeDamageMultiplier(def, enemy, { target: player, packCount: pack, withinHome: homeWithin });
+          if (philosophy.id === 'nightStalker') {
+            // Yalnızca arkadan vuruşta (oyuncu ters yöne bakarken) geri çekilir.
+            const playerLook = player.facingLeft;
+            const behind = (playerLook === true && enemy.x > player.x + 8)
+              || (playerLook === false && enemy.x < player.x - 8);
+            const retreatMs = Math.max(0, Number(philosophy.retreatMs) || 0);
+            if (behind && retreatMs > 0) enemy.retreatUntil = attackNow + retreatMs;
+          }
           if (damage > 0) {
             this._damageLocalPlayer(damage, { kind: 'enemy', name: enemy.name || null });
           }
@@ -1511,17 +1640,22 @@ export class LocalServer {
   // Offline menzilli düşman atışı (ör. Kırağı Cadısı buz mermisi): sunucudaki
   // EnemySystem'in mermi alanlarını aynı adlarla üretir; yavaşlatma etkisi de
   // mermiyle taşınır.
-  _shootLocalEnemyProjectile(enemy, def, player) {
+  _shootLocalEnemyProjectile(enemy, def, player, options = {}) {
     if (!enemy || !def || !player) return null;
     const attackCfg = def.attack || {};
     const projCfg = attackCfg.projectile || {};
+    const angleOffset = Number(options.angleOffset) || 0;
+    const damageScale = Number(options.damageScale) > 0 ? Number(options.damageScale) : 1;
     const speed = Math.max(1, Number(projCfg.speed) || 240);
     const originOffset = Number(projCfg.originOffset) || 20;
     const dx = (Number(player.x) || 0) - enemy.x;
     const dy = (Number(player.y) || 0) - enemy.y;
     const len = Math.hypot(dx, dy);
-    const dirX = len > 1e-3 ? dx / len : (enemy.facingLeft ? -1 : 1);
-    const dirY = len > 1e-3 ? dy / len : 0;
+    const rawX = len > 1e-3 ? dx / len : (enemy.facingLeft ? -1 : 1);
+    const rawY = len > 1e-3 ? dy / len : 0;
+    const baseAngle = Math.atan2(rawY, rawX) + angleOffset;
+    const dirX = Math.cos(baseAngle);
+    const dirY = Math.sin(baseAngle);
     const now = Date.now();
     const proj = {
       id: `le${++this.localProjectileSeq}`,
@@ -1537,7 +1671,7 @@ export class LocalServer {
       radius: Number(projCfg.radius) || 8,
       color: Number(projCfg.color) || 0x7fdcf2,
       outlineColor: Number(projCfg.outlineColor) || 0xd6f6ff,
-      damage: Number(def.stats && def.stats.damage) || Number(attackCfg.damage) || 10,
+      damage: (Number(def.stats && def.stats.damage) || Number(attackCfg.damage) || 10) * damageScale,
       slow: projCfg.slow || null,
       texture: projCfg.texture || null,
       scale: projCfg.scale || null,
@@ -2721,7 +2855,9 @@ export class LocalServer {
       if (count % 2 === 1 && Math.random() < 0.5) dropCount += 1;
       this.inventory[i] = null;
       for (let n = 0; n < dropCount; n++) {
-        drops.push({ id: `d${++this.dropSeq}`, itemId: slot.itemId, x: px, y: py, at: Date.now() });
+        const drop = { id: `d${++this.dropSeq}`, itemId: slot.itemId, x: px, y: py, at: Date.now() };
+        if (slot.durability !== undefined) drop.durability = slot.durability;
+        drops.push(drop);
       }
     }
     this.drops.push(...drops);
@@ -3191,8 +3327,9 @@ export class LocalServer {
   // Kesme tamamlandı: tanımdaki drop eşyası 1..countMax arası rastgele adet
   // yere serilir (sunucudaki davranışın yerel eşdeğeri).
   _harvest(data) {
-    if (!data) return;
+    if (!data || typeof data.id !== 'string') return;
     const def = getObjectDef(data.kind);
+    if (!def || !def.harvest) return;
     const drop = def && def.drop;
     const drops = [];
     if (drop) {
@@ -3239,10 +3376,37 @@ export class LocalServer {
   }
 
   _breakdown(data) {
-    const removed = this._remove(data.itemId, Math.max(0, Math.floor(data.n || 0)));
+    if (!data) return;
+    const requested = Math.max(0, Math.min(99, Math.floor(Number(data.n) || 0)));
+    if (requested <= 0) return;
+    const itemDef = getObjectDef(data.itemId);
+    const durDef = itemDef && itemDef.durability && Number(itemDef.durability.max) > 0 ? itemDef.durability : null;
     const drops = [];
-    for (let i = 0; i < removed; i++) {
-      drops.push({ id: `d${++this.dropSeq}`, itemId: data.itemId, x: data.x, y: data.y, at: Date.now() });
+    let removed = 0;
+    if (durDef) {
+      // Dayanıklı eşyalar her biri kendi dayanıklılığıyla düşer.
+      for (let pass = 0; pass < requested * 2 && removed < requested; pass++) {
+        let pick = -1;
+        let pickValue = Infinity;
+        for (let i = 0; i < this.inventory.length; i++) {
+          const slot = this.inventory[i];
+          if (!slot || slot.itemId !== data.itemId || !(slot.count > 0)) continue;
+          const value = slot.durability === undefined ? Number(durDef.max) : Number(slot.durability);
+          if (value < pickValue) { pickValue = value; pick = i; }
+        }
+        if (pick < 0) break;
+        const slot = this.inventory[pick];
+        const drop = { id: `d${++this.dropSeq}`, itemId: data.itemId, x: data.x, y: data.y, at: Date.now(), durability: pickValue };
+        drops.push(drop);
+        slot.count -= 1;
+        removed += 1;
+        if (slot.count <= 0) this.inventory[pick] = null;
+      }
+    } else {
+      removed = this._remove(data.itemId, requested);
+      for (let i = 0; i < removed; i++) {
+        drops.push({ id: `d${++this.dropSeq}`, itemId: data.itemId, x: data.x, y: data.y, at: Date.now() });
+      }
     }
     this.drops.push(...drops);
     this._fire('inventoryState', this._snapshot());
@@ -3269,7 +3433,21 @@ export class LocalServer {
     const total = candidates.length;
     if (total <= 0) return;
     const preview = this.inventory.map((slot) => (slot ? { ...slot } : null));
-    const added = this._addToSlotArray(preview, target.itemId, total);
+    const targetDef = getObjectDef(target.itemId);
+    const targetDur = targetDef && targetDef.durability && Number(targetDef.durability.max) > 0 ? targetDef.durability : null;
+    let added = 0;
+    if (targetDur) {
+      let placedCount = 0;
+      for (const drop of candidates) {
+        const stack = { itemId: drop.itemId, count: 1, durability: drop.durability === undefined ? Number(targetDur.max) : Number(drop.durability) };
+        const got = this._addStackToSlots(preview, stack);
+        if (got < 1) break;
+        placedCount += got;
+      }
+      added = placedCount;
+    } else {
+      added = this._addToSlotArray(preview, target.itemId, total);
+    }
     if (added < total) {
       // Envanter dolu: hiçbir eşya alınmaz/kaldırılmaz; durum değişmeden bildirilir.
       this._fire('inventoryState', this._snapshot());

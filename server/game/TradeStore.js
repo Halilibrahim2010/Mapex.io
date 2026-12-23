@@ -48,16 +48,46 @@ function escrowFromInventory(invStore, playerId, itemId, count) {
   return offer;
 }
 
+function cloneSlots(inv) {
+  return inv.slots.map((slot) => (slot ? { ...slot } : null));
+}
+
+function restoreSlots(inv, slots) {
+  inv.slots = slots.map((slot) => (slot ? { ...slot } : null));
+}
+
+// Teklifi envantere ekler; kısmi ekleme olursa envanteri eski haline döndürür.
 function returnOfferToInventory(invStore, playerId, offer) {
   if (!offer || !offer.itemId || !(Number(offer.count) > 0)) return true;
   const inv = inventoryOf(invStore, playerId);
   if (!inv) return false;
+  const backup = cloneSlots(inv);
   const result = GameData.addStackToInventory(inv, offer);
-  return result.added >= offer.count;
+  if (result.added >= offer.count) return true;
+  restoreSlots(inv, backup);
+  return false;
 }
 
+// Tüm teklifleri tek seferde iade eder; biri sığmazsa hiçbiri eklenmez.
 function returnAllOffers(invStore, playerId, offers) {
-  for (const offer of offers || []) returnOfferToInventory(invStore, playerId, offer);
+  return returnOffersAtomic(invStore, playerId, offers).ok;
+}
+
+function returnOffersAtomic(invStore, playerId, offers) {
+  const list = offers || [];
+  if (!list.length) return { ok: true };
+  const inv = inventoryOf(invStore, playerId);
+  if (!inv) return { ok: false };
+  const backup = cloneSlots(inv);
+  for (const offer of list) {
+    if (!offer || !offer.itemId || !(Number(offer.count) > 0)) continue;
+    const result = GameData.addStackToInventory(inv, offer);
+    if (result.added < offer.count) {
+      restoreSlots(inv, backup);
+      return { ok: false };
+    }
+  }
+  return { ok: true };
 }
 
 class TradeStore {
@@ -192,18 +222,12 @@ class TradeStore {
     if (side.offers.length) {
       const inv = inventoryOf(invStore, playerId);
       if (!inv) return { ok: false, error: 'Envanter bulunamadı.' };
-      // Hepsinin sığıp sığmadığını simüle et: satırlar tek tek döner.
-      const returns = side.offers.splice(0, side.offers.length);
-      for (const offer of returns) {
-        if (!returnOfferToInventory(invStore, playerId, offer)) {
-          // Sığmadı: döneni geri rehin al, kalanı da eski halinde kalsın.
-          returnOfferToInventory(invStore, playerId, offer);
-          side.offers.push(...returns);
-          trade.a.accepted = false;
-          trade.b.accepted = false;
-          return { ok: false, error: 'Envanter dolu; teklif geri alınamadı.' };
-        }
+      // Atomik iade: hepsi sığmazsa envanter ve teklif listesi değişmez.
+      const result = returnOffersAtomic(invStore, playerId, side.offers);
+      if (!result.ok) {
+        return { ok: false, error: 'Envanter dolu; teklif geri alınamadı.' };
       }
+      side.offers = [];
       trade.a.accepted = false;
       trade.b.accepted = false;
       return { ok: true, snapshot: invStore.snapshot(trackerIdOf(invStore, playerId)) };
@@ -255,35 +279,27 @@ class TradeStore {
     const invA = inventoryOf(invStore, trade.a.id);
     const invB = inventoryOf(invStore, trade.b.id);
     if (!invA || !invB) return { ok: false, error: 'Envanter bulunamadı.' };
-    const addedToB = [];
+    // Önce kopyalar üzerinde simüle et; ikisi de sığarsa tek adımda uygula.
+    // Böylece kısmi ekleme/geri alma sırasında eşya kaybı veya çoğalması olmaz.
+    const nextA = cloneSlots(invA);
+    const nextB = cloneSlots(invB);
+    const fail = (error) => {
+      // Rehinler sahiplerine eksiksiz döner; envanterler değişmedi.
+      const aOk = returnOffersAtomic(invStore, trade.a.id, trade.a.offers);
+      const bOk = returnOffersAtomic(invStore, trade.b.id, trade.b.offers);
+      if (!aOk.ok || !bOk.ok) console.warn('[trade] rehin iadesi kısmen başarısız oldu');
+      return { ok: false, error };
+    };
     for (const offer of trade.a.offers) {
-      const result = GameData.addStackToInventory(invB, offer);
-      addedToB.push({ offer, added: result.added });
-      if (result.added < offer.count) {
-        for (const entry of addedToB) {
-          if (entry.added > 0) GameData.removeFromInventory(invB, entry.offer.itemId, entry.added);
-        }
-        returnAllOffers(invStore, trade.a.id, trade.a.offers);
-        returnAllOffers(invStore, trade.b.id, trade.b.offers);
-        return { ok: false, error: 'Karşı tarafın envanteri dolu; takas iptal edildi.' };
-      }
+      const result = GameData.addStackToInventory({ slots: nextB }, offer);
+      if (result.added < offer.count) return fail('Karşı tarafın envanteri dolu; takas iptal edildi.');
     }
-    const addedToA = [];
     for (const offer of trade.b.offers) {
-      const result = GameData.addStackToInventory(invA, offer);
-      addedToA.push({ offer, added: result.added });
-      if (result.added < offer.count) {
-        for (const entry of addedToA) {
-          if (entry.added > 0) GameData.removeFromInventory(invA, entry.offer.itemId, entry.added);
-        }
-        for (const entry of addedToB) {
-          if (entry.added > 0) GameData.removeFromInventory(invB, entry.offer.itemId, entry.added);
-        }
-        returnAllOffers(invStore, trade.a.id, trade.a.offers);
-        returnAllOffers(invStore, trade.b.id, trade.b.offers);
-        return { ok: false, error: 'Envanterin dolu; takas iptal edildi.' };
-      }
+      const result = GameData.addStackToInventory({ slots: nextA }, offer);
+      if (result.added < offer.count) return fail('Envanterin dolu; takas iptal edildi.');
     }
+    invA.slots = nextA;
+    invB.slots = nextB;
     return { ok: true };
   }
 
@@ -291,11 +307,22 @@ class TradeStore {
   cancel(playerId, invStore, reason = 'cancelled') {
     const trade = this.tradeOf(playerId);
     if (!trade) return null;
+    // İki tarafın da rehinleri eksiksiz dönebiliyorsa takası kapat; biri
+    // sığmazsa iki envanter de eski haline döner ve takas açık kalır.
+    const invA = inventoryOf(invStore, trade.a.id);
+    const invB = inventoryOf(invStore, trade.b.id);
+    const backupA = invA ? cloneSlots(invA) : null;
+    const backupB = invB ? cloneSlots(invB) : null;
+    const aOk = returnOffersAtomic(invStore, trade.a.id, trade.a.offers);
+    const bOk = aOk.ok ? returnOffersAtomic(invStore, trade.b.id, trade.b.offers) : { ok: false };
+    if (!aOk.ok || !bOk.ok) {
+      if (invA && backupA) restoreSlots(invA, backupA);
+      if (invB && backupB) restoreSlots(invB, backupB);
+      return null;
+    }
     this.trades.delete(trade.id);
     this.byPlayer.delete(trade.a.id);
     this.byPlayer.delete(trade.b.id);
-    returnAllOffers(invStore, trade.a.id, trade.a.offers);
-    returnAllOffers(invStore, trade.b.id, trade.b.offers);
     const result = {
       trade,
       reason,

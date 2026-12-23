@@ -4,11 +4,13 @@ import '../../shared/worldRules.js';
 import '../../shared/timeRules.js';
 import '../../shared/creatureRules.js';
 import '../../shared/archeryRules.js';
+import '../../shared/enemyRules.js';
 
 const MapexWorldRules = globalThis.MapexWorldRules;
 const MapexTimeRules = globalThis.MapexTimeRules;
 const MapexCreatureRules = globalThis.MapexCreatureRules;
 const MapexArcheryRules = globalThis.MapexArcheryRules;
+const MapexEnemyRules = globalThis.MapexEnemyRules;
 
 export const {
   DEFAULT_DAY_LENGTH_MS,
@@ -105,3 +107,16 @@ export const {
 } = MapexArcheryRules;
 
 export const archeryRules = MapexArcheryRules;
+
+export const {
+  DEFAULT_PHILOSOPHY,
+  parseClockMinutes,
+  isWindowActive: isEnemyWindowActive,
+  windowText: enemyWindowText,
+  philosophyOf,
+  isBehindTarget,
+  meleeDamageMultiplier,
+  packCountOf
+} = MapexEnemyRules;
+
+export const enemyRules = MapexEnemyRules;

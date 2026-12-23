@@ -64,7 +64,28 @@ const CLIENT_ROOT_CANDIDATES = [
 const CLIENT_ROOT = CLIENT_ROOT_CANDIDATES.find((dir) =>
   fs.existsSync(path.join(dir, "index.html")),
 ) || path.join(__dirname, "..");
-app.use(express.static(CLIENT_ROOT));
+// Hassas sunucu dosyaları ve veri klasörü statik olarak servis edilmez:
+// server/data/accounts.json gibi hesap verileri HTTP üzerinden okunamamalı.
+app.use((req, res, next) => {
+  let pathname = req.path || '/';
+  try { pathname = decodeURIComponent(pathname); } catch (error) { /* olduğu gibi */ }
+  const normalized = path.posix.normalize(pathname);
+  if (
+    normalized.startsWith('/server/') || normalized === '/server'
+    || normalized.startsWith('/node_modules/') || normalized === '/node_modules'
+    || normalized.startsWith('/.git') || normalized.startsWith('/.serena')
+    || normalized.includes('..')
+    || /\.(?:env|pem|key|log|db|sqlite)$/i.test(normalized)
+  ) {
+    res.status(404).type('text/plain').send('Bulunamadı');
+    return;
+  }
+  next();
+});
+app.use(express.static(CLIENT_ROOT, {
+  dotfiles: 'deny',
+  index: 'index.html'
+}));
 // İstemci ve sunucu aynı tanım dosyasını okur (tek doğruluk kaynağı).
 app.use("/shared", express.static(path.join(CLIENT_ROOT, "shared")));
 

@@ -40839,6 +40839,119 @@ var require_archeryRules = __commonJS({
   }
 });
 
+// ../shared/enemyRules.js
+var require_enemyRules = __commonJS({
+  "../shared/enemyRules.js"(exports2, module2) {
+    (function(root, factory) {
+      const api = factory();
+      if (typeof module2 === "object" && module2.exports) module2.exports = api;
+      if (root) root.MapexEnemyRules = api;
+    })(typeof globalThis !== "undefined" ? globalThis : exports2, function() {
+      "use strict";
+      const DEFAULT_PHILOSOPHY = { id: "brawler", label: "Kaba Kuvvet" };
+      function clamp(value, min, max) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return min;
+        return Math.min(max, Math.max(min, n));
+      }
+      function parseClockMinutes(value) {
+        if (typeof value !== "string" || !value.includes(":")) return null;
+        const parts = value.split(":");
+        const h = Number(parts[0]);
+        const m = Number(parts[1]);
+        if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+        return (h % 24 + 24) % 24 * 60 + Math.max(0, Math.min(59, Math.floor(m)));
+      }
+      function isWindowActive(spawn, minutes, options) {
+        if (!spawn) return false;
+        if (spawn.ruinGuardian) return true;
+        if (options && options.bloodMoon) return true;
+        const current = Number(minutes);
+        if (!Number.isFinite(current)) return false;
+        const start = parseClockMinutes(spawn.startTime);
+        const end = parseClockMinutes(spawn.endTime);
+        if (start === null || end === null || start === end) return false;
+        if (start < end) return current >= start && current < end;
+        return current >= start || current < end;
+      }
+      function windowText(spawn) {
+        if (!spawn) return "kapal\u0131";
+        if (spawn.ruinGuardian) return "yuva";
+        const start = parseClockMinutes(spawn.startTime);
+        const end = parseClockMinutes(spawn.endTime);
+        if (start === null || end === null || start === end) return "kapal\u0131";
+        return `${spawn.startTime}-${spawn.endTime}`;
+      }
+      function philosophyOf(config) {
+        const raw = config && config.philosophy;
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+          return { ...DEFAULT_PHILOSOPHY, ...raw };
+        }
+        if (typeof raw === "string" && raw) return { ...DEFAULT_PHILOSOPHY, id: raw };
+        const spawn = config && config.spawn || {};
+        const attack = config && config.attack || {};
+        if (spawn.ruinGuardian) return { ...DEFAULT_PHILOSOPHY, id: "ruinGuardian" };
+        if (spawn.biomes && spawn.biomes.length) return { ...DEFAULT_PHILOSOPHY, id: "sandMirage" };
+        if (attack.type === "ranged") return { ...DEFAULT_PHILOSOPHY, id: "emberArtillery" };
+        if (spawn.group && spawn.group.enabled) return { ...DEFAULT_PHILOSOPHY, id: "dawnPack" };
+        return { ...DEFAULT_PHILOSOPHY, id: "nightStalker" };
+      }
+      function isBehindTarget(enemy, target) {
+        if (!enemy || !target) return false;
+        const dx = Number(enemy.x) - Number(target.x);
+        if (!Number.isFinite(dx)) return false;
+        if (target.facingLeft === true) return dx > 8;
+        if (target.facingLeft === false) return dx < -8;
+        return false;
+      }
+      function meleeDamageMultiplier(config, enemy, context) {
+        const philosophy = philosophyOf(config);
+        const ctx = context || {};
+        let mult = 1;
+        if (philosophy.id === "dawnPack") {
+          const pack = Number(ctx.packCount) || 1;
+          if (pack >= 2) mult *= Math.max(1, Number(philosophy.packDamageMult) || 1);
+        } else if (philosophy.id === "nightStalker") {
+          if (isBehindTarget(enemy, ctx.target)) {
+            mult *= Math.max(1, Number(philosophy.backstabMult) || 1);
+          }
+        } else if (philosophy.id === "ruinGuardian") {
+          if (ctx.withinHome) mult *= Math.max(1, Number(philosophy.homeDamageMult) || 1);
+        }
+        return mult;
+      }
+      function packCountOf(enemies, enemy, configInput) {
+        if (!enemies || !enemy) return 1;
+        const config = configInput || enemy.config || enemy.def || null;
+        const philosophy = philosophyOf(config);
+        const radius = Math.max(40, Number(philosophy.packRadius) || 180);
+        let count = 0;
+        const list = enemies.values ? Array.from(enemies.values()) : Array.isArray(enemies) ? enemies : [];
+        for (const other of list) {
+          if (!other || other.id === enemy.id) continue;
+          if (other.name !== enemy.name) continue;
+          if (Math.hypot(
+            (Number(other.x) || 0) - (Number(enemy.x) || 0),
+            (Number(other.y) || 0) - (Number(enemy.y) || 0)
+          ) <= radius) count++;
+        }
+        return count + 1;
+      }
+      return {
+        DEFAULT_PHILOSOPHY,
+        parseClockMinutes,
+        isWindowActive,
+        windowText,
+        philosophyOf,
+        isBehindTarget,
+        meleeDamageMultiplier,
+        packCountOf,
+        clamp
+      };
+    });
+  }
+});
+
 // game/EnemySystem.js
 var require_EnemySystem = __commonJS({
   "game/EnemySystem.js"(exports2, module2) {
@@ -40847,6 +40960,7 @@ var require_EnemySystem = __commonJS({
     var { bloodMoonPressure, DEFAULT_DAY_LENGTH_MS } = require_timeRules();
     var ArcheryRules = require_archeryRules();
     var Rules = require_worldRules();
+    var EnemyRules = require_enemyRules();
     var TWO_PI = Math.PI * 2;
     var BLOOD_MOON_RATE_MULT = 1.5;
     var BLOOD_MOON_MAX_ALIVE_MULT = 1.4;
@@ -40877,17 +40991,7 @@ var require_EnemySystem = __commonJS({
       return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
     }
     function timeToMinutes(value) {
-      if (!value || typeof value !== "string") return 0;
-      const parts = value.split(":");
-      const hours = parseInt(parts[0], 10);
-      const minutes = parseInt(parts[1], 10);
-      if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return 0;
-      return hours * 60 + minutes;
-    }
-    function isInTimeRange(current, start, end) {
-      if (start === end) return true;
-      if (start < end) return current >= start && current < end;
-      return current >= start || current < end;
+      return EnemyRules.parseClockMinutes(value);
     }
     var TinyNet = class _TinyNet {
       constructor(inputSize, hiddenSize, outputSize, initScale = 0.45) {
@@ -41006,13 +41110,7 @@ var require_EnemySystem = __commonJS({
             next.set(name, false);
             continue;
           }
-          if (bloodMoon) {
-            next.set(name, true);
-            continue;
-          }
-          const start = timeToMinutes(spawn.startTime);
-          const end = timeToMinutes(spawn.endTime);
-          next.set(name, isInTimeRange(minutes, start, end));
+          next.set(name, EnemyRules.isWindowActive(spawn, minutes, { bloodMoon }));
         }
         this.windowActive = next;
       }
@@ -41226,11 +41324,22 @@ var require_EnemySystem = __commonJS({
           state.hadAlive = alive.length > 0;
         }
       }
+      naturalAliveCount() {
+        let count = 0;
+        for (const enemy of this.enemies.values()) {
+          if (enemy.manual) continue;
+          const spawn = enemy.config && enemy.config.spawn;
+          if (spawn && spawn.ruinGuardian) continue;
+          count++;
+        }
+        return count;
+      }
       updateSpawning(playersArr, dtSec, now) {
         const alivePlayers = playersArr.filter(
           (p) => p.health === void 0 || p.health > 0
         );
         if (!alivePlayers.length) return;
+        const globalCap = Math.max(0, Number(this.globalConfig().maxNaturalAlive) || 0);
         for (const name of GameData2.enemyNames()) {
           const config = GameData2.enemyDef(name);
           if (!config || !config.spawn) continue;
@@ -41255,6 +41364,10 @@ var require_EnemySystem = __commonJS({
           }
           while (acc >= 1) {
             if (this.countAlive(name) >= maxAlive) break;
+            if (globalCap > 0 && this.naturalAliveCount() >= globalCap) {
+              acc = Math.min(acc, 0.5);
+              break;
+            }
             acc -= 1;
             const spawned = this.spawnForConfig(name, config, alivePlayers, now);
             if (spawned <= 0) {
@@ -41269,14 +41382,24 @@ var require_EnemySystem = __commonJS({
       // beklemeden), tür başına yükseltilmiş canlı sınırına kadar doldur.
       triggerBloodMoonBurst(playersArr, now) {
         if (!playersArr.length) return;
-        for (const name of GameData2.enemyNames()) {
+        const globalCap = Math.max(0, Number(this.globalConfig().maxNaturalAlive) || 0);
+        const naturalTypes = GameData2.enemyNames().filter((name) => {
           const config = GameData2.enemyDef(name);
-          if (!config || !config.spawn) continue;
-          if (config.spawn.ruinGuardian) continue;
+          return config && config.spawn && !config.spawn.ruinGuardian;
+        });
+        for (const name of naturalTypes) {
+          const config = GameData2.enemyDef(name);
+          if (this.countAlive(name) > 0) continue;
+          this.spawnForConfig(name, config, playersArr, now);
+          this.spawnAcc.set(name, 0);
+        }
+        for (const name of naturalTypes) {
+          const config = GameData2.enemyDef(name);
           const baseMaxAlive = Math.max(1, Number(config.spawn.maxAlive) || 1);
           const target = Math.max(1, Math.ceil(baseMaxAlive * (this.bloodMoonMaxAliveMult || BLOOD_MOON_MAX_ALIVE_MULT)));
           let guard = 0;
           while (this.countAlive(name) < target && guard++ < target + 6) {
+            if (globalCap > 0 && this.naturalAliveCount() >= globalCap) break;
             const spawned = this.spawnForConfig(name, config, playersArr, now);
             if (spawned <= 0) break;
           }
@@ -41767,6 +41890,61 @@ var require_EnemySystem = __commonJS({
           const inCombat = Boolean(
             enemy.aggro && nearest && minDist <= breakRange && !enemy.leaving
           );
+          if (inCombat && nearest) {
+            const philosophy = EnemyRules.philosophyOf(config);
+            const blockedAt = (px, py) => {
+              const col = this.worldCollision;
+              if (!col) return false;
+              return Boolean(typeof col.isBlockedAt === "function" && col.isBlockedAt(px, py) || typeof col.isWaterAt === "function" && col.isWaterAt(px, py));
+            };
+            if (philosophy.id === "frostWeaver") {
+              const triggerRange = Number(philosophy.blinkTriggerRange) || 100;
+              const cd = Math.max(800, Number(philosophy.blinkCooldownMs) || 4200);
+              if (enemy.nextBlinkAt === void 0) enemy.nextBlinkAt = now + cd;
+              if (minDist < triggerRange && now >= enemy.nextBlinkAt) {
+                const distOut = Math.max(60, Number(philosophy.blinkDistance) || 130);
+                const maxOut = Math.max(distOut, Number(philosophy.blinkMaxRange) || 320);
+                const baseAngle = Math.atan2(enemy.y - nearest.y, enemy.x - nearest.x);
+                for (let i = 0; i < 10; i++) {
+                  const offset = i === 0 ? 0 : (i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * 0.5;
+                  const angle = baseAngle + offset;
+                  const nx = enemy.x + Math.cos(angle) * distOut;
+                  const ny = enemy.y + Math.sin(angle) * distOut;
+                  const playerDist = Math.hypot(nx - nearest.x, ny - nearest.y);
+                  if (playerDist > maxOut || playerDist < triggerRange * 0.7) continue;
+                  if (blockedAt(nx, ny)) continue;
+                  enemy.x = nx;
+                  enemy.y = ny;
+                  enemy.pendingAttack = null;
+                  enemy.attackUntil = 0;
+                  enemy.nextBlinkAt = now + cd;
+                  enemy.hasSteer = false;
+                  break;
+                }
+              }
+            } else if (philosophy.id === "sandMirage") {
+              const cd = Math.max(1200, Number(philosophy.dashCooldownMs) || 4800);
+              if (enemy.nextMirageAt === void 0) enemy.nextMirageAt = now + cd;
+              const dashRange = Math.max(80, Number(philosophy.dashRange) || 330);
+              const dashMin = Math.max(1, Number(philosophy.dashMinRange) || 90);
+              if (now >= enemy.nextMirageAt && minDist <= dashRange && minDist >= dashMin) {
+                const offset = Math.max(24, Number(philosophy.dashOffset) || 70);
+                const baseAngle = Math.atan2(enemy.y - nearest.y, enemy.x - nearest.x);
+                for (let i = 0; i < 8; i++) {
+                  const angle = baseAngle + (i % 2 === 0 ? 1 : -1) * (Math.PI / 2 + Math.floor(i / 2) * 0.35);
+                  const nx = nearest.x + Math.cos(angle) * offset;
+                  const ny = nearest.y + Math.sin(angle) * offset;
+                  if (blockedAt(nx, ny)) continue;
+                  if (Math.hypot(nx - enemy.x, ny - enemy.y) > dashRange + 40) continue;
+                  enemy.x = nx;
+                  enemy.y = ny;
+                  enemy.nextMirageAt = now + cd;
+                  enemy.hasSteer = false;
+                  break;
+                }
+              }
+            }
+          }
           if (enemy.pendingAttack && now >= enemy.pendingAttack.deliverAt) {
             this.resolveEnemyAttack(io2, enemy, playersArr, now);
           }
@@ -41827,7 +42005,18 @@ var require_EnemySystem = __commonJS({
           let wanderWeight = 0;
           let cohesionWeight = 0;
           let alignmentWeight = 0;
-          if (enemy.leaving) {
+          const retreating = !enemy.leaving && now < (Number(enemy.retreatUntil) || 0) && Boolean(nearest);
+          if (retreating) {
+            const away = normalize(enemy.x - nearest.x, enemy.y - nearest.y);
+            if (away.len > 0) {
+              targetVecX = away.x;
+              targetVecY = away.y;
+            } else {
+              targetVecX = Math.cos(enemy.seed * TWO_PI);
+              targetVecY = Math.sin(enemy.seed * TWO_PI);
+            }
+            targetWeight = 1.45;
+          } else if (enemy.leaving) {
             if (nearest) {
               const away = normalize(enemy.x - nearest.x, enemy.y - nearest.y);
               if (away.len > 0) {
@@ -42132,6 +42321,8 @@ var require_EnemySystem = __commonJS({
           let speedFactor = 1;
           if (enemy.leaving) {
             speedFactor = Number(despawnGlobal.leaveSpeedFactor) || 1.15;
+          } else if (retreating) {
+            speedFactor = 1.25;
           } else if (!inCombat) {
             speedFactor = Number(ai.wanderSpeedFactor) || 0.4;
           } else {
@@ -42171,7 +42362,7 @@ var require_EnemySystem = __commonJS({
           } else if (inCombat && nearest) {
             enemy.facingLeft = nearest.x < enemy.x;
           }
-          if (!enemy.leaving && inCombat && enemy.aggro && nearest && now >= enemy.nextAttackAt && !enemy.pendingAttack && now >= enemy.attackUntil) {
+          if (!enemy.leaving && !retreating && inCombat && enemy.aggro && nearest && now >= enemy.nextAttackAt && !enemy.pendingAttack && now >= enemy.attackUntil) {
             const range = Number(attackCfg.range) || 48;
             if (minDist <= range) {
               this.startEnemyAttack(enemy, nearest, now);
@@ -42247,6 +42438,7 @@ var require_EnemySystem = __commonJS({
         if (!target || target.health !== void 0 && target.health <= 0) return;
         if (pending.type === "ranged") {
           const projCfg = cfg.projectile || {};
+          const philosophy = EnemyRules.philosophyOf(enemy.config);
           const speed = Math.max(1, Number(projCfg.speed) || 240);
           const aimLagMs = Math.max(0, Number(projCfg.aimLagMs) || 0);
           const aimPoint = aimLagMs > 0 ? this.playerPositionAt(target, now - aimLagMs) : { x: Number(target.x) || 0, y: Number(target.y) || 0 };
@@ -42260,33 +42452,61 @@ var require_EnemySystem = __commonJS({
           const dir = normalize(aimX - enemy.x, aimY - enemy.y);
           if (dir.len === 0) return;
           const originOffset = Number(projCfg.originOffset) || 20;
-          const id = `p${++this.projectileSeq}`;
-          const projectile = {
-            id,
-            ownerId: enemy.id,
-            enemyName: enemy.name,
-            x: enemy.x + dir.x * originOffset,
-            y: enemy.y + dir.y * originOffset,
-            vx: dir.x * speed,
-            vy: dir.y * speed,
-            radius: Number(projCfg.radius) || 8,
-            color: Number(projCfg.color) || 16734751,
-            outlineColor: Number(projCfg.outlineColor) || 16765286,
-            hitRadius: Number(projCfg.hitRadius) || 16,
-            damage: Number(enemy.damage) || Number(cfg.damage) || 10,
-            slow: projCfg.slow || null,
-            texture: projCfg.texture || null,
-            scale: projCfg.scale || null,
-            createdAt: now,
-            expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
-          };
-          this.projectiles.set(id, projectile);
+          let count = 1;
+          let spread = 0;
+          let damageScale = 1;
+          if (philosophy.id === "emberArtillery") {
+            const salvoMin = Number(philosophy.salvoMinDistance) || 200;
+            if (dist2 >= salvoMin) {
+              count = Math.max(1, Math.min(5, Math.floor(Number(philosophy.salvoCount) || 1)));
+              spread = Math.max(0, Math.min(0.6, Number(philosophy.salvoSpreadRad) || 0));
+              damageScale = count > 1 ? Math.max(0.35, Number(philosophy.salvoDamageMult) || 0.7) : 1;
+            }
+          }
+          const baseAngle = Math.atan2(dir.y, dir.x);
+          const baseDamage = Number(enemy.damage) || Number(cfg.damage) || 10;
+          for (let shot = 0; shot < count; shot++) {
+            const angle = baseAngle + (count > 1 ? spread * (shot - (count - 1) / 2) : 0);
+            const sx = Math.cos(angle);
+            const sy = Math.sin(angle);
+            const id = `p${++this.projectileSeq}`;
+            const projectile = {
+              id,
+              ownerId: enemy.id,
+              enemyName: enemy.name,
+              x: enemy.x + sx * originOffset,
+              y: enemy.y + sy * originOffset,
+              vx: sx * speed,
+              vy: sy * speed,
+              radius: Number(projCfg.radius) || 8,
+              color: Number(projCfg.color) || 16734751,
+              outlineColor: Number(projCfg.outlineColor) || 16765286,
+              hitRadius: Number(projCfg.hitRadius) || 16,
+              damage: baseDamage * damageScale,
+              slow: projCfg.slow || null,
+              texture: projCfg.texture || null,
+              scale: projCfg.scale || null,
+              createdAt: now,
+              expiresAt: now + (Number(projCfg.lifespanMs) || 2500)
+            };
+            this.projectiles.set(id, projectile);
+          }
           return;
         }
         const hitRange = Number(cfg.hitRange) || (Number(cfg.range) || 48) * 1.4;
         const dist = Math.hypot(target.x - enemy.x, target.y - enemy.y);
         if (dist <= hitRange) {
-          this.damagePlayer(io2, target, enemy.damage, enemy, now);
+          const philosophy = EnemyRules.philosophyOf(enemy.config);
+          const packCount = EnemyRules.packCountOf(this.enemies, enemy);
+          const tetherRadius = Number(enemy.tetherRadius) || 0;
+          const withinHome = tetherRadius > 0 && Number.isFinite(Number(enemy.homeX)) ? Math.hypot(enemy.x - enemy.homeX, enemy.y - enemy.homeY) <= tetherRadius : false;
+          const mult = EnemyRules.meleeDamageMultiplier(enemy.config, enemy, { target, packCount, withinHome });
+          let damage = enemy.damage * mult;
+          this.damagePlayer(io2, target, damage, enemy, now);
+          if (philosophy.id === "nightStalker" && EnemyRules.isBehindTarget(enemy, target)) {
+            const retreatMs = Math.max(0, Number(philosophy.retreatMs) || 0);
+            if (retreatMs > 0) enemy.retreatUntil = now + retreatMs;
+          }
         }
       }
       damagePlayer(io2, player, amount, sourceEnemy, now, cause = null, slow = null) {
@@ -42719,6 +42939,7 @@ var require_EnemySystem = __commonJS({
           maxHealth: enemy.maxHealth,
           leaving: Boolean(enemy.leaving),
           aiState: enemy.aiState || "IDLE",
+          philosophy: EnemyRules.philosophyOf(enemy.config).id,
           targetId: enemy.targetId || null,
           targetName: enemy.targetName || null,
           slowed: Boolean(enemy.slowUntil && Number(enemy.slowUntil) > (this.lastServerTime || Date.now()))
@@ -43909,7 +44130,9 @@ var require_GameClock = __commonJS({
         const player = this.get(socketId);
         if (!player) return null;
         const name = typeof value === "string" ? value : value && value.name;
-        if (typeof name === "string" && name.trim()) player.name = name.trim();
+        if (typeof name !== "string") return player;
+        const clean = name.replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, 20);
+        if (clean) player.name = clean;
         return player;
       }
       setChar(socketId, value) {
@@ -43969,8 +44192,8 @@ var require_GameClock = __commonJS({
           player.bow = this.sanitizeBow(data.bow);
         }
         if (data.energy !== void 0 && Number.isFinite(Number(data.energy))) {
-          const energy = Number(data.energy);
-          player.energy = Math.max(0, Math.min(player.maxEnergy, energy));
+          const energy = Math.max(0, Math.min(player.maxEnergy, Number(data.energy)));
+          if (energy <= player.energy) player.energy = energy;
         }
         return player;
       }
@@ -44178,7 +44401,11 @@ var require_InventoryStore = __commonJS({
         for (const item of items || []) {
           if (!item || !GameData2.isDefinedItem(item.itemId)) continue;
           const count = Math.max(1, Math.floor(Number(item.count) || 1));
-          const result = GameData2.addToInventory(inv, item.itemId, count);
+          const stack = { itemId: item.itemId, count };
+          if (item.durability !== void 0 && item.durability !== null) {
+            stack.durability = Math.max(0, Number(item.durability) || 0);
+          }
+          const result = GameData2.addStackToInventory(inv, stack);
           if (result.added > 0) loaded = true;
         }
         return loaded;
@@ -44283,7 +44510,7 @@ var require_InventoryStore = __commonJS({
         this.cursors.delete(trackerId);
         const drops = [];
         for (let i = 0; i < cursor.count; i++) {
-          drops.push(this._pushDrop(cursor.itemId, x, y));
+          drops.push(this._pushDrop(cursor.itemId, x, y, cursor.durability));
         }
         return { drops, snapshot: this.snapshot(trackerId) };
       }
@@ -44325,24 +44552,25 @@ var require_InventoryStore = __commonJS({
       // üretilir; böylece tüm istemciler aynı düşenleri görür.
       chop(socketId, kind, id, x, y) {
         const trackerId = this.stats.idOf(socketId);
-        if (!trackerId) return null;
+        if (!trackerId || typeof kind !== "string" || typeof id !== "string") return null;
         const ox = Number(x) || 0;
         const oy = Number(y) || 0;
         const def = GameData2.def(kind);
-        const drop = def && def.drop;
+        if (!def || !def.harvest) return null;
+        const removed = this.gameWorld.remove(kind, id);
+        if (!removed) return null;
         const drops = [];
+        const drop = def.drop;
         if (drop) {
           const min = Math.max(1, Math.floor(drop.count || 1));
           const max = Math.max(min, Math.floor(drop.countMax || min));
           const count = min + Math.floor(Math.random() * (max - min + 1));
           for (let i = 0; i < count; i++) drops.push(this._pushDrop(drop.itemId, ox, oy));
         }
-        if (def && Array.isArray(def.loot) && def.loot.length) {
+        if (Array.isArray(def.loot) && def.loot.length) {
           drops.push(...this.dropLoot(ox, oy, def.loot));
         }
-        const removed = this.gameWorld.remove(kind, id);
-        if (!removed && drops.length === 0) return null;
-        if (removed) this._creditSource(trackerId, kind, 1);
+        this._creditSource(trackerId, kind, 1);
         return { drops, removed, kind };
       }
       // Düşman ödülü: shared/creatures.json'daki "loot" listesine göre yere eşya serper.
@@ -44369,16 +44597,47 @@ var require_InventoryStore = __commonJS({
         if (!trackerId || !GameData2.isKnownItem(itemId)) return null;
         const requested = Math.max(0, Math.min(99, Math.floor(Number(n) || 0)));
         if (requested === 0) return this.snapshot(trackerId);
-        const result = GameData2.removeFromInventory(this.of(trackerId), itemId, requested);
-        if (result.removed === 0) return this.snapshot(trackerId);
+        const inv = this.of(trackerId);
+        const dur = GameData2.durabilityOf(itemId);
         const drops = [];
-        for (let i = 0; i < result.removed; i++) {
+        let removed = 0;
+        if (dur) {
+          for (let pass = 0; pass < requested * 2 && removed < requested; pass++) {
+            let pick = -1;
+            let pickValue = Infinity;
+            for (let i = 0; i < inv.slots.length; i++) {
+              const slot2 = inv.slots[i];
+              if (!slot2 || slot2.itemId !== itemId || !(slot2.count > 0)) continue;
+              const value2 = slot2.durability === void 0 ? Number(dur.max) : Number(slot2.durability);
+              if (value2 < pickValue) {
+                pickValue = value2;
+                pick = i;
+              }
+            }
+            if (pick < 0) break;
+            const slot = inv.slots[pick];
+            const value = slot.durability === void 0 ? Number(dur.max) : Number(slot.durability);
+            drops.push(this._pushDrop(itemId, x, y, value));
+            slot.count -= 1;
+            removed += 1;
+            if (slot.count <= 0) inv.slots[pick] = null;
+          }
+          if (removed === 0) return { snapshot: this.snapshot(trackerId), drops: [] };
+          return { snapshot: this.snapshot(trackerId), drops };
+        }
+        const result = GameData2.removeFromInventory(inv, itemId, requested);
+        removed = result.removed;
+        if (removed === 0) return { snapshot: this.snapshot(trackerId), drops: [] };
+        for (let i = 0; i < removed; i++) {
           drops.push(this._pushDrop(itemId, x, y));
         }
         return { snapshot: this.snapshot(trackerId), drops };
       }
-      _pushDrop(itemId, x, y) {
+      _pushDrop(itemId, x, y, durability) {
         const drop = { id: `d${++this.dropSeq}`, itemId, x: Number(x) || 0, y: Number(y) || 0, at: Date.now() };
+        if (durability !== void 0 && durability !== null) {
+          drop.durability = Math.max(0, Number(durability) || 0);
+        }
         this.gameWorld.drops.push(drop);
         while (this.gameWorld.drops.length > MAX_DROPS) this.gameWorld.drops.shift();
         return drop;
@@ -44400,7 +44659,7 @@ var require_InventoryStore = __commonJS({
           if (count % 2 === 1 && Math.random() < 0.5) dropCount += 1;
           inv.slots[i] = null;
           for (let n = 0; n < dropCount; n++) {
-            drops.push(this._pushDrop(slot.itemId, px, py));
+            drops.push(this._pushDrop(slot.itemId, px, py, slot.durability));
           }
         }
         return { drops, snapshot: this.snapshot(trackerId) };
@@ -44425,8 +44684,9 @@ var require_InventoryStore = __commonJS({
         const inv = this.of(trackerId);
         const cfg = defs || {};
         const requires = cfg.requiresItem;
-        if (requires && !inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0)) {
-          return null;
+        if (requires) {
+          const usable = GameData2.durabilityOf(requires) ? this.hasUsableTool(socketId, requires) : inv.slots.some((slot) => slot && slot.itemId === requires && slot.count > 0);
+          if (!usable) return null;
         }
         const rareMultiplierBase = Number(context && context.rareMultiplier) > 0 ? Number(context.rareMultiplier) : 1;
         const lureSlot = this._lureSlot(inv);
@@ -44531,7 +44791,9 @@ var require_InventoryStore = __commonJS({
         if (!Number.isInteger(index) || index < 0 || index >= inv.slots.length) return null;
         const slot = inv.slots[index];
         if (!slot || !slot.itemId || slot.count <= 0) return null;
-        const result = GameData2.addToInventory({ slots: chest.items }, slot.itemId, slot.count);
+        const stack = { itemId: slot.itemId, count: slot.count };
+        if (slot.durability !== void 0) stack.durability = Number(slot.durability) || 0;
+        const result = GameData2.addStackToInventory({ slots: chest.items }, stack);
         if (result.added <= 0) return null;
         const remaining = slot.count - result.added;
         if (remaining > 0) slot.count = remaining;
@@ -44547,7 +44809,9 @@ var require_InventoryStore = __commonJS({
         const slot = chest.items[index];
         if (!slot || !slot.itemId || slot.count <= 0) return null;
         const inv = this.of(trackerId);
-        const result = GameData2.addToInventory(inv, slot.itemId, slot.count);
+        const stack = { itemId: slot.itemId, count: slot.count };
+        if (slot.durability !== void 0) stack.durability = Number(slot.durability) || 0;
+        const result = GameData2.addStackToInventory(inv, stack);
         if (result.added <= 0) return null;
         const remaining = slot.count - result.added;
         if (remaining > 0) slot.count = remaining;
@@ -44614,8 +44878,23 @@ var require_InventoryStore = __commonJS({
         const total = matching.length;
         const inv = this.of(trackerId);
         const previewSlots = inv.slots.map((slot) => slot ? { ...slot } : null);
-        const added = GameData2.addToInventory({ slots: previewSlots }, itemId, total);
-        if (added.added < total) {
+        const dur = GameData2.durabilityOf(itemId);
+        let addedTotal = 0;
+        if (dur) {
+          for (const drop of matching) {
+            const stack = { itemId, count: 1, durability: drop.durability === void 0 ? Number(dur.max) : Number(drop.durability) };
+            const added = GameData2.addStackToInventory({ slots: previewSlots }, stack);
+            if (added.added < 1) {
+              addedTotal = -1;
+              break;
+            }
+            addedTotal += 1;
+          }
+        } else {
+          const added = GameData2.addToInventory({ slots: previewSlots }, itemId, total);
+          addedTotal = added.added;
+        }
+        if (addedTotal < total) {
           return {
             snapshot: this.snapshot(trackerId),
             removedIds: [],
@@ -44805,6 +45084,7 @@ var require_ChatStore = __commonJS({
     var ChatStore = class {
       constructor() {
         this.lastAt = 0;
+        this.lastAtByPlayer = /* @__PURE__ */ new Map();
         this.history = [];
         this.seq = 0;
       }
@@ -44814,12 +45094,21 @@ var require_ChatStore = __commonJS({
         const text2 = String(data.text || "").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
         if (!text2) return null;
         const now = Date.now();
-        if (now - this.lastAt < MIN_INTERVAL_MS) return null;
-        this.lastAt = now;
+        const key = String(player.id || player.name || "anon");
+        if (now - (this.lastAtByPlayer.get(key) || 0) < MIN_INTERVAL_MS) return null;
+        this.lastAtByPlayer.set(key, now);
+        if (this.lastAtByPlayer.size > 500) {
+          for (const [id, at] of this.lastAtByPlayer) {
+            if (now - at > 6e4) this.lastAtByPlayer.delete(id);
+          }
+        }
         const kind = data.kind === "private" ? "private" : "chat";
         const to = kind === "private" ? this.sanitizeName(data.to) : null;
         if (kind === "private" && !to) return null;
         return this.store({ kind, fromId: player.id, from: player.name, to, text: text2 });
+      }
+      forget(playerId) {
+        this.lastAtByPlayer.delete(String(playerId));
       }
       sanitizeName(value) {
         const name = String(value || "").trim().slice(0, MAX_NAME);
@@ -45707,13 +45996,19 @@ var require_AccountSession = __commonJS({
           if (!itemId) continue;
           const count = Math.max(0, Math.floor(Number(item.count) || 0));
           if (count <= 0) continue;
-          const existing = merged.get(itemId);
+          const hasDurability = item.durability !== void 0 && item.durability !== null;
+          const key = hasDurability ? `${itemId}|${Math.max(0, Number(item.durability) || 0)}` : itemId;
+          const existing = merged.get(key);
           if (existing) existing.count += count;
-          else merged.set(itemId, {
-            itemId,
-            itemType: item.itemType || item.item_type || "misc",
-            count
-          });
+          else {
+            const entry = {
+              itemId,
+              itemType: item.itemType || item.item_type || "misc",
+              count
+            };
+            if (hasDurability) entry.durability = Math.max(0, Number(item.durability) || 0);
+            merged.set(key, entry);
+          }
         }
         this._items = Array.from(merged.values());
         if (this.provider && this.provider.inventory && this.provider.inventory.syncInventory) {
@@ -46267,15 +46562,37 @@ var require_TradeStore = __commonJS({
       if (durability !== void 0) offer.durability = durability;
       return offer;
     }
+    function cloneSlots(inv) {
+      return inv.slots.map((slot) => slot ? { ...slot } : null);
+    }
+    function restoreSlots(inv, slots) {
+      inv.slots = slots.map((slot) => slot ? { ...slot } : null);
+    }
     function returnOfferToInventory(invStore, playerId, offer) {
       if (!offer || !offer.itemId || !(Number(offer.count) > 0)) return true;
       const inv = inventoryOf(invStore, playerId);
       if (!inv) return false;
+      const backup = cloneSlots(inv);
       const result = GameData2.addStackToInventory(inv, offer);
-      return result.added >= offer.count;
+      if (result.added >= offer.count) return true;
+      restoreSlots(inv, backup);
+      return false;
     }
-    function returnAllOffers(invStore, playerId, offers) {
-      for (const offer of offers || []) returnOfferToInventory(invStore, playerId, offer);
+    function returnOffersAtomic(invStore, playerId, offers) {
+      const list = offers || [];
+      if (!list.length) return { ok: true };
+      const inv = inventoryOf(invStore, playerId);
+      if (!inv) return { ok: false };
+      const backup = cloneSlots(inv);
+      for (const offer of list) {
+        if (!offer || !offer.itemId || !(Number(offer.count) > 0)) continue;
+        const result = GameData2.addStackToInventory(inv, offer);
+        if (result.added < offer.count) {
+          restoreSlots(inv, backup);
+          return { ok: false };
+        }
+      }
+      return { ok: true };
     }
     var TradeStore = class {
       constructor(options = {}) {
@@ -46398,16 +46715,11 @@ var require_TradeStore = __commonJS({
         if (side.offers.length) {
           const inv = inventoryOf(invStore, playerId);
           if (!inv) return { ok: false, error: "Envanter bulunamad\u0131." };
-          const returns = side.offers.splice(0, side.offers.length);
-          for (const offer of returns) {
-            if (!returnOfferToInventory(invStore, playerId, offer)) {
-              returnOfferToInventory(invStore, playerId, offer);
-              side.offers.push(...returns);
-              trade.a.accepted = false;
-              trade.b.accepted = false;
-              return { ok: false, error: "Envanter dolu; teklif geri al\u0131namad\u0131." };
-            }
+          const result = returnOffersAtomic(invStore, playerId, side.offers);
+          if (!result.ok) {
+            return { ok: false, error: "Envanter dolu; teklif geri al\u0131namad\u0131." };
           }
+          side.offers = [];
           trade.a.accepted = false;
           trade.b.accepted = false;
           return { ok: true, snapshot: invStore.snapshot(trackerIdOf(invStore, playerId)) };
@@ -46456,46 +46768,44 @@ var require_TradeStore = __commonJS({
         const invA = inventoryOf(invStore, trade.a.id);
         const invB = inventoryOf(invStore, trade.b.id);
         if (!invA || !invB) return { ok: false, error: "Envanter bulunamad\u0131." };
-        const addedToB = [];
+        const nextA = cloneSlots(invA);
+        const nextB = cloneSlots(invB);
+        const fail = (error) => {
+          const aOk = returnOffersAtomic(invStore, trade.a.id, trade.a.offers);
+          const bOk = returnOffersAtomic(invStore, trade.b.id, trade.b.offers);
+          if (!aOk.ok || !bOk.ok) console.warn("[trade] rehin iadesi k\u0131smen ba\u015Far\u0131s\u0131z oldu");
+          return { ok: false, error };
+        };
         for (const offer of trade.a.offers) {
-          const result = GameData2.addStackToInventory(invB, offer);
-          addedToB.push({ offer, added: result.added });
-          if (result.added < offer.count) {
-            for (const entry of addedToB) {
-              if (entry.added > 0) GameData2.removeFromInventory(invB, entry.offer.itemId, entry.added);
-            }
-            returnAllOffers(invStore, trade.a.id, trade.a.offers);
-            returnAllOffers(invStore, trade.b.id, trade.b.offers);
-            return { ok: false, error: "Kar\u015F\u0131 taraf\u0131n envanteri dolu; takas iptal edildi." };
-          }
+          const result = GameData2.addStackToInventory({ slots: nextB }, offer);
+          if (result.added < offer.count) return fail("Kar\u015F\u0131 taraf\u0131n envanteri dolu; takas iptal edildi.");
         }
-        const addedToA = [];
         for (const offer of trade.b.offers) {
-          const result = GameData2.addStackToInventory(invA, offer);
-          addedToA.push({ offer, added: result.added });
-          if (result.added < offer.count) {
-            for (const entry of addedToA) {
-              if (entry.added > 0) GameData2.removeFromInventory(invA, entry.offer.itemId, entry.added);
-            }
-            for (const entry of addedToB) {
-              if (entry.added > 0) GameData2.removeFromInventory(invB, entry.offer.itemId, entry.added);
-            }
-            returnAllOffers(invStore, trade.a.id, trade.a.offers);
-            returnAllOffers(invStore, trade.b.id, trade.b.offers);
-            return { ok: false, error: "Envanterin dolu; takas iptal edildi." };
-          }
+          const result = GameData2.addStackToInventory({ slots: nextA }, offer);
+          if (result.added < offer.count) return fail("Envanterin dolu; takas iptal edildi.");
         }
+        invA.slots = nextA;
+        invB.slots = nextB;
         return { ok: true };
       }
       // Takası iptal eder, iki tarafın rehinlerini sahiplerine iade eder.
       cancel(playerId, invStore, reason = "cancelled") {
         const trade = this.tradeOf(playerId);
         if (!trade) return null;
+        const invA = inventoryOf(invStore, trade.a.id);
+        const invB = inventoryOf(invStore, trade.b.id);
+        const backupA = invA ? cloneSlots(invA) : null;
+        const backupB = invB ? cloneSlots(invB) : null;
+        const aOk = returnOffersAtomic(invStore, trade.a.id, trade.a.offers);
+        const bOk = aOk.ok ? returnOffersAtomic(invStore, trade.b.id, trade.b.offers) : { ok: false };
+        if (!aOk.ok || !bOk.ok) {
+          if (invA && backupA) restoreSlots(invA, backupA);
+          if (invB && backupB) restoreSlots(invB, backupB);
+          return null;
+        }
         this.trades.delete(trade.id);
         this.byPlayer.delete(trade.a.id);
         this.byPlayer.delete(trade.b.id);
-        returnAllOffers(invStore, trade.a.id, trade.a.offers);
-        returnAllOffers(invStore, trade.b.id, trade.b.offers);
         const result = {
           trade,
           reason,
@@ -46559,6 +46869,18 @@ var require_SocketHandlers = __commonJS({
       }
       const lastConsumeAt = /* @__PURE__ */ new Map();
       const lastFishAt = /* @__PURE__ */ new Map();
+      const lastHarvestAt = /* @__PURE__ */ new Map();
+      const economyLocks = /* @__PURE__ */ new Map();
+      function withEconomyLock(socketId, task) {
+        const previous = economyLocks.get(socketId) || Promise.resolve();
+        const next = previous.then(task, task).catch(() => {
+        });
+        economyLocks.set(socketId, next);
+        next.finally(() => {
+          if (economyLocks.get(socketId) === next) economyLocks.delete(socketId);
+        });
+        return next;
+      }
       let worldWriteChain = Promise.resolve();
       function worldPersistPayload() {
         const data = world2.persistenceState ? world2.persistenceState() : { removed: [], drops: world2.drops || [], placed: world2.placed || [], placedSeq: world2.placedSeq || 0 };
@@ -46810,21 +47132,25 @@ var require_SocketHandlers = __commonJS({
       }
       function inventoryItemsFromSnapshot(snapshot) {
         const items = [];
-        const pushItem = (itemId, rawCount) => {
+        const pushItem = (itemId, rawCount, durability) => {
           if (!itemId) return;
           const count = Math.max(0, Math.floor(Number(rawCount) || 0));
           if (count <= 0) return;
-          items.push({
+          const entry = {
             itemId,
             itemType: GameData2.typeOfItem(itemId),
             count
-          });
+          };
+          if (durability !== void 0 && durability !== null) {
+            entry.durability = Math.max(0, Number(durability) || 0);
+          }
+          items.push(entry);
         };
         for (const slot of snapshot && snapshot.slots || []) {
           if (!slot) continue;
-          pushItem(slot.itemId, slot.count);
+          pushItem(slot.itemId, slot.count, slot.durability);
         }
-        if (snapshot && snapshot.cursor) pushItem(snapshot.cursor.itemId, snapshot.cursor.count);
+        if (snapshot && snapshot.cursor) pushItem(snapshot.cursor.itemId, snapshot.cursor.count, snapshot.cursor.durability);
         return items;
       }
       async function persistInventory(socketId, snapshot) {
@@ -47057,84 +47383,91 @@ var require_SocketHandlers = __commonJS({
           ai: Boolean(debugState.ai)
         });
         socket.broadcast.emit("playerJoined", players2.get(socket.id));
+        let helloInFlight = null;
         socket.on("hello", (data) => {
-          let player = players2.setName(socket.id, data) || players2.get(socket.id);
-          players2.setChar(socket.id, data && data.char);
-          if (sessionOf.has(socket.id)) {
-            socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
-            emitAdminState(socket, player);
-            const existing = sessionOf.get(socket.id);
-            const existingPlayer = players2.get(socket.id);
-            if (existingPlayer && typeof existing.snapshot === "function") {
-              existingPlayer.levelApplied = Math.max(1, Number(existing.snapshot().level) || 1);
-            }
-            achievements.register(socket.id, clock2, existing.achievements || []);
-            socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
-            emitSessionState(socket, existing);
-            return Promise.resolve();
-          }
-          const resolved = sessions.forConnection({
-            token: data && data.sessionToken,
-            displayName: player.name,
-            onError: (provider, error) => console.warn(`[auth] ${provider} oturumu \xE7\xF6z\xFClemedi:`, error.message)
-          });
-          return resolved.then((session) => {
-            sessionOf.set(socket.id, session);
-            if (session.isGuest && guestNames.isUnnamed(player && player.name)) {
-              const assigned = guestNames.allocate(
-                socket.id,
-                activePlayerNames().filter((name) => name !== (player && player.name))
-              );
-              if (assigned) {
-                const renamed = players2.setName(socket.id, { name: assigned });
-                if (renamed) player = renamed;
-                session.displayName = assigned;
+          if (helloInFlight) return helloInFlight;
+          helloInFlight = Promise.resolve().then(() => {
+            let player = players2.setName(socket.id, data) || players2.get(socket.id);
+            players2.setChar(socket.id, data && data.char);
+            if (sessionOf.has(socket.id)) {
+              socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
+              emitAdminState(socket, player);
+              const existing = sessionOf.get(socket.id);
+              const existingPlayer = players2.get(socket.id);
+              if (existingPlayer && typeof existing.snapshot === "function") {
+                existingPlayer.levelApplied = Math.max(1, Number(existing.snapshot().level) || 1);
               }
+              achievements.register(socket.id, clock2, existing.achievements || []);
+              socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
+              emitSessionState(socket, existing);
+              return Promise.resolve();
             }
-            const storageKey = storageKeyOf(socket);
-            const joinedPlayer = players2.get(socket.id);
-            if (joinedPlayer && typeof session.snapshot === "function") {
-              joinedPlayer.levelApplied = Math.max(1, Number(session.snapshot().level) || 1);
-            }
-            store2.stats.assign(socket.id, storageKey);
-            achievements.register(socket.id, clock2, session.achievements || []);
-            if (!session.isGuest) {
-              store2.loadItems(storageKey, session.snapshot().items || []);
-              const saved = session.playerState;
-              if (saved) {
-                if (Number.isFinite(Number(saved.char))) players2.setChar(socket.id, Number(saved.char));
-                if (Number.isFinite(Number(saved.x)) && Number.isFinite(Number(saved.y))) {
-                  players2.teleport(socket.id, Number(saved.x), Number(saved.y));
-                  socket.emit("playerTeleport", { id: socket.id, x: players2.get(socket.id).x, y: players2.get(socket.id).y });
-                  socket.broadcast.emit("playerMoved", players2.get(socket.id));
-                }
-                if (Number.isFinite(Number(saved.health))) {
-                  players2.setHealth(socket.id, Number(saved.health), Number(saved.maxHealth));
-                  socket.emit("playerHealthUpdate", {
-                    id: socket.id,
-                    health: players2.get(socket.id).health,
-                    maxHealth: players2.get(socket.id).maxHealth
-                  });
+            const resolved = sessions.forConnection({
+              token: data && data.sessionToken,
+              displayName: player.name,
+              onError: (provider, error) => console.warn(`[auth] ${provider} oturumu \xE7\xF6z\xFClemedi:`, error.message)
+            });
+            return resolved.then((session) => {
+              sessionOf.set(socket.id, session);
+              if (session.isGuest && guestNames.isUnnamed(player && player.name)) {
+                const assigned = guestNames.allocate(
+                  socket.id,
+                  activePlayerNames().filter((name) => name !== (player && player.name))
+                );
+                if (assigned) {
+                  const renamed = players2.setName(socket.id, { name: assigned });
+                  if (renamed) player = renamed;
+                  session.displayName = assigned;
                 }
               }
-            }
-            socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
-            emitAdminState(socket, players2.get(socket.id) || player);
-            socket.emit("inventoryState", store2.snapshot(storageKey));
-            emitSessionState(socket, session);
-            let firstJoin;
-            if (!session.isGuest && typeof session.tutorialSeen === "boolean") {
-              firstJoin = !session.tutorialSeen;
-              if (firstJoin && typeof session.markTutorialSeen === "function") {
-                Promise.resolve(session.markTutorialSeen()).catch((error) => console.warn("[auth] e\u011Fitim durumu yaz\u0131lamad\u0131:", error.message));
+              const storageKey = storageKeyOf(socket);
+              const joinedPlayer = players2.get(socket.id);
+              if (joinedPlayer && typeof session.snapshot === "function") {
+                joinedPlayer.levelApplied = Math.max(1, Number(session.snapshot().level) || 1);
               }
-            } else {
-              const guestKey = "guest-name:" + String(player.name || "").toLocaleLowerCase("tr-TR");
-              firstJoin = !knownKeys.has(guestKey);
-              knownKeys.add(guestKey);
-            }
-            socket.emit("welcome", { firstJoin });
+              store2.stats.assign(socket.id, storageKey);
+              achievements.register(socket.id, clock2, session.achievements || []);
+              if (!session.isGuest) {
+                store2.loadItems(storageKey, session.snapshot().items || []);
+                const saved = session.playerState;
+                if (saved) {
+                  if (Number.isFinite(Number(saved.char))) players2.setChar(socket.id, Number(saved.char));
+                  if (Number.isFinite(Number(saved.x)) && Number.isFinite(Number(saved.y))) {
+                    players2.teleport(socket.id, Number(saved.x), Number(saved.y));
+                    socket.emit("playerTeleport", { id: socket.id, x: players2.get(socket.id).x, y: players2.get(socket.id).y });
+                    socket.broadcast.emit("playerMoved", players2.get(socket.id));
+                  }
+                  if (Number.isFinite(Number(saved.health))) {
+                    players2.setHealth(socket.id, Number(saved.health), Number(saved.maxHealth));
+                    socket.emit("playerHealthUpdate", {
+                      id: socket.id,
+                      health: players2.get(socket.id).health,
+                      maxHealth: players2.get(socket.id).maxHealth
+                    });
+                  }
+                }
+              }
+              socket.broadcast.emit("playerNameSet", { id: socket.id, name: player.name, char: player.char });
+              emitAdminState(socket, players2.get(socket.id) || player);
+              socket.emit("inventoryState", store2.snapshot(storageKey));
+              emitSessionState(socket, session);
+              let firstJoin;
+              if (!session.isGuest && typeof session.tutorialSeen === "boolean") {
+                firstJoin = !session.tutorialSeen;
+                if (firstJoin && typeof session.markTutorialSeen === "function") {
+                  Promise.resolve(session.markTutorialSeen()).catch((error) => console.warn("[auth] e\u011Fitim durumu yaz\u0131lamad\u0131:", error.message));
+                }
+              } else {
+                const guestKey = "guest-name:" + String(player.name || "").toLocaleLowerCase("tr-TR");
+                firstJoin = !knownKeys.has(guestKey);
+                knownKeys.add(guestKey);
+              }
+              socket.emit("welcome", { firstJoin });
+            });
+          }).finally(() => {
+            helloInFlight = null;
           });
+          return helloInFlight;
         });
         socket.on("setName", (data) => {
           let payload = data;
@@ -47161,6 +47494,17 @@ var require_SocketHandlers = __commonJS({
           if (existing && existing.respawnGraceUntil && existing.respawnGraceUntil > Date.now()) {
             existing.respawnGraceUntil = 0;
             payload = { ...data, x: existing.x, y: existing.y };
+          }
+          if (payload && payload.heldItem !== void 0) {
+            const requested = payload.heldItem ? String(payload.heldItem).slice(0, 64) : null;
+            let allowed = null;
+            if (requested && GameData2.isDefinedItem(requested)) {
+              const trackerId = store2.stats.idOf(socket.id);
+              const inv = trackerId ? store2.of(trackerId) : null;
+              const owns = !inv || inv.slots.some((slot) => slot && slot.itemId === requested && slot.count > 0);
+              if (owns) allowed = requested;
+            }
+            payload = { ...payload, heldItem: allowed };
           }
           const player = players2.move(socket.id, payload);
           if (player) {
@@ -47246,23 +47590,30 @@ var require_SocketHandlers = __commonJS({
         });
         socket.on("playerHealth", (data) => {
           if (!data) return;
-          const player = players2.setHealth(socket.id, data.health, data.maxHealth);
+          const player = players2.get(socket.id);
           if (!player) return;
-          socket.broadcast.emit("playerHealthUpdate", {
-            id: socket.id,
-            health: player.health,
-            maxHealth: player.maxHealth
-          });
-          if (player.health <= 0) {
-            persistPlayerStateNow(socket.id, player);
-            handlePlayerDeath(socket.id, player, null, data.cause);
+          const reported = Number(data.health);
+          if (!Number.isFinite(reported)) return;
+          if (process.env.MAPEX_ALLOW_TEST_HOOKS === "1") {
+            players2.setHealth(socket.id, reported, data.maxHealth);
+            socket.broadcast.emit("playerHealthUpdate", {
+              id: socket.id,
+              health: player.health,
+              maxHealth: player.maxHealth
+            });
+            if (player.health <= 0) {
+              persistPlayerStateNow(socket.id, player);
+              handlePlayerDeath(socket.id, player, null, data.cause);
+              return;
+            }
+            if (deadPlayers.has(socket.id)) respawnPlayerAtRandom(socket.id);
+            else persistPlayerStateNow(socket.id, player);
             return;
           }
-          const wasDead = deadPlayers.has(socket.id);
-          if (wasDead) {
+          if (reported > 0 && deadPlayers.has(socket.id)) {
+            const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+            players2.setHealth(socket.id, max, max);
             respawnPlayerAtRandom(socket.id);
-          } else {
-            persistPlayerStateNow(socket.id, player);
           }
         });
         socket.on("playerDeath", (data) => {
@@ -47273,18 +47624,43 @@ var require_SocketHandlers = __commonJS({
           handlePlayerDeath(socket.id, player, null, data && data.cause);
         });
         socket.on("objectRemoved", (data) => {
-          if (!data || !store2.stats.idOf(socket.id)) return;
+          if (!data || typeof data.kind !== "string" || typeof data.id !== "string") return;
+          if (!store2.stats.idOf(socket.id) || deadPlayers.has(socket.id)) return;
+          const def = GameData2.def(data.kind);
+          if (!def || !def.pickable || !world2.isRemovable(data.kind)) return;
+          if (data.id.length > 160) return;
           if (!world2.remove(data.kind, data.id)) return;
           socket.broadcast.emit("objectRemoved", { kind: data.kind, id: data.id });
           socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
           void persistWorldNow();
         });
         socket.on("harvest", (data) => {
-          if (!data || typeof data.id !== "string") return;
-          const result = store2.chop(socket.id, data.kind, data.id, data.x, data.y);
-          if (!result) return;
+          if (!data || typeof data.id !== "string" || typeof data.kind !== "string") return;
+          if (!store2.stats.idOf(socket.id)) return;
           const harvester = players2.get(socket.id);
-          if (harvester && harvester.heldItem) {
+          if (!harvester || deadPlayers.has(socket.id)) return;
+          const harvestDef = GameData2.def(data.kind);
+          if (!harvestDef || !harvestDef.harvest || !world2.isRemovable(data.kind)) return;
+          const rawX = Number(data.x);
+          const rawY = Number(data.y);
+          const x = Number.isFinite(rawX) ? rawX : Number(harvester.x) || 0;
+          const y = Number.isFinite(rawY) ? rawY : Number(harvester.y) || 0;
+          const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === "1";
+          if (!testHooks) {
+            const holdTime = Math.max(0, Number(harvestDef.harvest.holdTime) || 0);
+            const heldDef = harvester.heldItem ? GameData2.def(harvester.heldItem) : null;
+            const mult = heldDef && heldDef.tool && heldDef.tool.action === "chop" ? Math.max(1, Number(heldDef.tool.speedMultiplier) || 1) : 1;
+            const needed = holdTime > 0 ? holdTime * 1e3 / mult : 0;
+            const now = Date.now();
+            if (needed > 0 && now - (lastHarvestAt.get(socket.id) || 0) < needed * 0.85) return;
+            const range = Math.max(40, Number(harvestDef.harvest.range) || 70);
+            const dist = Math.hypot(x - (Number(harvester.x) || 0), y - (Number(harvester.y) || 0));
+            if (dist > range + 40) return;
+            lastHarvestAt.set(socket.id, now);
+          }
+          const result = store2.chop(socket.id, data.kind, data.id, x, y);
+          if (!result) return;
+          if (harvester.heldItem) {
             const heldDef = GameData2.def(harvester.heldItem);
             if (heldDef && heldDef.tool && heldDef.tool.action === "chop") {
               store2.wearTool(socket.id, harvester.heldItem, 1);
@@ -47336,18 +47712,28 @@ var require_SocketHandlers = __commonJS({
             return;
           }
           const player = players2.get(socket.id);
-          const px = player ? Number(player.x) || 0 : 0;
-          const py = player ? Number(player.y) || 0 : 0;
+          if (!player || deadPlayers.has(socket.id)) return;
+          const px = Number(player.x) || 0;
+          const py = Number(player.y) || 0;
           const tx = Number(target.x) || 0;
           const ty = Number(target.y) || 0;
-          const nearby = (world2.drops || []).filter((drop) => drop && drop.itemId === target.itemId && (drop.id === target.id || Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) <= Rules.PICKUP_RANGE || Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) <= Rules.PICKUP_TARGET_RANGE)).map((drop) => drop.id);
+          const targetDist = Math.hypot(tx - px, ty - py);
+          const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === "1";
+          if (!testHooks && targetDist > Rules.PICKUP_RANGE + 24) {
+            socket.emit("pickupResult", { ok: false, id: target.id, itemId: target.itemId, count: 0, removedIds: [] });
+            return;
+          }
+          const nearPlayer = (drop) => Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) <= Rules.PICKUP_RANGE;
+          const nearby = (world2.drops || []).filter((drop) => drop && drop.itemId === target.itemId && (drop.id === target.id && (testHooks || targetDist <= Rules.PICKUP_RANGE + 24) || nearPlayer(drop) || (testHooks || targetDist <= Rules.PICKUP_RANGE + 24) && Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) <= Rules.PICKUP_TARGET_RANGE)).map((drop) => drop.id);
           const candidateIds = [...nearby];
           if (Array.isArray(data.ids)) {
             for (const id of data.ids) {
               if (typeof id !== "string" || candidateIds.includes(id)) continue;
               const drop = (world2.drops || []).find((d) => d && d.id === id);
               if (!drop || drop.itemId !== target.itemId) continue;
-              if (Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty) > Rules.PICKUP_TARGET_RANGE && Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py) > Rules.PICKUP_RANGE) continue;
+              const dropDist = Math.hypot((Number(drop.x) || 0) - px, (Number(drop.y) || 0) - py);
+              const targetDistDrop = Math.hypot((Number(drop.x) || 0) - tx, (Number(drop.y) || 0) - ty);
+              if (!testHooks && dropDist > Rules.PICKUP_RANGE && !(targetDist <= Rules.PICKUP_RANGE + 24 && targetDistDrop <= Rules.PICKUP_TARGET_RANGE)) continue;
               candidateIds.push(id);
             }
           }
@@ -47662,96 +48048,125 @@ var require_SocketHandlers = __commonJS({
           void persistWorldNow();
         });
         socket.on("shopBuy", async (data) => {
-          const session = sessionOf.get(socket.id);
-          const player = players2.get(socket.id);
-          if (!session || !player || deadPlayers.has(socket.id)) return;
-          const entry = (GameData2.shopDefs() || []).find((item) => item.id === (data && data.id));
-          if (!entry) {
-            socket.emit("shopResult", { ok: false, error: "\xDCr\xFCn bulunamad\u0131." });
-            return;
-          }
-          const trackerId = store2.stats.idOf(socket.id);
-          const inv = trackerId ? store2.of(trackerId) : null;
-          if (!inv) return;
-          const previewSlots = inv.slots.map((slot) => slot ? { ...slot } : null);
-          const simulated = GameData2.addToInventory({ slots: previewSlots }, entry.itemId, entry.count);
-          if (simulated.added < entry.count) {
-            socket.emit("shopResult", { ok: false, error: "Envanter dolu." });
-            return;
-          }
-          if (typeof session.spendGold !== "function") {
-            socket.emit("shopResult", { ok: false, error: "\xD6deme yap\u0131lamad\u0131." });
-            return;
-          }
-          try {
-            const paid = await session.spendGold(entry.price, "shop:" + entry.id);
+          await withEconomyLock(socket.id, async () => {
+            const session = sessionOf.get(socket.id);
+            const player = players2.get(socket.id);
+            if (!session || !player || deadPlayers.has(socket.id)) return;
+            const entry = (GameData2.shopDefs() || []).find((item) => item.id === (data && data.id));
+            if (!entry) {
+              socket.emit("shopResult", { ok: false, error: "\xDCr\xFCn bulunamad\u0131." });
+              return;
+            }
+            const trackerId = store2.stats.idOf(socket.id);
+            const inv = trackerId ? store2.of(trackerId) : null;
+            if (!inv) return;
+            const price = Math.max(0, Number(entry.price) || 0);
+            const count = Math.max(1, Math.floor(Number(entry.count) || 1));
+            const previewSlots = inv.slots.map((slot) => slot ? { ...slot } : null);
+            const simulated = GameData2.addToInventory({ slots: previewSlots }, entry.itemId, count);
+            if (simulated.added < count) {
+              socket.emit("shopResult", { ok: false, error: "Envanter dolu." });
+              return;
+            }
+            if (typeof session.spendGold !== "function") {
+              socket.emit("shopResult", { ok: false, error: "\xD6deme yap\u0131lamad\u0131." });
+              return;
+            }
+            let paid = null;
+            try {
+              paid = await session.spendGold(price, "shop:" + entry.id);
+            } catch (error) {
+              socket.emit("shopResult", { ok: false, error: "\xD6deme yap\u0131lamad\u0131." });
+              return;
+            }
             if (!paid || !paid.ok) {
               socket.emit("shopResult", { ok: false, error: paid && paid.error || "Yetersiz alt\u0131n." });
               return;
             }
-          } catch (error) {
-            socket.emit("shopResult", { ok: false, error: "\xD6deme yap\u0131lamad\u0131." });
-            return;
-          }
-          const result = store2.give(socket.id, entry.itemId, entry.count);
-          if (!result || result.added < entry.count) {
-            if (typeof session.addGold === "function") {
-              try {
-                await session.addGold(entry.price, "shop:refund");
-              } catch (error) {
+            const result = store2.give(socket.id, entry.itemId, count);
+            if (!result || result.added < count) {
+              if (result && result.added > 0) {
+                GameData2.removeFromInventory(store2.of(trackerId), entry.itemId, result.added);
               }
+              let refunded = false;
+              if (typeof session.addGold === "function") {
+                try {
+                  await session.addGold(price, "shop:refund");
+                  refunded = true;
+                } catch (error) {
+                }
+              }
+              if (!refunded) console.warn("[shop] iade edilemedi:", socket.id, price);
+              socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
+              socket.emit("shopResult", { ok: false, error: "Envanter dolu." });
+              return;
             }
-            socket.emit("shopResult", { ok: false, error: "Envanter dolu." });
-            return;
-          }
-          emitSessionState(socket, session);
-          socket.emit("inventoryState", result.snapshot);
-          socket.emit("shopResult", {
-            ok: true,
-            id: entry.id,
-            itemId: entry.itemId,
-            count: result.added,
-            name: (GameData2.def(entry.itemId) || {}).name || entry.itemId,
-            price: entry.price,
-            economy: session.snapshot()
+            emitSessionState(socket, session);
+            socket.emit("inventoryState", result.snapshot);
+            socket.emit("shopResult", {
+              ok: true,
+              id: entry.id,
+              itemId: entry.itemId,
+              count: result.added,
+              name: (GameData2.def(entry.itemId) || {}).name || entry.itemId,
+              price,
+              economy: session.snapshot()
+            });
+            void persistGrant(socket.id, entry.itemId, result.added, result.snapshot);
           });
-          void persistGrant(socket.id, entry.itemId, result.added, result.snapshot);
         });
         socket.on("shopSell", async (data) => {
-          const session = sessionOf.get(socket.id);
-          const player = players2.get(socket.id);
-          if (!session || !player || deadPlayers.has(socket.id)) return;
-          const itemId = data && typeof data.itemId === "string" ? data.itemId : "";
-          const entry = (GameData2.shopSellDefs() || []).find((item) => item.itemId === itemId);
-          if (!entry) {
-            socket.emit("shopResult", { ok: false, error: "Bu e\u015Fya sat\u0131lamaz." });
-            return;
-          }
-          const count = Math.max(1, Math.min(99, Math.floor(Number(data && data.count) || 1)));
-          const result = store2.removeItem(socket.id, entry.itemId, count);
-          if (!result) {
-            socket.emit("shopResult", { ok: false, error: "Envanterde yeterli e\u015Fya yok." });
-            return;
-          }
-          const earned = entry.price * result.removed;
-          try {
-            if (typeof session.addGold === "function") await session.addGold(earned, "shopSell:" + entry.itemId);
-          } catch (error) {
-            console.warn("[shop] sat\u0131\u015F alt\u0131n\u0131 eklenemedi:", error.message);
-          }
-          emitSessionState(socket, session);
-          socket.emit("inventoryState", result.snapshot);
-          socket.emit("shopResult", {
-            ok: true,
-            action: "sell",
-            itemId: entry.itemId,
-            name: (GameData2.def(entry.itemId) || {}).name || entry.itemId,
-            count: result.removed,
-            goldEarned: earned,
-            price: entry.price,
-            economy: session.snapshot()
+          await withEconomyLock(socket.id, async () => {
+            const session = sessionOf.get(socket.id);
+            const player = players2.get(socket.id);
+            if (!session || !player || deadPlayers.has(socket.id)) return;
+            const itemId = data && typeof data.itemId === "string" ? data.itemId : "";
+            const entry = (GameData2.shopSellDefs() || []).find((item) => item.itemId === itemId);
+            if (!entry) {
+              socket.emit("shopResult", { ok: false, error: "Bu e\u015Fya sat\u0131lamaz." });
+              return;
+            }
+            const trackerId = store2.stats.idOf(socket.id);
+            if (!trackerId) return;
+            const inv = store2.of(trackerId);
+            const backupSlots = inv.slots.map((slot) => slot ? { ...slot } : null);
+            const count = Math.max(1, Math.min(99, Math.floor(Number(data && data.count) || 1)));
+            const result = store2.removeItem(socket.id, entry.itemId, count);
+            if (!result) {
+              socket.emit("shopResult", { ok: false, error: "Envanterde yeterli e\u015Fya yok." });
+              return;
+            }
+            const earned = Math.max(0, Number(entry.price) || 0) * result.removed;
+            let credited = null;
+            try {
+              if (typeof session.addGold === "function") {
+                credited = await session.addGold(earned, "shopSell:" + entry.itemId);
+              } else {
+                credited = { ok: true };
+              }
+            } catch (error) {
+              credited = null;
+            }
+            if (!credited || credited.ok === false) {
+              inv.slots = backupSlots;
+              socket.emit("inventoryState", store2.snapshot(storageKeyOf(socket)));
+              socket.emit("shopResult", { ok: false, error: "Sat\u0131\u015F tamamlanamad\u0131." });
+              return;
+            }
+            emitSessionState(socket, session);
+            socket.emit("inventoryState", result.snapshot);
+            socket.emit("shopResult", {
+              ok: true,
+              action: "sell",
+              itemId: entry.itemId,
+              name: (GameData2.def(entry.itemId) || {}).name || entry.itemId,
+              count: result.removed,
+              goldEarned: earned,
+              price: entry.price,
+              economy: session.snapshot()
+            });
+            void persistInventory(socket.id, result.snapshot);
           });
-          void persistInventory(socket.id, result.snapshot);
         });
         socket.on("fish", () => {
           const player = players2.get(socket.id);
@@ -47774,6 +48189,12 @@ var require_SocketHandlers = __commonJS({
                 );
               }
             }
+          }
+          const testHooks = process.env.MAPEX_ALLOW_TEST_HOOKS === "1";
+          if (!waterKind && !testHooks) return;
+          if (defs.requiresItem && GameData2.durabilityOf(defs.requiresItem) && !store2.hasUsableTool(socket.id, defs.requiresItem)) {
+            socket.emit("fishFailed", { reason: "broken", itemId: defs.requiresItem });
+            return;
           }
           const rareMultiplier = Rules.fishingRareMultiplier(
             defs,
@@ -47894,7 +48315,7 @@ var require_SocketHandlers = __commonJS({
         socket.on("removePlaced", (data) => {
           if (!data || typeof data.id !== "string") return;
           const player = players2.get(socket.id);
-          if (!player) return;
+          if (!player || deadPlayers.has(socket.id)) return;
           const placed = (world2.placed || []).find((item) => item.id === data.id);
           if (!placed) return;
           if (Math.hypot(placed.x - player.x, placed.y - player.y) > 96) return;
@@ -47907,6 +48328,10 @@ var require_SocketHandlers = __commonJS({
         });
         socket.on("craft", (data) => {
           if (!data || typeof data.recipeId !== "string") return;
+          if (!players2.get(socket.id) || deadPlayers.has(socket.id)) {
+            socket.emit("craftFailed", { recipeId: data.recipeId, reason: "failed" });
+            return;
+          }
           const recipe = CraftingData.getRecipe(data.recipeId);
           if (!recipe) {
             socket.emit("craftFailed", { recipeId: data.recipeId, reason: "recipe" });
@@ -47965,6 +48390,12 @@ var require_SocketHandlers = __commonJS({
             }
             return;
           }
+          if (!player) return;
+          if (data && data.kind === "private") {
+            const wanted = String(data.to || "").trim().slice(0, 16);
+            const targets = Object.values(players2.all()).filter((target) => target && target.name === wanted);
+            if (!targets.length) return;
+          }
           const message = chat.sanitize(data, player);
           if (!message) return;
           if (message.kind !== "private") {
@@ -47998,6 +48429,10 @@ var require_SocketHandlers = __commonJS({
           lastStateSave.delete(socket.id);
           lastConsumeAt.delete(socket.id);
           lastFishAt.delete(socket.id);
+          lastHarvestAt.delete(socket.id);
+          economyLocks.delete(socket.id);
+          pendingWrites.delete(socket.id);
+          chat.forget(socket.id);
           sessionOf.delete(socket.id);
           guestNames.release(socket.id);
           achievements.unregister(socket.id);
@@ -48701,7 +49136,9 @@ var require_MemoryUserRepository = __commonJS({
             const bag = /* @__PURE__ */ new Map();
             for (const item of Array.isArray(items) ? items : []) {
               if (!item || !item.itemId) continue;
-              bag.set(item.itemId, { ...item });
+              const hasDurability = item.durability !== void 0 && item.durability !== null;
+              const key = hasDurability ? `${item.itemId}|${Math.max(0, Number(item.durability) || 0)}` : item.itemId;
+              bag.set(key, { ...item });
             }
             this.inventory.set(String(userId), bag);
           }
@@ -48776,14 +49213,20 @@ var require_MemoryUserRepository = __commonJS({
           if (!itemId) continue;
           const count = Math.max(0, Math.floor(Number(item.count) || 0));
           if (count <= 0) continue;
-          const existing = bag.get(itemId);
+          const hasDurability = item.durability !== void 0 && item.durability !== null;
+          const key = hasDurability ? `${itemId}|${Math.max(0, Number(item.durability) || 0)}` : itemId;
+          const existing = bag.get(key);
           if (existing) existing.count += count;
-          else bag.set(itemId, {
-            itemId,
-            itemType: item.itemType || item.item_type || "misc",
-            count,
-            acquiredAt: item.acquiredAt || /* @__PURE__ */ new Date()
-          });
+          else {
+            const entry = {
+              itemId,
+              itemType: item.itemType || item.item_type || "misc",
+              count,
+              acquiredAt: item.acquiredAt || /* @__PURE__ */ new Date()
+            };
+            if (hasDurability) entry.durability = Math.max(0, Number(item.durability) || 0);
+            bag.set(key, entry);
+          }
         }
         this.inventory.set(String(userId), bag);
         this._scheduleAccountSave();
@@ -49167,10 +49610,22 @@ var require_PrismaUserRepository = __commonJS({
       // --- Envanter (aynı sınıfta toplandı: tek bağlantı, tek işlem sınırı) ---
       async list(userId) {
         const rows = await this.db.$queryRaw`
-      SELECT item_id AS "itemId", item_type AS "itemType", count,
+      SELECT item_id AS "itemId", item_type AS "itemType", count, durability,
              acquired_at AS "acquiredAt"
       FROM user_inventory WHERE user_id = ${userId}::uuid ORDER BY acquired_at ASC`;
-        return rows.map((row) => ({ ...row, count: Number(row.count || 0) }));
+        return rows.map((row) => {
+          const out = { ...row, count: Number(row.count || 0) };
+          if (out.durability !== null && out.durability !== void 0) out.durability = Number(out.durability);
+          else if (typeof out.itemId === "string" && out.itemId.includes("#")) {
+            const idx = out.itemId.lastIndexOf("#");
+            const raw = out.itemId.slice(idx + 1);
+            if (/^\d+$/.test(raw)) {
+              out.itemId = out.itemId.slice(0, idx);
+              out.durability = Number(raw);
+            }
+          }
+          return out;
+        });
       }
       // (user_id, item_id) tekil: yarışta iki istek gelse bile satır ikiye katlanmaz.
       async grant(userId, itemId, itemType, count = 1) {
@@ -49193,21 +49648,28 @@ var require_PrismaUserRepository = __commonJS({
           if (!itemId) continue;
           const count = Math.max(0, Math.floor(Number(item.count) || 0));
           if (count <= 0) continue;
-          const existing = merged.get(itemId);
+          const hasDurability = item.durability !== void 0 && item.durability !== null;
+          const key = hasDurability ? `${itemId}|${Math.max(0, Number(item.durability) || 0)}` : itemId;
+          const existing = merged.get(key);
           if (existing) existing.count += count;
-          else merged.set(itemId, {
-            itemId,
-            itemType: item.itemType || item.item_type || "misc",
-            count
-          });
+          else {
+            const entry = {
+              itemId,
+              itemType: item.itemType || item.item_type || "misc",
+              count,
+              durability: hasDurability ? Math.max(0, Number(item.durability) || 0) : null
+            };
+            merged.set(key, entry);
+          }
         }
         return this.db.$transaction(async (tx) => {
           await tx.$executeRaw`
         DELETE FROM user_inventory WHERE user_id = ${userId}::uuid`;
           for (const item of merged.values()) {
+            const storedId = item.durability === null ? item.itemId : `${item.itemId}#${item.durability}`;
             await tx.$executeRaw`
-          INSERT INTO user_inventory (user_id, item_id, item_type, count)
-          VALUES (${userId}::uuid, ${item.itemId}, ${item.itemType}, ${item.count})`;
+          INSERT INTO user_inventory (user_id, item_id, item_type, count, durability)
+          VALUES (${userId}::uuid, ${storedId}, ${item.itemType}, ${item.count}, ${item.durability})`;
           }
           return true;
         });
@@ -49460,7 +49922,23 @@ var CLIENT_ROOT_CANDIDATES = [
 var CLIENT_ROOT = CLIENT_ROOT_CANDIDATES.find(
   (dir) => fs.existsSync(path.join(dir, "index.html"))
 ) || path.join(__dirname, "..");
-app.use(express.static(CLIENT_ROOT));
+app.use((req, res, next) => {
+  let pathname = req.path || "/";
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch (error) {
+  }
+  const normalized = path.posix.normalize(pathname);
+  if (normalized.startsWith("/server/") || normalized === "/server" || normalized.startsWith("/node_modules/") || normalized === "/node_modules" || normalized.startsWith("/.git") || normalized.startsWith("/.serena") || normalized.includes("..") || /\.(?:env|pem|key|log|db|sqlite)$/i.test(normalized)) {
+    res.status(404).type("text/plain").send("Bulunamad\u0131");
+    return;
+  }
+  next();
+});
+app.use(express.static(CLIENT_ROOT, {
+  dotfiles: "deny",
+  index: "index.html"
+}));
 app.use("/shared", express.static(path.join(CLIENT_ROOT, "shared")));
 var prisma = tryCreatePrismaClient();
 var worldStateFile = process.env.MAPEX_WORLD_FILE || path.join(__dirname, "data", "world-state.json");
