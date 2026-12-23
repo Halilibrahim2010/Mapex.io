@@ -1002,6 +1002,20 @@
       "text": "Bu eşyadan envanterinde kalmamış.",
       "durationMs": 2500
     },
+    "toolLow": {
+      "id": "toolLow",
+      "kind": "warning",
+      "title": "Alet Yıprandı",
+      "text": "{item} neredeyse kırılmak üzere. Üretimden onarabilirsin.",
+      "durationMs": 3200
+    },
+    "toolBroken": {
+      "id": "toolBroken",
+      "kind": "warning",
+      "title": "Alet Kırıldı",
+      "text": "{item} köreldi. Onarım tarifiyle tamir edene kadar kullanamazsın.",
+      "durationMs": 3800
+    },
     "firstHuntHint": {
       "id": "firstHuntHint",
       "kind": "notice",

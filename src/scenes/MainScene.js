@@ -45,6 +45,7 @@ import { Minimap } from '../ui/Minimap.js';
 import { DebugOverlay } from '../debug/DebugOverlay.js';
 import { applySessionState } from '../account/index.js';
 import { hasSeenTutorial, markTutorialSeen, hasSeenHint, markHintSeen } from '../core/TutorialStorage.js';
+import { collectDurabilityWarnings } from '../core/ToolDurability.js';
 
 const CURSOR_TIP_OFFSET_X = -6;
 const CURSOR_TIP_OFFSET_Y = -10;
@@ -1630,6 +1631,40 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  // Alet/silah dayanıklılığı kritik seviyeye düşünce veya kırılınca bir kez
+  // Türkçe uyarı gösterir; tamir edilince yeniden silahlanır.
+  _checkToolDurabilityWarnings() {
+    if (!this.eventBanner || !this.inventory) return;
+    if (!this._durabilityStates) {
+      this._durabilityStates = new Map();
+      this._durabilityInitialized = false;
+    }
+    const warnings = collectDurabilityWarnings(
+      this.inventory.slots,
+      this._durabilityStates,
+      (itemId) => this.inventoryDefOf(itemId)
+    );
+    // İlk envanter yüklemesi yalnızca başlangıç durumunu kaydeder; mevcut
+    // hasarlı eşya için yeniden bağlanınca uyarı yağmaz.
+    if (!this._durabilityInitialized) {
+      this._durabilityInitialized = true;
+      return;
+    }
+    if (!warnings.length) return;
+    const defs = getEventsDefs() || {};
+    for (const warning of warnings) {
+      const template = warning.state === 'broken' ? defs.toolBroken : defs.toolLow;
+      if (!template) continue;
+      this.eventBanner.push({
+        id: `${template.id || 'toolWarning'}:${warning.itemId}`,
+        kind: template.kind || 'warning',
+        title: template.title || '',
+        text: String(template.text || '{item}').replace('{item}', warning.name),
+        durationMs: template.durationMs || 3200
+      });
+    }
+  }
+
   // Tüketim reddi: bekleme süresi veya eşyanın bitmesi Türkçe bildirimle söylenir.
   onConsumeFailed(data) {
     if (!data || !this.eventBanner) return;
@@ -1808,6 +1843,7 @@ export class MainScene extends Phaser.Scene {
       }
       this.inventory.applyState(state.slots);
     }
+    this._checkToolDurabilityWarnings();
     this.stats = state.stats || {};
     if ((Number(this.stats.chopped) || 0) > 0) {
       this._hasChoppedTree = true;
