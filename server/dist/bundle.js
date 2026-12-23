@@ -47698,9 +47698,20 @@ var require_SocketHandlers = __commonJS({
           if (!cfg) return;
           const now = Date.now();
           const cooldown = Math.max(0, Number(cfg.cooldownMs) || 0);
-          if (now - (lastConsumeAt.get(socket.id) || 0) < cooldown) return;
+          const elapsed = now - (lastConsumeAt.get(socket.id) || 0);
+          if (elapsed < cooldown) {
+            socket.emit("consumeFailed", {
+              itemId: data.itemId,
+              reason: "cooldown",
+              remainingMs: Math.max(1, cooldown - elapsed)
+            });
+            return;
+          }
           const result = store2.consume(socket.id, data.itemId);
-          if (!result) return;
+          if (!result) {
+            socket.emit("consumeFailed", { itemId: data.itemId, reason: "empty" });
+            return;
+          }
           lastConsumeAt.set(socket.id, now);
           const maxHealth = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
           const healthGain = Math.max(0, Number(cfg.health) || 0);

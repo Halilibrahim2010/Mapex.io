@@ -787,8 +787,24 @@ export class LocalServer {
     if (!cfg) return;
     const player = this.scene && this.scene.player;
     if (!player) return;
+    // Sunucuyla aynı bekleme süresi: çok hızlı tüketim reddedilir ve bildirilir.
+    const nowMs = Date.now();
+    const cooldown = Math.max(0, Number(cfg.cooldownMs) || 0);
+    const elapsed = nowMs - (this._lastConsumeAt || 0);
+    if (elapsed < cooldown) {
+      this._fire('consumeFailed', {
+        itemId: data.itemId,
+        reason: 'cooldown',
+        remainingMs: Math.max(1, cooldown - elapsed)
+      });
+      return;
+    }
     const removed = this._remove(data.itemId, 1);
-    if (removed < 1) return;
+    if (removed < 1) {
+      this._fire('consumeFailed', { itemId: data.itemId, reason: 'empty' });
+      return;
+    }
+    this._lastConsumeAt = nowMs;
     // Sunucu tarafındaki tüketim kuralının aynısı: can sınırlı artar, enerji
     // istemcide uygulanır ve itemConsumed olayıyla bildirilir.
     const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;

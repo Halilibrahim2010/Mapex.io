@@ -967,6 +967,20 @@
       "text": "+{amount} altın (Dükkandan harcayabilirsin)",
       "durationMs": 2400
     },
+    "consumeCooldown": {
+      "id": "consumeCooldown",
+      "kind": "notice",
+      "title": "Acele Etme",
+      "text": "Bu eşyayı hemen tekrar kullanamazsın; {seconds} sn bekle.",
+      "durationMs": 2200
+    },
+    "consumeEmpty": {
+      "id": "consumeEmpty",
+      "kind": "notice",
+      "title": "Envanter",
+      "text": "Bu eşyadan envanterinde kalmamış.",
+      "durationMs": 2500
+    },
     "firstHuntHint": {
       "id": "firstHuntHint",
       "kind": "notice",

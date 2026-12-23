@@ -33,7 +33,7 @@ function connect(name) {
       dropsSpawned: [], playerTeleport: [], playerHealthUpdate: [], welcome: [],
       worldReset: [], worldState: [], levelUp: [], objectPlaced: [], placedRemoved: [],
       chestState: [], fishCaught: [], shopResult: [], craftFailed: [],
-      achievementProgress: []
+      achievementProgress: [], consumeFailed: []
     };
     for (const key of Object.keys(events)) socket.on(key, (d) => events[key].push(d));
     socket.on('connect', () => {
@@ -294,6 +294,25 @@ async function main() {
     Boolean(consumed) && healUpdate && healUpdate.health === 55, JSON.stringify(healUpdate));
   check('itemConsumed enerji kazancı bildirdi',
     Boolean(consumed) && consumed.energy === 12, JSON.stringify(consumed));
+  // Bekleme süresi (600 ms) dolmadan ikinci çilek reddedilir ve bildirilir.
+  ahmet.events.consumeFailed.length = 0;
+  const berryAfterFirst = total(invAfterEat, 'berry');
+  ahmet.socket.emit('consume', { itemId: 'berry' });
+  await sleep(120);
+  const invAfterFastEat = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  check('bekleme süresi dolmadan tüketim reddedilir ve consumeFailed gelir',
+    ahmet.events.consumeFailed.some((entry) => entry.itemId === 'berry'
+      && entry.reason === 'cooldown' && Number(entry.remainingMs) > 0)
+      && total(invAfterFastEat, 'berry') === berryAfterFirst,
+    JSON.stringify({ failed: ahmet.events.consumeFailed,
+      berry: total(invAfterFastEat, 'berry') }));
+  await sleep(650);
+  ahmet.socket.emit('consume', { itemId: 'berry' });
+  await sleep(250);
+  const invAfterSecondEat = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  check('bekleme süresi dolunca ikinci çilek yenir',
+    total(invAfterSecondEat, 'berry') === berryAfterFirst - 1,
+    { before: berryAfterFirst, after: total(invAfterSecondEat, 'berry') });
 
   // --- 2f. Sandık: yere koy, eşya aktar, geri al ----------------------------
   await sleep(200);

@@ -1630,6 +1630,32 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  // Tüketim reddi: bekleme süresi veya eşyanın bitmesi Türkçe bildirimle söylenir.
+  onConsumeFailed(data) {
+    if (!data || !this.eventBanner) return;
+    const defs = getEventsDefs() || {};
+    if (data.reason === 'cooldown') {
+      const template = defs.consumeCooldown || {
+        id: 'consumeCooldown', kind: 'notice', title: 'Acele Etme',
+        text: 'Bu eşyayı hemen tekrar kullanamazsın; {seconds} sn bekle.',
+        durationMs: 2200
+      };
+      const seconds = Math.max(1, Math.ceil((Number(data.remainingMs) || 0) / 1000));
+      this.eventBanner.push({
+        ...template,
+        text: String(template.text || '{seconds} sn bekle').replace('{seconds}', String(seconds))
+      });
+      return;
+    }
+    if (data.reason === 'empty') {
+      const template = defs.consumeEmpty || {
+        id: 'consumeEmpty', kind: 'notice', title: 'Envanter',
+        text: 'Bu eşyadan envanterinde kalmamış.', durationMs: 2500
+      };
+      this.eventBanner.push({ ...template });
+    }
+  }
+
   // Alan etkili tüketilebilir (ör. Kırağı Bombası): oyuncunun çevresinde
   // genişleyip sönen buz halkası gösterir.
   onItemConsumed(data) {

@@ -451,6 +451,11 @@ export class NetworkManager {
       if (this.scene.onItemConsumed) this.scene.onItemConsumed(data);
     });
 
+    // Tüketim reddi (bekleme süresi dolmadı veya eşya bitti): kullanıcıya bildir.
+    this.on("consumeFailed", (data) => {
+      if (this.scene.onConsumeFailed) this.scene.onConsumeFailed(data || {});
+    });
+
     this.on("timeState", (state) => {
       if (this.scene.dayNight) this.scene.dayNight.syncTime(state);
       if (this.scene.weather && typeof this.scene.weather.syncState === 'function') {
