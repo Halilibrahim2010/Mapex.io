@@ -59,6 +59,7 @@ const UNIT_TESTS = [
   'fishing-lure.test.mjs',
   'local-enemy-weather.test.mjs',
   'enemy-kill-feedback.test.mjs',
+  'combat-feedback.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];

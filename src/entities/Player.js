@@ -436,6 +436,7 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
       this.anims.stop();
       this.play(key, true);
     }
+    if (this.scene.sfx && this.scene.sfx.swing) this.scene.sfx.swing();
   }
 
   isAttacking() {

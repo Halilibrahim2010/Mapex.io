@@ -1062,6 +1062,21 @@
           "Ormanın karanlığı seni fethetti…",
           "Gece avını buldu…",
           "Canavarlar bu gece doydu…"
+        ],
+        "Kırmızı Beyin": [
+          "Sürü seni parçaladı…",
+          "Kırmızı Beyin'in sürüsü çemberi kapattı…",
+          "Kalabalığa karşı tek başınaydın…"
+        ],
+        "Mor Canavar": [
+          "Mor gölgeler seni yuttu…",
+          "Canavarın pençesi karanlıkta parladı…",
+          "Mor Canavar'ın avı oldun…"
+        ],
+        "Kum Hayaleti": [
+          "Çöl seni yavaşça kumlara gömdü…",
+          "Kum Hayaleti'nin fısıltısı sonun oldu…",
+          "Serap gerçek oldu, sen ise kayboldun…"
         ]
       },
       "animal": {

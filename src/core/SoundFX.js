@@ -449,6 +449,26 @@ export class SoundFX {
     }
   }
 
+  // Yakın dövüş savurma sesi: kısa, yumuşak, yukarı süzülen "vuş" gürültüsü.
+  swing() {
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this._noiseBuffer(ctx, 0.09);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520, t);
+    bp.frequency.exponentialRampToValueAtTime(1500, t + 0.09);
+    bp.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.12, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    src.connect(bp).connect(g).connect(this._output());
+    src.start(t);
+  }
+
   // Düşman yenildi: kısa alçak gövde + dağılan parlak iki notalı çınlama.
   enemyDown() {
     const ctx = this._ctx();
