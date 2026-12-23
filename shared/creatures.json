@@ -74,6 +74,9 @@
           "speedMin": 12,
           "speedMax": 30,
           "tint": 11707274
+        },
+        "biomeTints": {
+          "desert": 14464362
         }
       },
       "attack": {

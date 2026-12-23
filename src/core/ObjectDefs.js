@@ -291,10 +291,18 @@ export function getParticleSettings() {
     speedMax: 30,
     tint: 11707274
   };
+  const biomeTints = {};
+  if (particles.biomeTints && typeof particles.biomeTints === 'object') {
+    for (const [biome, value] of Object.entries(particles.biomeTints)) {
+      const tint = Number(value);
+      if (biome && Number.isFinite(tint) && tint >= 0) biomeTints[biome] = tint;
+    }
+  }
   return {
     enabled: particles.enabled !== false,
     walk: normalizeMode(particles.walk, walkFallback),
-    sprint: normalizeMode(particles.sprint, sprintFallback)
+    sprint: normalizeMode(particles.sprint, sprintFallback),
+    biomeTints
   };
 }
 

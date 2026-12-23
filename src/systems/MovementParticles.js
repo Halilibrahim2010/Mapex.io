@@ -59,11 +59,30 @@ export class MovementParticles {
     this._updateParticles(dt);
   }
 
+  // Bulunulan biyoma özel toz rengi (ör. çölde kum tonu); tanımlı değilse
+  // modun varsayılan rengi kullanılır.
+  _tintForBiome(baseTint) {
+    const tints = this.config && this.config.biomeTints;
+    if (!tints || !Object.keys(tints).length) return baseTint;
+    const terrain = this.scene && this.scene.terrain;
+    const player = this.player;
+    if (!terrain || typeof terrain.biomeAt !== 'function' || !player) return baseTint;
+    const configured = Number(terrain.gen && terrain.gen.worldSize);
+    const worldSize = configured > 0 ? configured : 512;
+    const biome = terrain.biomeAt(
+      Math.floor((Number(player.x) || 0) / worldSize),
+      Math.floor((Number(player.y) || 0) / worldSize)
+    );
+    const override = biome ? Number(tints[biome]) : NaN;
+    return Number.isFinite(override) && override >= 0 ? override : baseTint;
+  }
+
   _spawn(modeConfig, sprinting) {
     const player = this.player;
     if (!player) return;
     const lifeMs = modeConfig.lifeMs;
     const direction = player.facingLeft ? 1 : -1;
+    const tint = this._tintForBiome(modeConfig.tint);
     for (let i = 0; i < modeConfig.count; i++) {
       const scale = randRange(modeConfig.scaleMin, modeConfig.scaleMax);
       const speed = randRange(Math.abs(modeConfig.speedMin), Math.abs(modeConfig.speedMax));
@@ -78,7 +97,7 @@ export class MovementParticles {
         maxLife: lifeMs,
         scale,
         alpha: modeConfig.alpha,
-        tint: modeConfig.tint
+        tint
       });
     }
   }
