@@ -2251,9 +2251,9 @@ class EnemySystem {
     const profile = Rules.meleeAttackProfile(attack, usableWeapon, energyCfg);
     const range = profile.range;
     const cooldown = profile.cooldownMs;
-    const damage = profile.damage;
     const energyCost = profile.energyCost;
     const now = Date.now();
+    const damage = Rules.applyDamageBoost(profile.damage, player, now);
     if (now - (player.lastAttackAt || 0) < cooldown) return false;
 
     const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);

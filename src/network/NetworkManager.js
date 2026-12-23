@@ -448,6 +448,9 @@ export class NetworkManager {
       if (player && data.speedBoost && player.applySpeedBoost) {
         player.applySpeedBoost(data.speedBoost.multiplier, data.speedBoost.durationMs);
       }
+      if (player && data.damageBoost && player.applyDamageBoost) {
+        player.applyDamageBoost(data.damageBoost.multiplier, data.damageBoost.durationMs);
+      }
       if (player && data.damageReduction) {
         player.armorMultiplier = Math.max(0.1, Math.min(1, Number(data.damageReduction.multiplier) || 1));
         player.armorUntil = Date.now() + Math.max(0, Number(data.damageReduction.durationMs) || 0);

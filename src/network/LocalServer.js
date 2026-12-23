@@ -15,7 +15,7 @@ import {
   chooseDetour, spawnAllowed, meleeAttackProfile,
   craftingStationNearby, achievementProgress,
   isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt,
-  applyKnockback,
+  applyKnockback, applyDamageBoost, applyDamageBoostEffect,
   isEnemyWindowActive, philosophyOf, meleeDamageMultiplier, packCountOf
 } from '../core/SharedRules.js';
 import {
@@ -897,6 +897,7 @@ export class LocalServer {
       player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
       player.armorUntil = Date.now() + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
     }
+    if (cfg.damageBoost) applyDamageBoostEffect(cfg.damageBoost, nowMs, player);
     // Kırağı Bombası (offline): menzildeki düşmanlara aynı yavaşlatma kuralı.
     let slowedEnemies = 0;
     const area = cfg.areaSlow;
@@ -924,6 +925,7 @@ export class LocalServer {
       energy: Math.max(0, Number(cfg.energy) || 0),
       speedBoost: cfg.speedBoost || null,
       damageReduction: cfg.damageReduction || null,
+      damageBoost: cfg.damageBoost || null,
       areaSlow: cfg.areaSlow || null,
       slowedEnemies
     });
@@ -2499,7 +2501,7 @@ export class LocalServer {
     if (now - (this._lastAnimalAttackAt || 0) < cooldown) return;
     if (Math.hypot(animal.x - player.x, animal.y - player.y) > profile.range + 40) return;
     this._lastAnimalAttackAt = now;
-    const damage = profile.damage;
+    const damage = applyDamageBoost(profile.damage, player, now);
     if (heldDef && heldDef.weapon && usable) {
       this._wearTool(player.heldItemId, 1);
       this._fire('inventoryState', this._snapshot());
@@ -3354,8 +3356,8 @@ export class LocalServer {
     const heldDef = player.heldItemId ? getObjectDef(player.heldItemId) : null;
     const usable = heldDef ? this._toolUsable(player.heldItemId) : false;
     const profile = meleeAttackProfile(attack, usable ? heldDef : null, energyCfg);
-    const damage = profile.damage;
     const now = Date.now();
+    const damage = applyDamageBoost(profile.damage, player, now);
     if (now - (this._lastAttackAt || 0) < profile.cooldownMs) return;
     const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
     if (distance > profile.range) return;

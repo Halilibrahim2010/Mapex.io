@@ -482,6 +482,27 @@
         }
       },
       {
+        "id": "flame_oil",
+        "inputs": [
+          {
+            "itemId": "ember_shard",
+            "count": 1
+          },
+          {
+            "itemId": "berry",
+            "count": 1
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "flame_oil",
+          "count": 1
+        }
+      },
+      {
         "id": "stone_wall",
         "inputs": [
           {
@@ -1173,7 +1194,8 @@
           "Canavarlar saat dilimlerine göre uyanır: Şafak Sürüsü 05:30-09:00, Kor Topçusu 12:00-15:30, Kırağı Dokuyucusu 15:30-18:30, Çöl Serabı 10:00-16:00, Gece Avcısı 18:30-04:00.",
           "Her türün felsefesi farklıdır: sürü birlikte güçlenir, Kor Topçusu uzaktan yelpaze atar, Kırağı Dokuyucusu yaklaşınca ışınlanır, Çöl Serabı yanına sıçrar, Gece Avcısı arkadan vurur.",
           "N: canavar günlüğü — türlerin saat pencereleri, felsefeleri ve ganimetleri.",
-          "Orta fare tuşu: haritada işaretçi bırak; arkadaşların hem dünyada hem mini haritada görür."
+          "Orta fare tuşu: haritada işaretçi bırak; arkadaşların hem dünyada hem mini haritada görür.",
+          "Alev Yağı iç (G): 20 saniye boyunca yakın dövüş hasarın %35 artar; Kor Parçası + çilek + çubukla üretilir."
         ]
       },
       {

@@ -636,6 +636,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
     let damage = profile.damage;
     const energyCost = profile.energyCost;
     const now = Date.now();
+    damage = Rules.applyDamageBoost(damage, attacker, now);
     if (now - (Number(attacker.lastAttackAt) || 0) < cooldown) return false;
     const dist = Math.hypot(target.x - attacker.x, target.y - attacker.y);
     if (dist > range) return false;
@@ -1868,6 +1869,9 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
         player.armorUntil = now + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
       }
+      // Alev Yağı gibi hasar artırıcılar sunucu oyuncusunda tutulur; yakın
+      // dövüş hasarı bu çarpanla hesaplanır.
+      if (cfg.damageBoost) Rules.applyDamageBoostEffect(cfg.damageBoost, now, player);
       // Kırağı Bombası: çevredeki düşmanları yavaşlatır (sunucu yetkili).
       let slowedEnemies = 0;
       if (cfg.areaSlow && world && world.enemySystem
@@ -1885,6 +1889,7 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
         energy: energyGain,
         speedBoost: cfg.speedBoost || null,
         damageReduction: cfg.damageReduction || null,
+        damageBoost: cfg.damageBoost || null,
         areaSlow: cfg.areaSlow || null,
         slowedEnemies
       });

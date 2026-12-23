@@ -1543,6 +1543,37 @@
       },
       "stackLabel": "Rüzgar İksiri"
     },
+    "flame_oil": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "pickup",
+      "kind": "resource",
+      "name": "Alev Yağı",
+      "consume": {
+        "cooldownMs": 1200,
+        "damageBoost": {
+          "multiplier": 1.35,
+          "durationMs": 20000
+        }
+      },
+      "pickup": {
+        "amount": 1,
+        "range": 60
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 72,
+        "scale": 1.5,
+        "textures": [
+          "assets/Objects/Drops/FlameOil.png"
+        ]
+      },
+      "stackLabel": "Alev Yağı"
+    },
     "chest": {
       "footprint": {
         "h": 1,

@@ -63,6 +63,8 @@ export const {
   craftingStationNearby,
   applySlowEffect,
   applyKnockback,
+  applyDamageBoostEffect,
+  applyDamageBoost,
   achievementProgress,
   ruinAt,
   resolveVariant,

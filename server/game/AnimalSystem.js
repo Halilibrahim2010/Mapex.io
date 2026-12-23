@@ -670,7 +670,7 @@ class AnimalSystem {
     const readyAt = this.attackCooldown.get(socketId) || 0;
     if (now < readyAt) return null;
     this.attackCooldown.set(socketId, now + cooldown);
-    return this.applyDamage(animal, profile.damage, socketId, now);
+    return this.applyDamage(animal, Rules.applyDamageBoost(profile.damage, player, now), socketId, now);
   }
 
   applyDamage(animal, damage, socketId, now) {

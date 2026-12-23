@@ -40,6 +40,9 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.sprinting = false;
     this.speedBoostUntil = 0;
     this.speedBoostMultiplier = 1;
+    // Alev Yağı gibi geçici hasar artırıcılar (duvar saati ile karşılaştırılır).
+    this.damageBoostUntil = 0;
+    this.damageBoostMultiplier = 1;
     // Buz mermisi gibi yavaşlatıcı etkiler (sunucudan playerHealthUpdate.slow ile gelir).
     this.slowUntil = 0;
     this.slowMultiplier = 1;
@@ -389,6 +392,19 @@ export class Player extends Phaser.Physics.Arcade.Sprite {
     this.speedBoostMultiplier = active
       ? Math.max(this.speedBoostMultiplier, mult)
       : mult;
+  }
+
+  // Geçici hasar artışı (ör. Alev Yağı): daha güçlü etki korunur, süre uzatılır.
+  applyDamageBoost(multiplier, durationMs) {
+    const mult = Math.max(1, Number(multiplier) || 1);
+    const ms = Math.max(0, Number(durationMs) || 0);
+    if (mult <= 1 || ms <= 0) return;
+    const now = Date.now();
+    const active = now < this.damageBoostUntil;
+    this.damageBoostMultiplier = active
+      ? Math.max(Number(this.damageBoostMultiplier) || 1, mult)
+      : mult;
+    this.damageBoostUntil = Math.max(active ? Number(this.damageBoostUntil) : now, now) + ms;
   }
 
   // Buz mermisi yavaşlatması: daha güçlü etki korunur, süre uzatılır.

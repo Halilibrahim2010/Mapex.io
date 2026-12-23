@@ -193,6 +193,15 @@
       "trigger": "craft_item",
       "itemId": "ember_totem",
       "count": 1
+    },
+    {
+      "id": "firestarter",
+      "name": "Ateşleyici",
+      "desc": "Kor Parçası’nı Alev Yağı’na dönüştürdün. Artık vuruşların da senin gibi sıcak.",
+      "gold": 45,
+      "trigger": "craft_item",
+      "itemId": "flame_oil",
+      "count": 1
     }
   ],
   "progression": {
@@ -446,6 +455,12 @@
         "itemId": "ember_totem",
         "count": 1,
         "price": 185
+      },
+      {
+        "id": "flame_oil",
+        "itemId": "flame_oil",
+        "count": 1,
+        "price": 150
       }
     ],
     "sell": [
@@ -644,6 +659,10 @@
       {
         "itemId": "ember_totem",
         "price": 60
+      },
+      {
+        "itemId": "flame_oil",
+        "price": 48
       }
     ]
   }

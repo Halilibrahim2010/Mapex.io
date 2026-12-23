@@ -942,6 +942,37 @@
     return { multiplier: nextMult, durationMs: nextUntil - t };
   }
 
+  // Alev Yağı gibi geçici hasar artırıcılar: hedefe (sunucu oyuncusu /
+  // Player) kalan süre ve çarpanı yazar. Daha güçlü etki korunur, süre
+  // uzatılır. Geçersiz tanımda null döner.
+  function applyDamageBoostEffect(boost, now, target) {
+    const mult = Number(boost && boost.multiplier);
+    const durationMs = Number(boost && boost.durationMs);
+    if (!(mult > 1) || !(durationMs > 0)) return null;
+    const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const active = Boolean(target && Number(target.damageBoostUntil) > t);
+    const existing = active ? Number(target.damageBoostMultiplier) : 1;
+    const nextMult = active && existing > 1 ? Math.max(existing, mult) : mult;
+    const nextUntil = Math.max(active ? Number(target.damageBoostUntil) : t, t + durationMs);
+    if (target) {
+      target.damageBoostUntil = nextUntil;
+      target.damageBoostMultiplier = nextMult;
+    }
+    return { multiplier: nextMult, durationMs: nextUntil - t };
+  }
+
+  // Etkin hasar çarpanını temel hasara uygular (yakın dövüş PvE/PvP/av).
+  function applyDamageBoost(baseDamage, target, now) {
+    const base = Math.max(0, Number(baseDamage) || 0);
+    const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const until = Number(target && target.damageBoostUntil) || 0;
+    const mult = Number(target && target.damageBoostMultiplier);
+    if (until > t && Number.isFinite(mult) && mult > 1) {
+      return Math.max(1, Math.round(base * mult));
+    }
+    return base;
+  }
+
   // Başarım ilerlemesi: sunucu AchievementSystem ve çevrimdışı LocalServer
   // aynı sayaçlardan { id, current, target, done } üretir. Sayaç tutulmayan
   // (şansa bağlı balık, PvP, kanlı ay hayatta kalma) başarımlarda null döner.
@@ -1557,6 +1588,8 @@
     craftingStationNearby,
     applySlowEffect,
     applyKnockback,
+    applyDamageBoostEffect,
+    applyDamageBoost,
     achievementProgress,
     ruinAt,
     resolveVariant,

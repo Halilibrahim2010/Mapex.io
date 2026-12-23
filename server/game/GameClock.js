@@ -105,6 +105,8 @@ const PLAYER_DEFAULTS = {
   invincible: false,
   energy: MAX_ENERGY,
   maxEnergy: MAX_ENERGY,
+  damageBoostUntil: 0,
+  damageBoostMultiplier: 1,
   lastEnergyUseAt: 0,
   lastAttackAt: 0,
   viewport: {

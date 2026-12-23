@@ -71,7 +71,8 @@ const UNIT_TESTS = [
   'security-rules.test.mjs',
   'bestiary.test.mjs',
   'map-ping.test.mjs',
-  'ember-totem.test.mjs'
+  'ember-totem.test.mjs',
+  'flame-oil.test.mjs'
 ];
 
 const E2E_TESTS = [

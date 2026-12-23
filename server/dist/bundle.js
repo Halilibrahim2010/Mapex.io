@@ -39702,6 +39702,31 @@ var require_worldRules = __commonJS({
         }
         return { multiplier: nextMult, durationMs: nextUntil - t };
       }
+      function applyDamageBoostEffect(boost, now, target) {
+        const mult = Number(boost && boost.multiplier);
+        const durationMs = Number(boost && boost.durationMs);
+        if (!(mult > 1) || !(durationMs > 0)) return null;
+        const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+        const active = Boolean(target && Number(target.damageBoostUntil) > t);
+        const existing = active ? Number(target.damageBoostMultiplier) : 1;
+        const nextMult = active && existing > 1 ? Math.max(existing, mult) : mult;
+        const nextUntil = Math.max(active ? Number(target.damageBoostUntil) : t, t + durationMs);
+        if (target) {
+          target.damageBoostUntil = nextUntil;
+          target.damageBoostMultiplier = nextMult;
+        }
+        return { multiplier: nextMult, durationMs: nextUntil - t };
+      }
+      function applyDamageBoost(baseDamage, target, now) {
+        const base = Math.max(0, Number(baseDamage) || 0);
+        const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+        const until = Number(target && target.damageBoostUntil) || 0;
+        const mult = Number(target && target.damageBoostMultiplier);
+        if (until > t && Number.isFinite(mult) && mult > 1) {
+          return Math.max(1, Math.round(base * mult));
+        }
+        return base;
+      }
       function achievementProgress(def, state, context) {
         if (!def || !state) return null;
         const s = state;
@@ -40275,6 +40300,8 @@ var require_worldRules = __commonJS({
         craftingStationNearby,
         applySlowEffect,
         applyKnockback,
+        applyDamageBoostEffect,
+        applyDamageBoost,
         achievementProgress,
         ruinAt,
         resolveVariant,
@@ -42941,9 +42968,9 @@ var require_EnemySystem = __commonJS({
         const profile = Rules.meleeAttackProfile(attack, usableWeapon, energyCfg);
         const range = profile.range;
         const cooldown = profile.cooldownMs;
-        const damage = profile.damage;
         const energyCost = profile.energyCost;
         const now = Date.now();
+        const damage = Rules.applyDamageBoost(profile.damage, player, now);
         if (now - (player.lastAttackAt || 0) < cooldown) return false;
         const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
         if (dist > range) return false;
@@ -43822,7 +43849,7 @@ var require_AnimalSystem = __commonJS({
         const readyAt = this.attackCooldown.get(socketId) || 0;
         if (now < readyAt) return null;
         this.attackCooldown.set(socketId, now + cooldown);
-        return this.applyDamage(animal, profile.damage, socketId, now);
+        return this.applyDamage(animal, Rules.applyDamageBoost(profile.damage, player, now), socketId, now);
       }
       applyDamage(animal, damage, socketId, now) {
         const def = GameData2.animalDef(animal.name) || {};
@@ -44156,6 +44183,8 @@ var require_GameClock = __commonJS({
       invincible: false,
       energy: MAX_ENERGY,
       maxEnergy: MAX_ENERGY,
+      damageBoostUntil: 0,
+      damageBoostMultiplier: 1,
       lastEnergyUseAt: 0,
       lastAttackAt: 0,
       viewport: {
@@ -47422,6 +47451,7 @@ var require_SocketHandlers = __commonJS({
         let damage = profile.damage;
         const energyCost = profile.energyCost;
         const now = Date.now();
+        damage = Rules.applyDamageBoost(damage, attacker, now);
         if (now - (Number(attacker.lastAttackAt) || 0) < cooldown) return false;
         const dist = Math.hypot(target.x - attacker.x, target.y - attacker.y);
         if (dist > range) return false;
@@ -48499,6 +48529,7 @@ var require_SocketHandlers = __commonJS({
             player.armorMultiplier = Math.max(0.1, Math.min(1, Number.isFinite(mult) ? mult : 1));
             player.armorUntil = now + Math.max(0, Number(cfg.damageReduction.durationMs) || 0);
           }
+          if (cfg.damageBoost) Rules.applyDamageBoostEffect(cfg.damageBoost, now, player);
           let slowedEnemies = 0;
           if (cfg.areaSlow && world2 && world2.enemySystem && typeof world2.enemySystem.applyAreaSlow === "function") {
             slowedEnemies = world2.enemySystem.applyAreaSlow(player.x, player.y, cfg.areaSlow, now);
@@ -48514,6 +48545,7 @@ var require_SocketHandlers = __commonJS({
             energy: energyGain,
             speedBoost: cfg.speedBoost || null,
             damageReduction: cfg.damageReduction || null,
+            damageBoost: cfg.damageBoost || null,
             areaSlow: cfg.areaSlow || null,
             slowedEnemies
           });

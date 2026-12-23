@@ -68,7 +68,8 @@ yeterlidir.
 - **Yiyecek, ganimet ve iksirler** — Çilek çalılarından çilek topla, çilek
   yahnisi pişir; kamp ateşi yanında Balık Çorbası ve Kamp Ziyafeti gibi
   istasyon tarifleri yap. Canavarlardan düşen özlerle Rüzgar İksiri, Taş Deri
-  İksiri ve Kahraman İksiri üret. Kum Hayaleti'nden düşen Çöl Camı ile Çöl
+  İksiri, Kahraman İksiri ve Kor Parçası'ndan 20 saniye boyunca yakın dövüş
+  hasarını %35 artıran Alev Yağı üret. Kum Hayaleti'nden düşen Çöl Camı ile Çöl
   Şerbeti hazırla; dünyada rastgele çıkan kırılabilir sandıkları parçalayarak
   nadir ganimet bul.
 - **Balık tutma** — Olta üret, göl kenarında `G` ile oltayı at; balıkları
