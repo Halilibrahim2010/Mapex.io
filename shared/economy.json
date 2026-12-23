@@ -211,6 +211,15 @@
       "trigger": "kill_animal_type",
       "animal": "Wolf",
       "count": 5
+    },
+    {
+      "id": "wolf_smith",
+      "name": "Kurt Dişi Ustası",
+      "desc": "Kurt Dişi Mızrağı’nı dövdün. Artık gecenin dişleri senin elinde.",
+      "gold": 85,
+      "trigger": "craft_item",
+      "itemId": "wolf_spear",
+      "count": 1
     }
   ],
   "progression": {
@@ -470,6 +479,12 @@
         "itemId": "flame_oil",
         "count": 1,
         "price": 150
+      },
+      {
+        "id": "wolf_spear",
+        "itemId": "wolf_spear",
+        "count": 1,
+        "price": 280
       }
     ],
     "sell": [
@@ -676,6 +691,10 @@
       {
         "itemId": "wolf_fang",
         "price": 24
+      },
+      {
+        "itemId": "wolf_spear",
+        "price": 98
       }
     ]
   }

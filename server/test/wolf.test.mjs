@@ -44,9 +44,14 @@ const { loadCraftingData } = await import(new URL('../../src/core/Crafting.js', 
 loadCraftingData(sharedFiles['gameplay.json'].crafting);
 const { LocalServer } = await import(new URL('../../src/network/LocalServer.js', import.meta.url).href);
 const GameData = require('../game/GameData.js');
+const CraftingData = require('../game/CraftingData.js');
+const Rules = require('../../shared/worldRules.js');
 const { AnimalSystem } = require('../game/AnimalSystem.js');
 const { WorldCollision } = require('../game/WorldCollision.js');
 const { AchievementSystem } = require('../game/AchievementSystem.js');
+const { EnemySystem } = require('../game/EnemySystem.js');
+const { InventoryStore } = require('../game/InventoryStore.js');
+const { GameWorld } = require('../game/GameWorld.js');
 
 // --- 1. Tanım, görseller ve ganimet -----------------------------------------
 {
@@ -181,6 +186,106 @@ function makeScene() {
   for (let i = 0; i < 4; i++) local._recordAnimalKill({ name: 'Wolf', x: 10, y: 20 });
   check('çevrimdışı 5. kurtta Gece Avcısı açılır', local.achievements.has('wolf_hunter'),
     [...local.achievements]);
+}
+
+// --- 5. Kurt Dişi Mızrağı: tanım, tarif, onarım, savaş ve çevrimdışı -------
+{
+  const def = GameData.def('wolf_spear');
+  check('Kurt Dişi Mızrağı tanımlı ve görseli diskte',
+    Boolean(def && def.name === 'Kurt Dişi Mızrağı'
+      && def.sprite && fs.existsSync(path.join(root, def.sprite.textures[0]))), def);
+  check('Kurt Dişi Mızrağı taş mızraktan güçlü, uzun ve dayanıklıdır',
+    Boolean(def && def.weapon
+      && def.weapon.damageBonus === 22 && def.weapon.rangeBonus === 48
+      && def.weapon.cooldownMs === 470 && def.weapon.energyCost === 11
+      && def.durability && def.durability.max === 160
+      && def.durability.repairItem === 'wolf_fang'), def && def.weapon);
+
+  const recipe = CraftingData.getRecipe('wolf_spear');
+  check('Kurt Dişi Mızrağı tarifi Taş Mızrak + 2 Kurt Dişi + çubuk ister',
+    Boolean(recipe && recipe.output.itemId === 'wolf_spear'
+      && recipe.inputs.some((i) => i.itemId === 'stone_spear' && i.count === 1)
+      && recipe.inputs.some((i) => i.itemId === 'wolf_fang' && i.count === 2)
+      && recipe.inputs.some((i) => i.itemId === 'stick' && i.count === 1)), recipe);
+  const repair = CraftingData.getRecipe('repair_wolf_spear');
+  check('Kurt Dişi Mızrağı Kurt Dişi ile +48 onarılır',
+    Boolean(repair && repair.repair && repair.repairAmount === 48
+      && repair.inputs.some((i) => i.itemId === 'wolf_fang' && i.count === 1)), repair);
+
+  const profile = Rules.meleeAttackProfile(
+    { damage: 25, range: 95, cooldownMs: 420, punchCost: 10 },
+    def, {}
+  );
+  check('vuruş profili 47 hasar, 143 menzil ve 11 enerji üretir',
+    profile.damage === 47 && profile.range === 143
+      && profile.cooldownMs === 470 && profile.energyCost === 11, profile);
+
+  const achDef = (GameData.achievementsDefs().achievements || [])
+    .find((ach) => ach.id === 'wolf_smith');
+  check('Kurt Dişi Ustası başarımı mızrak üretimine bağlı',
+    Boolean(achDef && achDef.trigger === 'craft_item' && achDef.itemId === 'wolf_spear'
+      && achDef.gold > 0), achDef);
+  check('Kurt Dişi Mızrağı dükkanda alınır/satılır',
+    (GameData.shopDefs() || []).some((e) => e.itemId === 'wolf_spear' && e.price > 0)
+      && (GameData.shopSellDefs() || []).some((e) => e.itemId === 'wolf_spear' && e.price > 0));
+  const help = sharedFiles['gameplay.json'].help.sections.flatMap((s) => s.lines).join('\n');
+  check('yardım metni Kurt Dişi Mızrağı tarifini anlatır',
+    help.includes('Kurt Dişi Mızrağı') && help.includes('Taş Mızrak'));
+
+  // Sunucu: 140px uzaklıktaki düşmana 47 hasar.
+  const enemySystem = new EnemySystem();
+  const enemy = { id: 'e1', name: 'Mor Canavar', x: 140, y: 0, health: 500, maxHealth: 500, fitness: 0 };
+  enemySystem.enemies.set('e1', enemy);
+  const serverPlayer = {
+    id: 'p1', x: 0, y: 0, health: 100, maxHealth: 100, energy: 100, maxEnergy: 100,
+    heldItem: 'wolf_spear', heldBroken: false, lastAttackAt: 0, lastEnergyUseAt: 0
+  };
+  const hit = enemySystem.handlePlayerAttack(
+    { emit() {} }, { get: (id) => (id === 'p1' ? serverPlayer : null) },
+    'p1', { enemyId: 'e1' });
+  check('sunucuda Kurt Dişi Mızrağı 140px hedefe 47 hasar verir',
+    hit === true && enemy.health === 453 && serverPlayer.energy === 89,
+    { health: enemy.health, energy: serverPlayer.energy });
+
+  // Çevrimdışı LocalServer: aynı menzil/hasar ve dayanıklılık düşüşü.
+  const local = new LocalServer(makeScene());
+  local.scene.player.heldItemId = 'wolf_spear';
+  local.inventory[0] = { itemId: 'wolf_spear', count: 1, durability: 160 };
+  local._lastAttackAt = 0;
+  local.localEnemies = [{ id: 'e1', name: 'Mor Canavar', x: 140, y: 0, health: 500, maxHealth: 500 }];
+  local._playerAttack({ enemyId: 'e1' });
+  check('çevrimdışı Kurt Dişi Mızrağı 140px hedefe 47 hasar verir',
+    local.localEnemies[0].health === 453 && local.inventory[0].durability === 159,
+    { health: local.localEnemies[0].health, durability: local.inventory[0].durability });
+
+  // Üretim + onarım envanterde dayanıklılıkla çalışır.
+  const store = new InventoryStore(new GameWorld());
+  store.stats.assign('s1', 'tracker-1');
+  const inv = store.of('tracker-1');
+  inv.slots[0] = { itemId: 'stone_spear', count: 1, durability: 130 };
+  inv.slots[1] = { itemId: 'wolf_fang', count: 2 };
+  inv.slots[2] = { itemId: 'stick', count: 1 };
+  const crafted = store.craft('s1', 'wolf_spear', [
+    { itemId: 'stone_spear', count: 1 },
+    { itemId: 'wolf_fang', count: 2 },
+    { itemId: 'stick', count: 1 },
+    null
+  ]);
+  const spear = crafted && crafted.slots.find((slot) => slot && slot.itemId === 'wolf_spear');
+  check('Kurt Dişi Mızrağı üretimi tam dayanıklılıkla gelir',
+    Boolean(crafted) && Boolean(spear) && spear.durability === 160, spear);
+  if (spear) spear.durability = 60;
+  const empty = inv.slots.findIndex((slot) => !slot);
+  inv.slots[empty] = { itemId: 'wolf_fang', count: 1 };
+  const repaired = store.craft('s1', 'repair_wolf_spear', [
+    { itemId: 'wolf_spear', count: 1 },
+    { itemId: 'wolf_fang', count: 1 },
+    null,
+    null
+  ]);
+  const fixed = repaired && repaired.slots.find((slot) => slot && slot.itemId === 'wolf_spear');
+  check('Kurt Dişi Mızrağı Kurt Dişi ile 60 → 108 onarılır',
+    Boolean(fixed) && fixed.durability === 108, fixed);
 }
 
 console.log(failed === 0 ? '\nKurt testi geçti' : `\nKurt testi BAŞARISIZ (${failed})`);

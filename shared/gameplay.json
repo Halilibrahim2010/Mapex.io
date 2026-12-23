@@ -109,6 +109,27 @@
         }
       },
       {
+        "id": "wolf_spear",
+        "inputs": [
+          {
+            "itemId": "stone_spear",
+            "count": 1
+          },
+          {
+            "itemId": "wolf_fang",
+            "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wolf_spear",
+          "count": 1
+        }
+      },
+      {
         "id": "stone_maul",
         "inputs": [
           {
@@ -749,6 +770,25 @@
         "repairAmount": 32
       },
       {
+        "id": "repair_wolf_spear",
+        "inputs": [
+          {
+            "itemId": "wolf_spear",
+            "count": 1
+          },
+          {
+            "itemId": "wolf_fang",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "wolf_spear",
+          "count": 1
+        },
+        "repair": true,
+        "repairAmount": 48
+      },
+      {
         "id": "repair_stone_maul",
         "inputs": [
           {
@@ -1201,7 +1241,8 @@
           "N: canavar günlüğü — türlerin saat pencereleri, felsefeleri ve ganimetleri.",
           "Orta fare tuşu: haritada işaretçi bırak; arkadaşların hem dünyada hem mini haritada görür.",
           "Alev Yağı iç (G): 20 saniye boyunca yakın dövüş hasarın %35 artar; Kor Parçası + çilek + çubukla üretilir.",
-          "Kurtlar gece (19:30-04:30) orman ve ovalarda dolaşır; sürü halinde saldırır, Kurt Dişi düşürür."
+          "Kurtlar gece (19:30-04:30) orman ve ovalarda dolaşır; sürü halinde saldırır, Kurt Dişi düşürür.",
+          "Kurt Dişi Mızrağı: Taş Mızrak + 2 Kurt Dişi + çubukla üretilir; uzun menzil, güçlü hasar ve yüksek dayanıklılık."
         ]
       },
       {
