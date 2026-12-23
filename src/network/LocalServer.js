@@ -1290,6 +1290,33 @@ export class LocalServer {
     }
   }
 
+  // Çevrimdışı oyuncu hasarı: canı düşürür ve sunucu yolundaki
+  // NetworkManager geri bildirimiyle aynı hasar sayısı + darbe sesini
+  // (260 ms kısıtlı) tetikler. Ölümcül vuruşta sayı/ses yoktur; ölüm ekranı
+  // onLocalHealthChanged üzerinden açılır.
+  _damageLocalPlayer(amount, cause = null) {
+    const player = this.scene && this.scene.player;
+    if (!player) return null;
+    const loss = Math.max(0, Number(amount) || 0);
+    const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
+    const previous = Number(player.health) || 0;
+    const next = Math.max(0, previous - loss);
+    if (player.setHealth) player.setHealth(next, max, cause);
+    else player.health = next;
+    const lost = previous - next;
+    if (lost > 0 && next > 0) {
+      if (this.scene.spawnDamageText) {
+        this.scene.spawnDamageText(player.x, player.y - 44, lost, 'player');
+      }
+      const now = Date.now();
+      if (now - (this._lastHurtFeedbackAt || 0) > 260) {
+        this._lastHurtFeedbackAt = now;
+        if (this.scene.sfx && this.scene.sfx.hurt) this.scene.sfx.hurt();
+      }
+    }
+    return next;
+  }
+
   // Offline düşmanlar için basit takip/saldırı: bekçiler ve /spawn yaratıkları
   // oyuncunun çevresinde dolaşır, yaklaşınca saldırır.
   _updateLocalEnemies(deltaMs) {
@@ -1421,10 +1448,8 @@ export class LocalServer {
           if (this._shootLocalEnemyProjectile(enemy, def, player)) changed = true;
         } else {
           const damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
-          if (damage > 0 && player.setHealth) {
-            const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
-            const next = Math.max(0, (Number(player.health) || max) - damage);
-            player.setHealth(next, max, { kind: 'enemy', name: enemy.name || null });
+          if (damage > 0) {
+            this._damageLocalPlayer(damage, { kind: 'enemy', name: enemy.name || null });
           }
         }
       }
@@ -1632,7 +1657,6 @@ export class LocalServer {
           const px = Number(player.x) || 0;
           const py = Number(player.y) || 0;
           if (Math.hypot(px - p.x, py - p.y) <= hitRadius) {
-            const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
             const current = Number(player.health);
             if (!(current > 0)) {
               this.localProjectiles.splice(i, 1);
@@ -1646,12 +1670,7 @@ export class LocalServer {
             if (p.slow && player.applySlow) {
               player.applySlow(p.slow.multiplier, p.slow.durationMs);
             }
-            const next = Math.max(0, current - damage);
-            if (player.setHealth) {
-              player.setHealth(next, max, { kind: 'enemy', name: p.enemyName || null });
-            } else {
-              player.health = next;
-            }
+            this._damageLocalPlayer(damage, { kind: 'enemy', name: p.enemyName || null });
             this.localProjectiles.splice(i, 1);
             continue;
           }
@@ -2027,10 +2046,8 @@ export class LocalServer {
           animal.lastAttackAt = now;
           animal.anim = 'attack';
           const damage = Math.max(0, Number(def.stats && def.stats.damage) || 0);
-          if (damage > 0 && player.setHealth && !this.dead) {
-            const max = Number(player.maxHealth) > 0 ? Number(player.maxHealth) : 100;
-            const next = Math.max(0, (Number(player.health) || max) - damage);
-            player.setHealth(next, max, { kind: 'animal', name: animal.name || null });
+          if (damage > 0 && !this.dead) {
+            this._damageLocalPlayer(damage, { kind: 'animal', name: animal.name || null });
           }
         }
       } else {

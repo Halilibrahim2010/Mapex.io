@@ -64,6 +64,7 @@ const UNIT_TESTS = [
   'local-enemy-anim.test.mjs',
   'local-enemy-leaving.test.mjs',
   'particle-biome.test.mjs',
+  'offline-hurt-feedback.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];
