@@ -1311,6 +1311,7 @@ export class LocalServer {
     }
     let changed = false;
     for (const enemy of this.localEnemies) {
+      let moved = false;
       for (const aura of auras) {
         if (Math.hypot(enemy.x - aura.x, enemy.y - aura.y) > aura.radius) continue;
         const active = Number(enemy.slowUntil) > nowMs;
@@ -1371,6 +1372,7 @@ export class LocalServer {
           enemy.y = nextY;
           enemy.facingLeft = mx < 0;
           enemy.anim = 'walk';
+          moved = true;
           changed = true;
         }
       };
@@ -1384,7 +1386,16 @@ export class LocalServer {
         && dist <= attackRange
         && (!ranged || dist >= minRange * 0.75);
       if (shouldAttack && Date.now() - (enemy.lastAttackAt || 0) >= (Number(attackCfg.cooldownMs) || 1200)) {
-        enemy.lastAttackAt = Date.now();
+        const attackNow = Date.now();
+        const duration = Number(attackCfg.animationDurationMs) || 400;
+        enemy.lastAttackAt = attackNow;
+        // Sunucudaki startEnemyAttack ile aynı animasyon alanları: istemci
+        // attackSeq değişiminde saldırı animasyonunu oynatır.
+        enemy.attackUntil = attackNow + duration;
+        enemy.attackSeq = (Number(enemy.attackSeq) || 0) + 1;
+        enemy.anim = attackCfg.animation || (ranged ? 'throw' : 'punch');
+        enemy.facingLeft = player.x < enemy.x;
+        changed = true;
         if (ranged) {
           if (this._shootLocalEnemyProjectile(enemy, def, player)) changed = true;
         } else {
@@ -1395,6 +1406,10 @@ export class LocalServer {
             player.setHealth(next, max, { kind: 'enemy', name: enemy.name || null });
           }
         }
+      }
+      if (!(Number(enemy.attackUntil) > Date.now()) && !moved && enemy.anim !== 'idle') {
+        enemy.anim = 'idle';
+        changed = true;
       }
     }
     const now = Date.now();
