@@ -743,7 +743,8 @@ export class LocalServer {
         }
       }
     }
-    const weatherType = (this._timeState().weather && this._timeState().weather.type) || 'clear';
+    const timeState = this._timeState();
+    const weatherType = (timeState.weather && timeState.weather.type) || 'clear';
     // Tüy Yem gibi yemler: nadir av şansını çarpar ve başarılı avda bir adet
     // harcanır (sunucudaki InventoryStore.fish ile aynı kural).
     const lureSlot = this.inventory.find((slot) => {
@@ -1259,6 +1260,13 @@ export class LocalServer {
     if (dt <= 0) return;
     const defs = getEnemyDefs() || {};
     const nowMs = Date.now();
+    // Hava durumu fark etme menzilini etkiler (sunucudaki weatherDetectionMult
+    // ile aynı kural): yağmurda/karda yaratıklar oyuncuyu daha zor fark eder.
+    const weatherType = (this._timeState().weather && this._timeState().weather.type) || 'clear';
+    const weatherEffects = (getWeatherDefs() || {}).effects || {};
+    const weatherEffect = weatherEffects[weatherType] || {};
+    const detectionMult = Number(weatherEffect.enemyDetectionMultiplier) > 0
+      ? Number(weatherEffect.enemyDetectionMultiplier) : 1;
     // Yerleştirilmiş aura nesneleri (ör. Kırağı Totemi) menzildeki düşmanı yavaşlatır.
     const auras = [];
     for (const entry of this.placed || []) {
@@ -1288,7 +1296,7 @@ export class LocalServer {
       const dx = player.x - enemy.x;
       const dy = player.y - enemy.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const detect = Number(ai.detectionRange) || 500;
+      const detect = (Number(ai.detectionRange) || 500) * detectionMult;
       // Harabe bekçisi yuva bağlama: harabeden tetherRadius'tan fazla
       // uzaklaşmak isterse yönü yuvaya döner; oyuncu da çemberin uzağındaysa
       // onu kovalamaz.

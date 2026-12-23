@@ -169,14 +169,21 @@ function makeScene(biome = 'desert') {
   check('çevrimdışı ormanda Kum Hayaleti doğmaz', forestWraiths.length === 0, forestWraiths.length);
 
   // Çölde doğal doğum gerçekleşir ve hepsi görüş alanı dışındadır.
+  // Rastgeleliği sabitle: test zamanlayıcı hızına bağlı kalmasın.
   const desert = new LocalServer(makeScene('desert'));
   let spawnedAny = false;
-  for (let i = 0; i < 400; i++) {
-    desert._updateLocalEnemySpawns(50);
-    if (desert.localEnemies.some((enemy) => enemy.name === 'Kum Hayaleti')) {
-      spawnedAny = true;
-      break;
+  const originalRandom = Math.random;
+  Math.random = () => 0.5;
+  try {
+    for (let i = 0; i < 400; i++) {
+      desert._updateLocalEnemySpawns(50);
+      if (desert.localEnemies.some((enemy) => enemy.name === 'Kum Hayaleti')) {
+        spawnedAny = true;
+        break;
+      }
     }
+  } finally {
+    Math.random = originalRandom;
   }
   const wraiths = desert.localEnemies.filter((enemy) => enemy.name === 'Kum Hayaleti');
   check('çevrimdışı çölde Kum Hayaleti doğal olarak doğar',
