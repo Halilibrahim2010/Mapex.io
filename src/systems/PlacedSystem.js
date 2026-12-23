@@ -63,9 +63,12 @@ export class PlacedSystem {
     const aura = def.placeable && def.placeable.aura;
     if (aura && Number(aura.radius) > 0 && scene.add && typeof scene.add.circle === 'function') {
       try {
-        const ring = scene.add.circle(data.x, data.y, Number(aura.radius), 0x7fd8ff, 0.08)
+        const auraColor = Number.isFinite(Number(aura.color))
+          ? Number(aura.color)
+          : (aura.kind === 'slowEnemies' ? 0x7fd8ff : 0xff8a3c);
+        const ring = scene.add.circle(data.x, data.y, Number(aura.radius), auraColor, 0.08)
           .setDepth((def.sprite.depth || 40) - 2);
-        if (ring.setStrokeStyle) ring.setStrokeStyle(1.5, 0x9fe4ff, 0.35);
+        if (ring.setStrokeStyle) ring.setStrokeStyle(1.5, auraColor, 0.35);
         record.auraRing = ring;
         if (scene.tweens && typeof scene.tweens.add === 'function') {
           scene.tweens.add({

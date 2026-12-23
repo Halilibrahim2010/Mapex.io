@@ -26,9 +26,12 @@ yeterlidir.
   eğlenceli isimleriyle.
 - **Yaratıklar** — Kırmızı Beyin sürüleri, Mor Canavar, Ateş Canavarı,
   buz mermisiyle yavaşlatan Kırağı Cadısı ve yalnızca çöllerde beliren Kum
-  Hayaleti; kendi davranış stilleri, hasar ve ödülleriyle gündüz/gece
-  döngüsüne bağlı olarak ortaya çıkar. Harabeleri koruyan bekçiler ve kanlı ay
-  gecesi baskınları da cabası.
+  Hayaleti; her türün kendi **saat penceresi** ve **felsefesi** vardır.
+  Şafak Sürüsü kalabalıkta güçlenir, Gece Avcısı arkadan vurur ve geri
+  çekilir, Kor Topçusu yelpaze atışı yapar, Kırağı Dokuyucusu ışınlanır, Çöl
+  Serabı oyuncunun yanına sıçrar; Harabe Muhafızı yuvasından ayrılmaz. Kanlı
+  ay tüm doğal türleri uyandırır. `N` ile açılan **Canavar Günlüğü** türlerin
+  saatlerini, felsefelerini, ganimetlerini ve av sayılarını gösterir.
 - **Gündüz / gece döngüsü** — 1 oyun günü 15 gerçek dakikadır. Gece karanlık
   çöker; oyuncunun ışığı, gaz lambaları ve ateş böcekleri görünür olur.
 - **Savaş ve enerji** — Sol tıkla yumruk at, Shift ile koş; enerji tükenince
@@ -56,10 +59,12 @@ yeterlidir.
 - **Silahlar ve yapılar** — Tahta/taş kılıç, bıçak, mızrak, balta ve Taş
   Balyoz (hedefi engel/su önüne kadar geri iter) hasarı, menzili, hızı ya da
   kesme hızını değiştirir; Buz Hançeri vuruşta düşmanı yavaşlatır. Kamp ateşi,
-  çadır, meşale, sandık, fıçı, taş duvar, ahşap çit ve Kırağı Totemi (çevresini
-  yavaşlatan buz aurası) yerleştirilebilir (`F` ile koy, `E` ile aç/geri al);
-  totem mini haritada halkayla görünür. Kırağı Bombası (`G`) kalabalığı
-  yavaşlatır, Kırağı Totemi kalıcı alan yavaşlatması sağlar.
+  çadır, meşale, sandık, fıçı, taş duvar, ahşap çit, Kırağı Totemi (çevresini
+  yavaşlatan buz aurası) ve Kor Totemi (ateş canavarlarının kor parçalarından
+  yapılan, çevresindeki düşmanlara saniyede 10 hasar veren alev aurası)
+  yerleştirilebilir (`F` ile koy, `E` ile aç/geri al); totemler mini haritada
+  halkayla görünür. Kırağı Bombası (`G`) kalabalığı yavaşlatır, Kırağı Totemi
+  kalıcı alan yavaşlatması sağlar.
 - **Yiyecek, ganimet ve iksirler** — Çilek çalılarından çilek topla, çilek
   yahnisi pişir; kamp ateşi yanında Balık Çorbası ve Kamp Ziyafeti gibi
   istasyon tarifleri yap. Canavarlardan düşen özlerle Rüzgar İksiri, Taş Deri
@@ -84,11 +89,14 @@ yeterlidir.
   zayıflar; karda görüş daha da düşer. Haritanın küçük özeti `M` tuşuyla
   açılıp kapanan mini haritadan gelir; yerdeki eşyalar, yerleştirilen yapı
   türleri, çadır doğuş halkası, düşmanlar ve oyuncunun yönü işaretlenir.
-  Gece çöktüğünde ve gün ağardığında şerit bildirimi gelir.
-- **Başarımlar paneli ve yardım** — `K` tuşu ya da duraklatma menüsünden
-  başarımlar (kilitli hedeflerde ilerleme çubuğu/sayaç, sayfalama); duraklatma
-  menüsündeki "Nasıl Oynanır?" ile tüm kontroller. Dükkan, başarımlar ve
-  yardım panelleri fare tekerleğiyle sayfa sayfa gezilir.
+  Orta fare tuşuyla bırakılan işaretçi hem dünyada hem mini haritada
+  arkadaşlarınla paylaşılır. Gece çöktüğünde, gün ağardığında ve canavar
+  pencereleri açılıp kapanırken şerit bildirimi gelir.
+- **Başarımlar, canavar günlüğü ve yardım** — `K` tuşu ya da duraklatma
+  menüsünden başarımlar (kilitli hedeflerde ilerleme çubuğu/sayaç, sayfalama);
+  `N` ile canavar günlüğü; duraklatma menüsündeki "Nasıl Oynanır?" ile tüm
+  kontroller. Dükkan, başarımlar, canavar günlüğü ve yardım panelleri fare
+  tekerleğiyle sayfa sayfa gezilir.
 - **Tamamen prosedürel ses** — Kuşlar, cırcır böcekleri, su, gündüz/gece
   melodisi ve tüm efektler Web Audio ile anlık üretilir; ses dosyası yoktur.
 
@@ -103,9 +111,10 @@ yeterlidir.
 6. **F** ile seçili yiyecek/iksiri tüket ya da yerleştirilebilir eşyayı önüne koy;
    **E** ile aç/geri al, **G** ile de seçili yiyecek veya iksiri kullanabilirsin,
    **1-5** ile hotbar seç.
-7. **B** dükkanı, **K** başarımları, **M** mini haritayı, **Enter** ise sohbeti açar; `/help`
-   komutları listeler (`/who`, `/where`, `/top`, `/stats`, `/achievements`,
-   `/roll` dahil).
+7. **B** dükkanı, **K** başarımları, **N** canavar günlüğünü, **M** mini
+   haritayı, **Enter** ise sohbeti açar; orta fare tuşu haritada işaretçi
+   bırakır. `/help` komutları listeler (`/who`, `/where`, `/top`, `/stats`,
+   `/achievements`, `/roll` dahil).
 
 ### Kontroller
 
@@ -123,7 +132,9 @@ yeterlidir.
 | Q | Envanterden eşya bırak |
 | B | Dükkan paneli |
 | K | Başarımlar paneli |
+| N | Canavar günlüğü (saat pencereleri, felsefeler, ganimetler) |
 | M | Mini haritayı göster / gizle |
+| Orta fare | Haritada işaretçi bırak (dünya + mini harita) |
 | `"` (tırnak) | Zamanı hızlandır (yönetici) |
 | Enter | Sohbeti aç / mesaj gönder |
 | ESC | Menü |

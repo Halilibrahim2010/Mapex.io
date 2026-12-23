@@ -172,6 +172,27 @@
         }
       },
       {
+        "id": "ember_totem",
+        "inputs": [
+          {
+            "itemId": "ember_shard",
+            "count": 2
+          },
+          {
+            "itemId": "stone",
+            "count": 3
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "ember_totem",
+          "count": 1
+        }
+      },
+      {
         "id": "frost_bomb",
         "inputs": [
           {
@@ -1144,6 +1165,7 @@
           "Sol tık: ağaç/kütük kes veya yumruk at • 1-5: hotbar seç",
           "Yay seçiliyken sol tıkı basılı tutarak yayı ger, bırakınca imlece ok at (hasar mesafeye göre değişir).",
           "Mızrak daha uzaktan vurur; Taş Balyoz yavaştır ama ağırdır ve hedefi 72px geri iter.",
+          "Kor Totemi kur: çevresindeki düşmanlara saniyede 10 hasar verir; dar geçit ve harabe girişlerinde işe yarar.",
           "Kırağı Cadısı'nın buz mermisi seni yavaşlatır; Kırağı Parçası'yla Buz Hançeri üret (vuruşları düşmanı yavaşlatır).",
           "Kırağı Totemi kur: çevresindeki düşmanların hızını yavaşlatır; kanlı ay ve gece baskınlarında işe yarar.",
           "Kırağı Bombası kullan (G): çevredeki düşmanları birkaç saniye yavaşlatır; kalabalık baskınlarda can kurtarır.",

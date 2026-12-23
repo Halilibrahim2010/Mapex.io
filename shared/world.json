@@ -250,6 +250,55 @@
       },
       "stackLabel": "Kırağı Totemi"
     },
+    "ember_totem": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "none",
+      "kind": "decor",
+      "name": "Kor Totemi",
+      "light": {
+        "radius": 180,
+        "strength": 0.85
+      },
+      "placeable": {
+        "range": 90,
+        "aura": {
+          "kind": "damageEnemies",
+          "radius": 190,
+          "damagePerSecond": 10,
+          "tickMs": 500,
+          "color": 16747068
+        },
+        "collider": {
+          "w": 26,
+          "h": 18,
+          "offsetY": -6
+        }
+      },
+      "shadow": {
+        "alpha": 0.34,
+        "atlas": "assets/Objects/Shadow/{n}.png",
+        "height": 12,
+        "n": 2,
+        "offsetY": 0,
+        "width": 38
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 40,
+        "groundOffset": -4,
+        "originY": 0.86,
+        "scale": 3,
+        "textures": [
+          "assets/Objects/Decor/EmberTotem.png"
+        ]
+      },
+      "stackLabel": "Kor Totemi"
+    },
     "frost_bomb": {
       "consume": {
         "areaSlow": {

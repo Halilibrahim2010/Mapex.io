@@ -62,6 +62,7 @@ export class LocalServer {
     this.localEnemies = [];
     this.localEnemySeq = 0;
     this._localEnemySpawnAcc = new Map();
+    this._localAuraTicks = new Map();
     this._localBloodMoon = false;
     this.localProjectiles = [];
     this.localProjectileSeq = 0;
@@ -1403,20 +1404,67 @@ export class LocalServer {
     const weatherEffect = weatherEffects[weatherType] || {};
     const detectionMult = Number(weatherEffect.enemyDetectionMultiplier) > 0
       ? Number(weatherEffect.enemyDetectionMultiplier) : 1;
-    // Yerleştirilmiş aura nesneleri (ör. Kırağı Totemi) menzildeki düşmanı yavaşlatır.
+    // Yerleştirilmiş aura nesneleri: Kırağı Totemi yavaşlatır, Kor Totemi
+    // menzildeki düşmanlara periyodik hasar verir (sunucu EnemySystem paritesi).
     const auras = [];
+    const damageAuras = [];
+    const activeDamageKeys = new Set();
     for (const entry of this.placed || []) {
       if (!entry || !entry.itemId) continue;
       const placedDef = getObjectDef(entry.itemId);
       const aura = placedDef && placedDef.placeable && placedDef.placeable.aura;
-      if (!aura || aura.kind !== 'slowEnemies') continue;
+      if (!aura) continue;
       const radius = Math.max(16, Number(aura.radius) || 160);
-      const slowMul = Number(aura.slow && aura.slow.multiplier);
-      const slowMs = Number(aura.slow && aura.slow.durationMs);
-      if (!(slowMul > 0 && slowMul < 1) || !(slowMs > 0)) continue;
-      auras.push({ x: Number(entry.x) || 0, y: Number(entry.y) || 0, radius, slowMul, slowMs });
+      if (aura.kind === 'slowEnemies') {
+        const slowMul = Number(aura.slow && aura.slow.multiplier);
+        const slowMs = Number(aura.slow && aura.slow.durationMs);
+        if (!(slowMul > 0 && slowMul < 1) || !(slowMs > 0)) continue;
+        auras.push({ x: Number(entry.x) || 0, y: Number(entry.y) || 0, radius, slowMul, slowMs });
+      } else if (aura.kind === 'damageEnemies') {
+        const damagePerSecond = Number(aura.damagePerSecond);
+        if (!(damagePerSecond > 0)) continue;
+        const tickMs = Math.max(100, Math.min(5000, Math.floor(Number(aura.tickMs) || 500)));
+        const key = entry.id || `${Math.round(Number(entry.x) || 0)}:${Math.round(Number(entry.y) || 0)}:${entry.itemId}`;
+        activeDamageKeys.add(key);
+        damageAuras.push({
+          key,
+          x: Number(entry.x) || 0,
+          y: Number(entry.y) || 0,
+          radius,
+          tickMs,
+          damage: Math.max(1, damagePerSecond * tickMs / 1000)
+        });
+      }
+    }
+    for (const key of Array.from(this._localAuraTicks.keys())) {
+      if (!activeDamageKeys.has(key)) this._localAuraTicks.delete(key);
     }
     let changed = false;
+    let killedByAura = false;
+    if (damageAuras.length) {
+      for (const aura of damageAuras) {
+        const last = this._localAuraTicks.get(aura.key);
+        if (last === undefined) {
+          this._localAuraTicks.set(aura.key, nowMs);
+          continue;
+        }
+        if (nowMs - last < aura.tickMs) continue;
+        this._localAuraTicks.set(aura.key, nowMs);
+        for (let i = this.localEnemies.length - 1; i >= 0; i--) {
+          const enemy = this.localEnemies[i];
+          if (!enemy || (Number(enemy.health) || 0) <= 0) continue;
+          if (Math.hypot(enemy.x - aura.x, enemy.y - aura.y) > aura.radius) continue;
+          enemy.health = Math.max(0, (Number(enemy.health) || 0) - aura.damage);
+          changed = true;
+          if (enemy.health <= 0) {
+            this.localEnemies.splice(i, 1);
+            this._recordEnemyKill(enemy, 'ember_totem');
+            this._grantXp('killEnemy');
+            killedByAura = true;
+          }
+        }
+      }
+    }
     for (const enemy of this.localEnemies) {
       let moved = false;
       for (const aura of auras) {
@@ -1630,7 +1678,7 @@ export class LocalServer {
       }
     }
     const now = Date.now();
-    if (changed && now - this._lastLocalEnemyBroadcastAt > 150) {
+    if (changed && (killedByAura || now - this._lastLocalEnemyBroadcastAt > 150)) {
       this._lastLocalEnemyBroadcastAt = now;
       this._fire('enemiesUpdate', {
         t: now,
@@ -2543,7 +2591,7 @@ export class LocalServer {
     if (terrain && typeof terrain.isWaterAt === 'function' && terrain.isWaterAt(x, y)) return;
     const removed = this._remove(data.itemId, 1);
     if (removed < 1) return;
-    const placed = { id: `pl${++this.placedSeq}`, itemId: data.itemId, x, y, at: Date.now() };
+    const placed = { id: `pl${++this.placedSeq}`, itemId: data.itemId, x, y, at: Date.now(), ownerId: 'local' };
     this.placed.push(placed);
     this._fire('inventoryState', this._snapshot());
     this._fire('objectPlaced', placed);

@@ -500,7 +500,7 @@ class InventoryStore {
     const inv = this.of(trackerId);
     const result = GameData.removeFromInventory(inv, itemId, 1);
     if (result.removed < 1) return null;
-    const placed = this.gameWorld.addPlaced(itemId, x, y);
+    const placed = this.gameWorld.addPlaced(itemId, x, y, socketId);
     return { placed, snapshot: this.snapshot(trackerId) };
   }
 

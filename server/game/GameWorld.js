@@ -60,7 +60,8 @@ class GameWorld {
   }
 
   // Oyuncunun yere koyduğu nesneyi ekler (kalıcı dünyanın parçası).
-  addPlaced(itemId, x, y) {
+  // ownerId, zarar veren totem gibi auraların avı kime yazacağını belirler.
+  addPlaced(itemId, x, y, ownerId = null) {
     const placed = {
       id: `pl${++this.placedSeq}`,
       itemId,
@@ -68,6 +69,7 @@ class GameWorld {
       y: Number(y) || 0,
       at: Date.now()
     };
+    if (ownerId) placed.ownerId = String(ownerId);
     this.placed.push(placed);
     return placed;
   }
@@ -111,7 +113,7 @@ class GameWorld {
     const dt = this.lastUpdate ? now - this.lastUpdate : defaultTick;
     this.lastUpdate = now;
 
-    // Yerleştirilmiş aura nesneleri (ör. Kırağı Totemi) düşman hızını etkiler.
+    // Yerleştirilmiş aura nesneleri (ör. Kırağı/Kor Totemi) düşmanları etkiler.
     this.enemySystem.placed = this.placed;
     const enabled = !settings || settings.enableEnemies !== false;
     if (!enabled) {

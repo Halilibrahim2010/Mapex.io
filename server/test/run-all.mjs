@@ -70,7 +70,8 @@ const UNIT_TESTS = [
   'enemy-philosophy.test.mjs',
   'security-rules.test.mjs',
   'bestiary.test.mjs',
-  'map-ping.test.mjs'
+  'map-ping.test.mjs',
+  'ember-totem.test.mjs'
 ];
 
 const E2E_TESTS = [

@@ -41108,6 +41108,7 @@ var require_EnemySystem = __commonJS({
         this.animalSystem = null;
         this.onPlayerArrowHitPlayer = null;
         this.onAnimalArrowHit = null;
+        this._auraTicks = /* @__PURE__ */ new Map();
       }
       globalConfig() {
         return GameData2.enemiesGlobal() || {};
@@ -41684,7 +41685,7 @@ var require_EnemySystem = __commonJS({
           this.updateRuinGuardians(playersArr, now);
           this.updateSpawning(playersArr, dt, now);
           this.updatePackTargets(now);
-          this.applyPlacedAuras(now);
+          this.applyPlacedAuras(now, io2);
           this.updateEnemies(io2, playersArr, dt, now);
           this.updateProjectiles(io2, playersArr, dt, now);
           const beforeSep = /* @__PURE__ */ new Map();
@@ -41716,29 +41717,78 @@ var require_EnemySystem = __commonJS({
         }
         return count;
       }
-      // Yere konan aura nesneleri (world.json -> placeable.aura, ör. Kırağı
-      // Totemi): menzildeki düşmanlara yavaşlatma uygular. Süre her tick tazelenir;
-      // düşman menzilden çıkınca kısa sürede normale döner.
-      applyPlacedAuras(now) {
+      // Yere konan aura nesneleri (world.json -> placeable.aura):
+      //  - slowEnemies: Kırağı Totemi menzildeki düşmanı yavaşlatır; süre her
+      //    tick tazelenir, düşman menzilden çıkınca kısa sürede normale döner.
+      //  - damageEnemies: Kor Totemi belirli aralıklarla menzildeki düşmanlara
+      //    hasar verir; öldürülen av totemi kuran oyuncuya yazılır.
+      applyPlacedAuras(now, io2) {
         const placed = this.placed;
-        if (!Array.isArray(placed) || !placed.length) return;
-        const auras = [];
-        for (const entry of placed) {
-          if (!entry || !entry.itemId) continue;
-          const def = GameData2.def(entry.itemId);
-          const aura = def && def.placeable && def.placeable.aura;
-          if (!aura || aura.kind !== "slowEnemies") continue;
-          const radius = Math.max(16, Number(aura.radius) || 160);
-          auras.push({ x: Number(entry.x) || 0, y: Number(entry.y) || 0, radius, slow: aura.slow });
-        }
-        if (!auras.length) return;
-        for (const enemy of this.enemies.values()) {
-          for (const aura of auras) {
-            if (Math.hypot(enemy.x - aura.x, enemy.y - aura.y) <= aura.radius) {
-              Rules.applySlowEffect(aura.slow, now, enemy);
-              break;
+        const slowAuras = [];
+        const damageAuras = [];
+        const activeDamageKeys = /* @__PURE__ */ new Set();
+        if (Array.isArray(placed) && placed.length) {
+          for (const entry of placed) {
+            if (!entry || !entry.itemId) continue;
+            const def = GameData2.def(entry.itemId);
+            const aura = def && def.placeable && def.placeable.aura;
+            if (!aura) continue;
+            const radius = Math.max(16, Number(aura.radius) || 160);
+            if (aura.kind === "slowEnemies") {
+              slowAuras.push({ x: Number(entry.x) || 0, y: Number(entry.y) || 0, radius, slow: aura.slow });
+            } else if (aura.kind === "damageEnemies") {
+              const damagePerSecond = Number(aura.damagePerSecond);
+              if (!(damagePerSecond > 0)) continue;
+              const tickMs = Math.max(100, Math.min(5e3, Math.floor(Number(aura.tickMs) || 500)));
+              const key = entry.id || `${Math.round(Number(entry.x) || 0)}:${Math.round(Number(entry.y) || 0)}:${entry.itemId}`;
+              activeDamageKeys.add(key);
+              damageAuras.push({
+                key,
+                x: Number(entry.x) || 0,
+                y: Number(entry.y) || 0,
+                radius,
+                tickMs,
+                damage: Math.max(1, damagePerSecond * tickMs / 1e3),
+                ownerId: entry.ownerId || null
+              });
             }
           }
+        }
+        for (const key of Array.from(this._auraTicks.keys())) {
+          if (!activeDamageKeys.has(key)) this._auraTicks.delete(key);
+        }
+        if (slowAuras.length) {
+          for (const enemy of this.enemies.values()) {
+            for (const aura of slowAuras) {
+              if (Math.hypot(enemy.x - aura.x, enemy.y - aura.y) <= aura.radius) {
+                Rules.applySlowEffect(aura.slow, now, enemy);
+                break;
+              }
+            }
+          }
+        }
+        if (!damageAuras.length) return;
+        const t = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+        const kills = [];
+        for (const aura of damageAuras) {
+          const last = this._auraTicks.get(aura.key);
+          if (last === void 0) {
+            this._auraTicks.set(aura.key, t);
+            continue;
+          }
+          if (t - last < aura.tickMs) continue;
+          this._auraTicks.set(aura.key, t);
+          for (const enemy of this.enemies.values()) {
+            if (!enemy || Number(enemy.health) <= 0) continue;
+            if (Math.hypot(Number(enemy.x) - aura.x, Number(enemy.y) - aura.y) > aura.radius) continue;
+            enemy.health = Math.max(0, Number(enemy.health) - aura.damage);
+            enemy.fitness = (enemy.fitness || 0) + 0.01;
+            if (enemy.health <= 0) kills.push({ enemy, ownerId: aura.ownerId });
+          }
+        }
+        for (const { enemy, ownerId } of kills) {
+          if (!this.enemies.has(enemy.id) || Number(enemy.health) > 0) continue;
+          this.killEnemy(io2, enemy, ownerId, { weaponId: "ember_totem" });
         }
       }
       // Her tick'te oyuncuların son konumlarını saklar (en fazla ~1.2 sn).
@@ -43896,7 +43946,8 @@ var require_GameWorld = __commonJS({
         this.placedSeq = Math.max(0, Math.floor(Number(state.placedSeq) || 0), this.placed.length);
       }
       // Oyuncunun yere koyduğu nesneyi ekler (kalıcı dünyanın parçası).
-      addPlaced(itemId, x, y) {
+      // ownerId, zarar veren totem gibi auraların avı kime yazacağını belirler.
+      addPlaced(itemId, x, y, ownerId = null) {
         const placed = {
           id: `pl${++this.placedSeq}`,
           itemId,
@@ -43904,6 +43955,7 @@ var require_GameWorld = __commonJS({
           y: Number(y) || 0,
           at: Date.now()
         };
+        if (ownerId) placed.ownerId = String(ownerId);
         this.placed.push(placed);
         return placed;
       }
@@ -44847,7 +44899,7 @@ var require_InventoryStore = __commonJS({
         const inv = this.of(trackerId);
         const result = GameData2.removeFromInventory(inv, itemId, 1);
         if (result.removed < 1) return null;
-        const placed = this.gameWorld.addPlaced(itemId, x, y);
+        const placed = this.gameWorld.addPlaced(itemId, x, y, socketId);
         return { placed, snapshot: this.snapshot(trackerId) };
       }
       // Yere konan nesneyi geri al: dünyadan silinir, envantere döner.

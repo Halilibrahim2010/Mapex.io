@@ -184,6 +184,15 @@
       "name": "Çöl Serinliği",
       "gold": 55,
       "desc": "Kavurucu çölün ortasında kendine bir Çöl Şerbeti hazırladın. Serinlik gibisi yok."
+    },
+    {
+      "id": "ember_keeper",
+      "name": "Kor Bekçisi",
+      "desc": "Ateş Canavarı’nın kor parçalarıyla bir Kor Totemi yaktın. Karanlıkta senin ateşin var.",
+      "gold": 65,
+      "trigger": "craft_item",
+      "itemId": "ember_totem",
+      "count": 1
     }
   ],
   "progression": {
@@ -431,6 +440,12 @@
         "itemId": "sand_sherbet",
         "count": 1,
         "price": 95
+      },
+      {
+        "id": "ember_totem",
+        "itemId": "ember_totem",
+        "count": 1,
+        "price": 185
       }
     ],
     "sell": [
@@ -625,6 +640,10 @@
       {
         "itemId": "sand_glass",
         "price": 14
+      },
+      {
+        "itemId": "ember_totem",
+        "price": 60
       }
     ]
   }
