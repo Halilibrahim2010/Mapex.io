@@ -101,8 +101,10 @@ yeterlidir.
   pencereleri açılıp kapanırken şerit bildirimi gelir.
 - **Başarımlar, canavar günlüğü ve yardım** — `K` tuşu ya da duraklatma
   menüsünden başarımlar (kilitli hedeflerde ilerleme çubuğu/sayaç, sayfalama);
-  `N` ile canavar günlüğü; duraklatma menüsündeki "Nasıl Oynanır?" ile tüm
-  kontroller. Dükkan, başarımlar, canavar günlüğü ve yardım panelleri fare
+  `N` ile canavar günlüğü, panelde `Sekme` ile vahşi hayvanların biyom, saat
+  penceresi, ganimet ve av sayılarını gösteren **Av Rehberi**; duraklatma
+  menüsündeki "Nasıl Oynanır?" ile tüm kontroller. Dükkan, başarımlar,
+  canavar günlüğü ve yardım panelleri fare
   tekerleğiyle sayfa sayfa gezilir.
 - **Tamamen prosedürel ses** — Kuşlar, cırcır böcekleri, su, gündüz/gece
   melodisi ve tüm efektler Web Audio ile anlık üretilir; ses dosyası yoktur.
@@ -140,6 +142,7 @@ yeterlidir.
 | B | Dükkan paneli |
 | K | Başarımlar paneli |
 | N | Canavar günlüğü (saat pencereleri, felsefeler, ganimetler) |
+| Sekme (günlük açıkken) | Canavar Günlüğü ↔ Av Rehberi sekmesi |
 | M | Mini haritayı göster / gizle |
 | Orta fare | Haritada işaretçi bırak (dünya + mini harita) |
 | `"` (tırnak) | Zamanı hızlandır (yönetici) |

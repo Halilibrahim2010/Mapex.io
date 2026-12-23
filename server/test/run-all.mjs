@@ -74,7 +74,8 @@ const UNIT_TESTS = [
   'ember-totem.test.mjs',
   'flame-oil.test.mjs',
   'wolf.test.mjs',
-  'drop-eviction.test.mjs'
+  'drop-eviction.test.mjs',
+  'wildlife-codex.test.mjs'
 ];
 
 const E2E_TESTS = [

@@ -1958,6 +1958,7 @@ export class LocalServer {
         animalsChanged = true;
         this._fire('animalHit', {
           targetId: animal.id,
+          name: animal.name || null,
           kind: 'animal',
           damage,
           health: animal.health,
@@ -2531,6 +2532,7 @@ export class LocalServer {
     }
     this._fire('animalHit', {
       targetId: animal.id,
+      name: animal.name || null,
       kind: 'animal',
       damage,
       health: animal.health,

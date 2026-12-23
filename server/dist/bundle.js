@@ -43864,6 +43864,7 @@ var require_AnimalSystem = __commonJS({
         }
         const result = {
           targetId: animal.id,
+          name: animal.name || null,
           kind: "animal",
           damage: Math.round(damage),
           health: Math.round(animal.health),

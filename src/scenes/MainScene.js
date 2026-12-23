@@ -95,6 +95,7 @@ export class MainScene extends Phaser.Scene {
     this.achievementsOpen = false;
     this.bestiaryOpen = false;
     this.bestiaryKills = {};
+    this.wildlifeKills = {};
     this.mapPings = [];
     this.mapPingGraphics = null;
     this._enemyWindowState = new Map();
@@ -335,6 +336,11 @@ export class MainScene extends Phaser.Scene {
     }
     // Başarımlar paneli açıkken diğer oyun tuşları çalışmaz.
     if (this.achievementsOpen) return;
+    if (this.bestiaryOpen && event.key === 'Tab') {
+      if (typeof event.preventDefault === 'function') event.preventDefault();
+      this.bestiaryPanel.toggleMode();
+      return;
+    }
     if (this.bestiaryOpen && (event.key === 'n' || event.key === 'N')) {
       this.toggleBestiary();
       return;
@@ -1143,6 +1149,7 @@ export class MainScene extends Phaser.Scene {
     }
     if (this.achievementsPanel && this.achievementsPanel.isOpen) this.toggleAchievements();
     this.bestiaryPanel.setKills(this.bestiaryKills);
+    this.bestiaryPanel.setWildlifeKills(this.wildlifeKills);
     this.bestiaryPanel.show();
     this.bestiaryOpen = true;
   }
@@ -2161,6 +2168,12 @@ export class MainScene extends Phaser.Scene {
   // İlk av: tek seferlik pişirme/takas ipucu (localStorage ile kalıcı).
   onAnimalHit(payload) {
     if (!payload || !payload.killed) return;
+    if (payload.name) {
+      this.wildlifeKills[payload.name] = (Number(this.wildlifeKills[payload.name]) || 0) + 1;
+      if (this.bestiaryPanel && this.bestiaryPanel.isOpen) {
+        this.bestiaryPanel.setWildlifeKills(this.wildlifeKills);
+      }
+    }
     if (hasSeenHint('hunt', this.session, this.playerName)) return;
     markHintSeen('hunt', this.session, this.playerName);
     const hint = (getEventsDefs() || {}).firstHuntHint;
