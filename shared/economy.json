@@ -175,6 +175,15 @@
       "trigger": "craft_item",
       "itemId": "tent",
       "count": 1
+    },
+    {
+      "id": "sand_cooler",
+      "trigger": "craft_item",
+      "itemId": "sand_sherbet",
+      "count": 1,
+      "name": "Çöl Serinliği",
+      "gold": 55,
+      "desc": "Kavurucu çölün ortasında kendine bir Çöl Şerbeti hazırladın. Serinlik gibisi yok."
     }
   ],
   "progression": {
@@ -416,6 +425,12 @@
         "itemId": "arrow",
         "count": 5,
         "price": 40
+      },
+      {
+        "id": "sand_sherbet",
+        "itemId": "sand_sherbet",
+        "count": 1,
+        "price": 95
       }
     ],
     "sell": [
@@ -602,6 +617,14 @@
       {
         "itemId": "arrow",
         "price": 2
+      },
+      {
+        "itemId": "sand_sherbet",
+        "price": 36
+      },
+      {
+        "itemId": "sand_glass",
+        "price": 14
       }
     ]
   }

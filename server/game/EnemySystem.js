@@ -239,7 +239,8 @@ class EnemySystem {
   }
 
   // Oyuncunun görüş alanının dışında, kenarlardan birinin hemen ötesinde
-  // rastgele bir nokta seçer.
+  // rastgele bir nokta seçer. JSON'da spawn.biomes verilmişse nokta yalnızca
+  // o biyomlarda seçilir (ör. çöle özel Kum Hayaleti).
   pickSpawnPoint(player, config) {
     const g = this.globalConfig();
     const vp = this.viewportOf(player);
@@ -250,49 +251,72 @@ class EnemySystem {
     const maxDistance = Number(buffer.maxDistance) || 0;
     const halfW = vp.width / 2;
     const halfH = vp.height / 2;
+    const biomes = config && config.spawn && Array.isArray(config.spawn.biomes)
+      && config.spawn.biomes.length ? config.spawn.biomes : null;
+    const collision = this.worldCollision;
+    const canUseBiome = (x, y) => {
+      if (!biomes) return true;
+      if (!collision || typeof collision.biomeAt !== 'function') return true;
+      const worldSize = Number(collision.worldSize) || 512;
+      const biome = collision.biomeAt(Math.floor(x / worldSize), Math.floor(y / worldSize));
+      return biomes.includes(biome);
+    };
 
-    const side = Math.floor(Math.random() * 4);
-    const out = margin + Math.random() * extraRange;
-    let x;
-    let y;
-    if (side === 0) {
-      x = player.x + halfW + out;
-      y = player.y + randRange(-halfH, halfH);
-    } else if (side === 1) {
-      x = player.x - halfW - out;
-      y = player.y + randRange(-halfH, halfH);
-    } else if (side === 2) {
-      x = player.x + randRange(-halfW, halfW);
-      y = player.y + halfH + out;
-    } else {
-      x = player.x + randRange(-halfW, halfW);
-      y = player.y - halfH - out;
-    }
-
-    let dx = x - player.x;
-    let dy = y - player.y;
-    let dist = Math.hypot(dx, dy) || 1;
-    if (dist < minDistance) {
-      const scale = minDistance / dist;
-      x = player.x + dx * scale;
-      y = player.y + dy * scale;
-      dx = x - player.x;
-      dy = y - player.y;
-      dist = Math.hypot(dx, dy) || 1;
-    }
-    // Üst sınır yalnızca görüş alanının dışında kalıyorsa uygulanır; aksi
-    // halde büyük ekranlarda düşman viewport içine çekilebilirdi.
-    if (maxDistance > 0 && dist > maxDistance) {
-      const scale = maxDistance / dist;
-      const cappedX = player.x + dx * scale;
-      const cappedY = player.y + dy * scale;
-      if (!this.isInsideViewport(cappedX, cappedY, player, margin * 0.25)) {
-        x = cappedX;
-        y = cappedY;
+    const candidate = () => {
+      const side = Math.floor(Math.random() * 4);
+      const out = margin + Math.random() * extraRange;
+      let x;
+      let y;
+      if (side === 0) {
+        x = player.x + halfW + out;
+        y = player.y + randRange(-halfH, halfH);
+      } else if (side === 1) {
+        x = player.x - halfW - out;
+        y = player.y + randRange(-halfH, halfH);
+      } else if (side === 2) {
+        x = player.x + randRange(-halfW, halfW);
+        y = player.y + halfH + out;
+      } else {
+        x = player.x + randRange(-halfW, halfW);
+        y = player.y - halfH - out;
       }
+
+      let dx = x - player.x;
+      let dy = y - player.y;
+      let dist = Math.hypot(dx, dy) || 1;
+      if (dist < minDistance) {
+        const scale = minDistance / dist;
+        x = player.x + dx * scale;
+        y = player.y + dy * scale;
+        dx = x - player.x;
+        dy = y - player.y;
+        dist = Math.hypot(dx, dy) || 1;
+      }
+      // Üst sınır yalnızca görüş alanının dışında kalıyorsa uygulanır; aksi
+      // halde büyük ekranlarda düşman viewport içine çekilebilirdi.
+      if (maxDistance > 0 && dist > maxDistance) {
+        const scale = maxDistance / dist;
+        const cappedX = player.x + dx * scale;
+        const cappedY = player.y + dy * scale;
+        if (!this.isInsideViewport(cappedX, cappedY, player, margin * 0.25)) {
+          x = cappedX;
+          y = cappedY;
+        }
+      }
+      return { x, y };
+    };
+
+    const attempts = biomes ? 16 : 1;
+    let point = null;
+    for (let i = 0; i < attempts; i++) {
+      const next = candidate();
+      point = next;
+      if (canUseBiome(next.x, next.y)) break;
+      point = null;
     }
-    const edgeAngle = Math.atan2(y - player.y, x - player.x);
-    return { x, y, player, angle: edgeAngle, margin };
+    if (!point) return null;
+    const edgeAngle = Math.atan2(point.y - player.y, point.x - player.x);
+    return { x: point.x, y: point.y, player, angle: edgeAngle, margin };
   }
 
   pushOutsideViewport(x, y, player, margin) {
@@ -489,6 +513,7 @@ class EnemySystem {
       playersArr[Math.floor(Math.random() * playersArr.length)],
       config
     );
+    if (!base) return 0;
     const enemy = this.createEnemy(name, config, base.x, base.y, now);
     this.enemies.set(enemy.id, enemy);
     return 1;
@@ -546,6 +571,7 @@ class EnemySystem {
 
     const player = playersArr[Math.floor(Math.random() * playersArr.length)];
     const base = this.pickSpawnPoint(player, config);
+    if (!base) return 0;
     const spread = Number(group.spread) || 70;
     const groupId = `g${++this.groupSeq}`;
     const pack = {

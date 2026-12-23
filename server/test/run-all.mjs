@@ -53,6 +53,7 @@ const UNIT_TESTS = [
   'durability-ui.test.mjs',
   'achievement-progress.test.mjs',
   'consume-cooldown.test.mjs',
+  'sand-wraith.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];

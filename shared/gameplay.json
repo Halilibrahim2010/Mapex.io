@@ -193,6 +193,27 @@
         }
       },
       {
+        "id": "sand_sherbet",
+        "inputs": [
+          {
+            "itemId": "sand_glass",
+            "count": 1
+          },
+          {
+            "itemId": "berry",
+            "count": 1
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "sand_sherbet",
+          "count": 1
+        }
+      },
+      {
         "id": "hearty_stew",
         "inputs": [
           {
@@ -1075,7 +1096,8 @@
           "Mızrak daha uzaktan vurur; Taş Balyoz yavaştır ama tek vuruşta ağırdır.",
           "Kırağı Cadısı'nın buz mermisi seni yavaşlatır; Kırağı Parçası'yla Buz Hançeri üret (vuruşları düşmanı yavaşlatır).",
           "Kırağı Totemi kur: çevresindeki düşmanların hızını yavaşlatır; kanlı ay ve gece baskınlarında işe yarar.",
-          "Kırağı Bombası kullan (G): çevredeki düşmanları birkaç saniye yavaşlatır; kalabalık baskınlarda can kurtarır."
+          "Kırağı Bombası kullan (G): çevredeki düşmanları birkaç saniye yavaşlatır; kalabalık baskınlarda can kurtarır.",
+          "Kum Hayaleti yalnızca çölde belirir; Çöl Camı düşürür. Çöl Camı + çilek + çubukla Çöl Şerbeti üret (can, enerji ve kısa hız)."
         ]
       },
       {

@@ -2,7 +2,7 @@
 // taklit eder: envanter, düşen eşya ve dünya durumu bellekte tutulur.
 // Böylece oyun backend olmadan da tek kişilik oynanabilir.
 import {
-  getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs,
+  getObjectDef, getGameData, emptyStats, statsList, getEnemyDefs, getEnemiesGlobal,
   getAdminSettings, getCombatDefs, getAchievementsDefs, getProgressionDefs,
   getFishingDefs, getShopDefs, getShopSellDefs, getWeatherDefs,
   getWildlifeDefs, getWildlifeGlobal
@@ -10,7 +10,7 @@ import {
 import { getRecipe } from '../core/Crafting.js';
 import {
   pickRespawnPoint, PICKUP_RANGE, PICKUP_TARGET_RANGE, isPointBlocked,
-  dayInfoAt, WeatherTimeline, fishingRareMultiplier, ruinAt,
+  dayInfoAt, bloodMoonPressure, WeatherTimeline, fishingRareMultiplier, ruinAt,
   steerDirection, chooseFleeTarget, pickWanderTarget, findWaterEdge,
   chooseDetour, spawnAllowed, meleeAttackProfile,
   craftingStationNearby, achievementProgress,
@@ -59,6 +59,8 @@ export class LocalServer {
     this.debugState = { hitbox: false, grid: false, ray: false, ai: false };
     this.localEnemies = [];
     this.localEnemySeq = 0;
+    this._localEnemySpawnAcc = new Map();
+    this._localBloodMoon = false;
     this.localProjectiles = [];
     this.localProjectileSeq = 0;
     // Vahşi hayat (offline): sunucudaki AnimalSystem'in yerel karşılığı.
@@ -856,6 +858,7 @@ export class LocalServer {
     this._checkSurvivalDays();
     this._updateCampfireHeal(Number(deltaMs) || 0);
     this._updateRuinGuardians(Number(deltaMs) || 0);
+    this._updateLocalEnemySpawns(Number(deltaMs) || 0);
     this._updateLocalEnemies(Number(deltaMs) || 0);
     this._updateLocalProjectiles(Number(deltaMs) || 0);
     this._updateLocalAnimals(Number(deltaMs) || 0);
@@ -884,6 +887,253 @@ export class LocalServer {
           this._unlockByTrigger('explore_distance');
         }
       }
+    }
+  }
+
+  // --- Doğal düşman doğumu (offline) ---------------------------------------
+  // Sunucudaki EnemySystem.updateSpawning/triggerBloodMoonBurst ile aynı
+  // kurallar: zaman penceresi, kanlı ay hız/canlı çarpanı, sürü doğumu,
+  // viewport dışına doğma ve görülüp uzaklaşınca/ömrü dolunca despawn.
+  _enemyTimeToMinutes(value) {
+    if (typeof value !== 'string' || !value.includes(':')) return null;
+    const [h, m] = value.split(':').map((part) => Number(part));
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+    return h * 60 + m;
+  }
+
+  _enemyWindowActive(spawn, minutes, bloodMoon) {
+    if (!spawn || spawn.ruinGuardian) return false;
+    if (bloodMoon) return true;
+    const start = this._enemyTimeToMinutes(spawn.startTime);
+    const end = this._enemyTimeToMinutes(spawn.endTime);
+    if (start === null || end === null || start === end) return true;
+    if (start < end) return minutes >= start && minutes < end;
+    return minutes >= start || minutes < end;
+  }
+
+  _localPlayerViewport(player) {
+    const g = getEnemiesGlobal() || {};
+    const vp = (player && player.viewport) || {};
+    return {
+      width: Number(vp.width) > 0 ? Number(vp.width) : (Number(g.defaultViewportWidth) || 960),
+      height: Number(vp.height) > 0 ? Number(vp.height) : (Number(g.defaultViewportHeight) || 540)
+    };
+  }
+
+  _localEnemyInsideViewport(player, enemy) {
+    const vp = this._localPlayerViewport(player);
+    const dx = Math.abs((Number(enemy.x) || 0) - (Number(player.x) || 0));
+    const dy = Math.abs((Number(enemy.y) || 0) - (Number(player.y) || 0));
+    return dx <= vp.width / 2 && dy <= vp.height / 2;
+  }
+
+  _pickLocalEnemySpawnPoint(player, config) {
+    const g = getEnemiesGlobal() || {};
+    const vp = this._localPlayerViewport(player);
+    const buffer = g.spawnBuffer || {};
+    const margin = Number(buffer.margin) >= 0 ? Number(buffer.margin) : 80;
+    const extraRange = Number(buffer.extraRange) >= 0 ? Number(buffer.extraRange) : 140;
+    const minDistance = Number(buffer.minDistance) || 240;
+    const maxDistance = Number(buffer.maxDistance) || 0;
+    const halfW = vp.width / 2;
+    const halfH = vp.height / 2;
+    const terrain = this.scene && this.scene.terrain;
+    const biomes = config && config.spawn && Array.isArray(config.spawn.biomes)
+      ? config.spawn.biomes : null;
+    const rand = (min, max) => min + Math.random() * (max - min);
+
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const side = Math.floor(Math.random() * 4);
+      const out = margin + Math.random() * extraRange;
+      let x;
+      let y;
+      if (side === 0) {
+        x = player.x + halfW + out;
+        y = player.y + rand(-halfH, halfH);
+      } else if (side === 1) {
+        x = player.x - halfW - out;
+        y = player.y + rand(-halfH, halfH);
+      } else if (side === 2) {
+        x = player.x + rand(-halfW, halfW);
+        y = player.y + halfH + out;
+      } else {
+        x = player.x + rand(-halfW, halfW);
+        y = player.y - halfH - out;
+      }
+      let dx = x - player.x;
+      let dy = y - player.y;
+      let dist = Math.hypot(dx, dy) || 1;
+      if (dist < minDistance) {
+        const scale = minDistance / dist;
+        x = player.x + dx * scale;
+        y = player.y + dy * scale;
+        dx = x - player.x;
+        dy = y - player.y;
+        dist = Math.hypot(dx, dy) || 1;
+      }
+      if (maxDistance > 0 && dist > maxDistance) {
+        const scale = maxDistance / dist;
+        const cappedX = player.x + dx * scale;
+        const cappedY = player.y + dy * scale;
+        const inside = Math.abs(cappedX - player.x) <= halfW + margin * 0.25
+          && Math.abs(cappedY - player.y) <= halfH + margin * 0.25;
+        if (!inside) { x = cappedX; y = cappedY; }
+      }
+      if (terrain && typeof terrain.isWaterAt === 'function'
+        && terrain.isWaterAt(x, y)) continue;
+      if (biomes && biomes.length) {
+        const biome = this._biomeAtWorld(x, y);
+        if (!biomes.includes(biome)) continue;
+      }
+      return { x, y };
+    }
+    return null;
+  }
+
+  _spawnLocalEnemyForConfig(name, config, player, maxAlive) {
+    const group = (config.spawn && config.spawn.group) || {};
+    const alive = this.localEnemies.filter((enemy) => enemy && enemy.name === name).length;
+    let count = 1;
+    if (group.enabled) {
+      const minSize = Math.max(1, Number(group.minSize) || 2);
+      const maxSize = Math.max(minSize, Number(group.maxSize) || minSize);
+      const capacity = Math.max(0, maxAlive - alive);
+      if (capacity < minSize) return 0;
+      count = Math.min(minSize + Math.floor(Math.random() * (maxSize - minSize + 1)), capacity);
+    } else if (alive >= maxAlive) {
+      return 0;
+    }
+    const point = this._pickLocalEnemySpawnPoint(player, config);
+    if (!point) return 0;
+    const created = this._spawnLocalEnemy(name, count, point.x, point.y);
+    const now = Date.now();
+    for (const enemy of created) {
+      enemy.natural = true;
+      enemy.createdAt = now;
+      enemy.seenInside = false;
+      enemy.outsideSince = null;
+    }
+    // Sürü üyeleri aynı noktada üst üste doğmasın: hafifçe dağıt.
+    if (created.length > 1) {
+      const spread = Number(group.spread) || 70;
+      for (let i = 0; i < created.length; i++) {
+        const angle = (i / created.length) * Math.PI * 2;
+        const radius = spread * 0.4 * (0.6 + Math.random() * 0.5);
+        created[i].x = point.x + Math.cos(angle) * radius;
+        created[i].y = point.y + Math.sin(angle) * radius;
+      }
+    }
+    return created.length;
+  }
+
+  _updateLocalEnemySpawns(deltaMs) {
+    const player = this.scene && this.scene.player;
+    if (!player || this.dead) return;
+    const playerHealth = Number(player.health);
+    if (Number.isFinite(playerHealth) && playerHealth <= 0) return;
+    const dtSec = Math.max(0, Math.min(250, Number(deltaMs) || 0)) / 1000;
+    if (dtSec <= 0) return;
+    const defs = getEnemyDefs() || {};
+    const g = getEnemiesGlobal() || {};
+    const despawnGlobal = g.despawn || {};
+    const state = this._timeState();
+    const bloodMoon = Boolean(state.bloodMoon);
+    const nowAbs = Date.now();
+    let despawned = false;
+
+    // 1) Doğal düşmanların despawn'ı: görülüp viewport dışında kalma / ömür.
+    for (let i = this.localEnemies.length - 1; i >= 0; i--) {
+      const enemy = this.localEnemies[i];
+      if (!enemy || !enemy.natural) continue;
+      const def = defs[enemy.name] || {};
+      const despawn = { ...despawnGlobal, ...(def.despawn || {}) };
+      const outsideMs = Number(despawn.outsideViewportMs) >= 0
+        ? Number(despawn.outsideViewportMs) : 3500;
+      const maxLifetime = Number(despawn.maxLifetimeMs) || 0;
+      const unseenGraceMs = Number(despawn.unseenGraceMs) || 12000;
+      const createdAt = Number(enemy.createdAt) || 0;
+      if (maxLifetime > 0 && nowAbs - createdAt >= maxLifetime) {
+        this.localEnemies.splice(i, 1);
+        despawned = true;
+        continue;
+      }
+      if (this._localEnemyInsideViewport(player, enemy)) {
+        enemy.seenInside = true;
+        enemy.outsideSince = null;
+      } else {
+        const graceExpired = enemy.seenInside || nowAbs - createdAt >= unseenGraceMs;
+        if (graceExpired) {
+          if (enemy.outsideSince === null || enemy.outsideSince === undefined) {
+            enemy.outsideSince = nowAbs;
+          }
+          if (nowAbs - Number(enemy.outsideSince) >= outsideMs) {
+            this.localEnemies.splice(i, 1);
+            despawned = true;
+          }
+        }
+      }
+    }
+    if (despawned) {
+      this._fire('enemiesUpdate', {
+        t: nowAbs,
+        enemies: this.localEnemies.map((entry) => ({ ...entry })),
+        projectiles: this._serializeLocalProjectiles()
+      });
+    }
+
+    const minutes = this._gameMinutes();
+    const pressure = bloodMoon ? bloodMoonPressure(this._localNowMs(), this._dayLength()) : 0;
+    const rateMult = bloodMoon ? 1.5 + pressure * 0.9 : 1;
+    const aliveMult = bloodMoon ? 1.4 + pressure * 0.6 : 1;
+    const maxAliveFor = (config) => {
+      const base = Math.max(1, Number(config.spawn && config.spawn.maxAlive) || 1);
+      return bloodMoon ? Math.max(base, Math.ceil(base * aliveMult)) : base;
+    };
+
+    // 2) Kanlı aya girer girmez tüm türlerden ani doğum dalgası.
+    if (bloodMoon && !this._localBloodMoon) {
+      for (const name of Object.keys(defs)) {
+        const config = defs[name];
+        if (!config || !config.spawn || config.spawn.ruinGuardian) continue;
+        const target = maxAliveFor(config);
+        let guard = 0;
+        while (this.localEnemies.filter((enemy) => enemy && enemy.name === name).length < target
+          && guard++ < target + 6) {
+          if (this._spawnLocalEnemyForConfig(name, config, player, target) <= 0) break;
+        }
+        this._localEnemySpawnAcc.set(name, 0);
+      }
+    }
+    this._localBloodMoon = bloodMoon;
+
+    // 3) Zaman penceresine göre yavaş doğum.
+    for (const name of Object.keys(defs)) {
+      const config = defs[name];
+      if (!config || !config.spawn || config.spawn.ruinGuardian) {
+        this._localEnemySpawnAcc.set(name, 0);
+        continue;
+      }
+      if (!this._enemyWindowActive(config.spawn, minutes, bloodMoon)) {
+        this._localEnemySpawnAcc.set(name, 0);
+        continue;
+      }
+      const rate = Math.max(0, Number(config.spawn.ratePerSecond) || 0) * rateMult;
+      if (rate <= 0) continue;
+      const maxAlive = maxAliveFor(config);
+      let acc = (this._localEnemySpawnAcc.get(name) || 0) + rate * dtSec;
+      if (this.localEnemies.filter((enemy) => enemy && enemy.name === name).length >= maxAlive) {
+        this._localEnemySpawnAcc.set(name, Math.min(acc, 1));
+        continue;
+      }
+      while (acc >= 1) {
+        if (this.localEnemies.filter((enemy) => enemy && enemy.name === name).length >= maxAlive) break;
+        acc -= 1;
+        if (this._spawnLocalEnemyForConfig(name, config, player, maxAlive) <= 0) {
+          acc = Math.min(acc + 0.1, 1);
+          break;
+        }
+      }
+      this._localEnemySpawnAcc.set(name, Math.min(acc, 1));
     }
   }
 

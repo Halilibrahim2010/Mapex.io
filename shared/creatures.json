@@ -478,6 +478,81 @@
         ],
         "gold": 6
       },
+      "Kum Hayaleti": {
+        "charKey": "char20",
+        "spawn": {
+          "startTime": "00:00",
+          "endTime": "00:00",
+          "ratePerSecond": 0.14,
+          "maxAlive": 4,
+          "biomes": [
+            "desert"
+          ],
+          "group": {
+            "enabled": false
+          }
+        },
+        "despawn": {
+          "outsideViewportMs": 4000,
+          "maxLifetimeMs": 200000
+        },
+        "stats": {
+          "speed": 88,
+          "health": 110,
+          "damage": 16
+        },
+        "attack": {
+          "type": "melee",
+          "range": 62,
+          "hitRange": 84,
+          "cooldownMs": 1300,
+          "animation": "punch",
+          "animationDurationMs": 520,
+          "hitDelayMs": 170,
+          "moveSpeedFactorDuringAttack": 0
+        },
+        "ai": {
+          "style": "stalker",
+          "detectionRange": 620,
+          "leash": {
+            "engageRange": 520,
+            "breakRange": 680,
+            "cooldownMs": 2400
+          },
+          "wanderRadius": 190,
+          "wanderIntervalMs": 4000,
+          "wanderSpeedFactor": 0.4,
+          "combatSpeedFactor": 1,
+          "surroundRadius": 56,
+          "orbitSpeed": 0.4,
+          "steering": {
+            "separationRadius": 68,
+            "targetWeight": 1,
+            "wanderWeight": 0.4,
+            "orbitWeight": 0.5
+          },
+          "personality": {
+            "aggression": 0.66,
+            "noise": 0.2,
+            "orbitBias": 0.45,
+            "noiseSpeed": 1.4,
+            "speedJitter": 0.1
+          }
+        },
+        "loot": [
+          {
+            "itemId": "sand_glass",
+            "count": 1,
+            "countMax": 2
+          },
+          {
+            "itemId": "berry",
+            "count": 1,
+            "countMax": 1
+          }
+        ],
+        "gold": 5
+      },
       "Harabe Bekçisi": {
         "charKey": "char18",
         "spawn": {
