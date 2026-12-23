@@ -109,7 +109,7 @@ export class PauseMenu {
       { label: 'Ayarlar', action: () => { self.close(); if (self.scene.settingsPanel) self.scene.settingsPanel.openPanel(() => self.toggle()); } },
       { label: 'Envanter', action: () => { self.close(); self.callbacks.onOpenInventory(); } },
       { label: 'Başarımlar', action: () => { self.close(); if (self.callbacks.onOpenAchievements) self.callbacks.onOpenAchievements(); } },
-      { label: 'Canavar Günlüğü / Av Rehberi', action: () => { self.close(); if (self.callbacks.onOpenBestiary) self.callbacks.onOpenBestiary(); } },
+      { label: 'Canavar Günlüğü', action: () => { self.close(); if (self.callbacks.onOpenBestiary) self.callbacks.onOpenBestiary(); } },
       { label: 'Dükkan', action: () => { self.close(); if (self.callbacks.onOpenShop) self.callbacks.onOpenShop(); } },
       { label: 'Nasıl Oynanır?', action: () => { self.close(); if (self.callbacks.onOpenHelp) self.callbacks.onOpenHelp(); } },
       { label: 'Ana Menü', action: () => {

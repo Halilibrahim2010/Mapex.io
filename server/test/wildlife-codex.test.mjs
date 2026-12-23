@@ -198,8 +198,12 @@ function texts(panel) {
   check('yardım metni Sekme ile Av Rehberi’ni anlatır',
     help.includes('Av Rehberi') && help.includes('Sekme'));
   const pauseSrc = fs.readFileSync(path.join(root, 'src/ui/PauseMenu.js'), 'utf8');
-  check('duraklatma menüsü Canavar Günlüğü / Av Rehberi’ni açar',
-    pauseSrc.includes('Canavar Günlüğü / Av Rehberi'));
+  check('duraklatma menüsü Canavar Günlüğü’nü açar (etiket taşmaz)',
+    pauseSrc.includes("{ label: 'Canavar Günlüğü', action: () => { self.close(); if (self.callbacks.onOpenBestiary)"));
+  const panelSrc = fs.readFileSync(path.join(root, 'src/ui/BestiaryPanel.js'), 'utf8');
+  check('günlük paneli tıklanabilir sekme etiketi ve yön ipucu taşır',
+    panelSrc.includes("toggleTab.on('pointerup', () => this.toggleMode())")
+      && panelSrc.includes('←/→ veya tekerlek: sayfa'));
 }
 
 console.log(failed === 0 ? '\nAv Rehberi testi geçti' : `\nAv Rehberi testi BAŞARISIZ (${failed})`);
