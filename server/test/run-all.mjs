@@ -55,6 +55,7 @@ const UNIT_TESTS = [
   'consume-cooldown.test.mjs',
   'sand-wraith.test.mjs',
   'durability-warn.test.mjs',
+  'low-health-overlay.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];

@@ -46,6 +46,7 @@ import { DebugOverlay } from '../debug/DebugOverlay.js';
 import { applySessionState } from '../account/index.js';
 import { hasSeenTutorial, markTutorialSeen, hasSeenHint, markHintSeen } from '../core/TutorialStorage.js';
 import { collectDurabilityWarnings } from '../core/ToolDurability.js';
+import { LowHealthOverlay } from '../ui/LowHealthOverlay.js';
 
 const CURSOR_TIP_OFFSET_X = -6;
 const CURSOR_TIP_OFFSET_Y = -10;
@@ -120,6 +121,8 @@ export class MainScene extends Phaser.Scene {
 
     this.hud = new Hud(this);
     this.hud.create();
+    this.lowHealthOverlay = new LowHealthOverlay(this);
+    this.lowHealthOverlay.create();
     // Üst şeritler: etkinlik / görev / başarım bildirimleri.
     this.eventBanner = new EventBanner(this);
     // Mini harita (oyun başlayınca görünür olur; M ile aç/kapa).
@@ -161,6 +164,7 @@ export class MainScene extends Phaser.Scene {
       const h = gameSize.height;
       if (this.dayNight) this.dayNight.refreshSize(w, h);
       if (this.minimap) this.minimap.layout(w, h);
+      if (this.lowHealthOverlay) this.lowHealthOverlay.layout(w, h);
       if (this.inventoryView) this.inventoryView.layoutHotbar(w, h);
       if (this._layoutChatUi) this._layoutChatUi();
       // Ekran ölçüsü değişti: sunucuya yeni görünür alanı bildir.
@@ -1201,11 +1205,18 @@ export class MainScene extends Phaser.Scene {
     if (def) this.eventBanner.push({ ...def });
   }
 
-  // Can %30'un altındayken düzenli kalp atışı sesi çalar.
+  // Can %30'un altındayken düzenli kalp atışı sesi çalar ve ekran kenarları
+  // nabız gibi kırmızı vinyetle uyarır.
   _updateLowHealthWarning(delta) {
-    if (!this.isStarted || this.dead || !this.player) return;
-    const max = Number(this.player.maxHealth) > 0 ? Number(this.player.maxHealth) : 100;
-    const health = Number(this.player.health) || 0;
+    const active = Boolean(this.isStarted && !this.dead && this.player);
+    const max = this.player && Number(this.player.maxHealth) > 0
+      ? Number(this.player.maxHealth) : 100;
+    const health = this.player ? (Number(this.player.health) || 0) : 0;
+    if (this.lowHealthOverlay) {
+      const now = this.time && Number.isFinite(this.time.now) ? this.time.now : Date.now();
+      this.lowHealthOverlay.update(health, max, now, active);
+    }
+    if (!active) return;
     if (health > 0 && health / max < 0.3) {
       this._heartbeatTimer = (this._heartbeatTimer || 0) + (Number(delta) || 0);
       if (this._heartbeatTimer >= 1100) {
