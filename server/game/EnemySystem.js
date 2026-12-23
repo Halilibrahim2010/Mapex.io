@@ -2103,6 +2103,18 @@ class EnemySystem {
     if (enemy.health > 0 && usableWeapon && usableWeapon.weapon && usableWeapon.weapon.slow) {
       Rules.applySlowEffect(usableWeapon.weapon.slow, now, enemy);
     }
+    // Taş Balyoz gibi ağır silahlar hedefi geri iter (su/engel varsa durur).
+    const knockback = Number(usableWeapon && usableWeapon.weapon && usableWeapon.weapon.knockback);
+    if (enemy.health > 0 && knockback > 0) {
+      const collision = this.worldCollision;
+      Rules.applyKnockback(
+        enemy,
+        player.x,
+        player.y,
+        knockback,
+        (x, y) => Boolean(collision && (collision.isBlockedAt(x, y) || collision.isWaterAt(x, y)))
+      );
+    }
     if (enemy.health <= 0) {
       this.killEnemy(io, enemy, socketId, { weaponId: player.heldItem || null });
     }

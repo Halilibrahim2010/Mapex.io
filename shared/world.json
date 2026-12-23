@@ -941,7 +941,8 @@
         "damageBonus": 40,
         "rangeBonus": 4,
         "cooldownMs": 640,
-        "energyCost": 16
+        "energyCost": 16,
+        "knockback": 72
       },
       "maxStack": 1,
       "durability": {

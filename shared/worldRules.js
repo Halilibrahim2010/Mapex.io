@@ -823,6 +823,41 @@
     return null;
   }
 
+  // Vuruş geri itmesi: hedefi kaynak noktadan uzağa doğru kademeli olarak
+  // iter; su veya engel varsa durur. Sunucu ve çevrimdışı mod aynı kuralı
+  // kullanır. isBlocked(x,y) sağlanmazsa serbest kabul edilir.
+  function applyKnockback(target, fromX, fromY, distance, isBlocked) {
+    if (!target) return { moved: 0, x: Number(target && target.x) || 0, y: Number(target && target.y) || 0 };
+    const total = Math.max(0, Number(distance) || 0);
+    const startX = Number(target.x) || 0;
+    const startY = Number(target.y) || 0;
+    if (!(total > 0)) return { moved: 0, x: startX, y: startY };
+    let dx = startX - (Number(fromX) || 0);
+    let dy = startY - (Number(fromY) || 0);
+    let len = Math.hypot(dx, dy);
+    if (len < 1e-4) {
+      dx = 1;
+      dy = 0;
+      len = 1;
+    }
+    const ux = dx / len;
+    const uy = dy / len;
+    const steps = Math.max(1, Math.ceil(total / 8));
+    const step = total / steps;
+    let x = startX;
+    let y = startY;
+    for (let i = 0; i < steps; i++) {
+      const nx = x + ux * step;
+      const ny = y + uy * step;
+      if (typeof isBlocked === 'function' && isBlocked(nx, ny)) break;
+      x = nx;
+      y = ny;
+    }
+    target.x = x;
+    target.y = y;
+    return { moved: Math.hypot(x - startX, y - startY), x, y };
+  }
+
   // Elde tutulan silah + temel yumruk ayarından melee vuruş profilini üretir.
   // Menzil, bekleme, enerji ve hasar hem istemcide hem sunucuda aynı kuraldan
   // hesaplanır; böylece mızrak/balyoz gibi silah türleri JSON ile eklenebilir.
@@ -1521,6 +1556,7 @@
     nearbyPlaceable,
     craftingStationNearby,
     applySlowEffect,
+    applyKnockback,
     achievementProgress,
     ruinAt,
     resolveVariant,

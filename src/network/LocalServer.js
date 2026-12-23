@@ -14,7 +14,8 @@ import {
   steerDirection, chooseFleeTarget, pickWanderTarget, findWaterEdge,
   chooseDetour, spawnAllowed, meleeAttackProfile,
   craftingStationNearby, achievementProgress,
-  isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt
+  isRangedWeapon, arrowFlightParams, arrowDamageAtDistance, distanceMultiplierAt,
+  applyKnockback
 } from '../core/SharedRules.js';
 import {
   parseCommand,
@@ -3078,6 +3079,18 @@ export class LocalServer {
     if (distance > profile.range) return;
     this._lastAttackAt = now;
     enemy.health = Math.max(0, (Number(enemy.health) || 0) - damage);
+    // Taş Balyoz gibi ağır silahlar: sunucudaki EnemySystem.knockback ile
+    // aynı kural (su/engel varsa geri itme durur).
+    if (enemy.health > 0 && heldDef && heldDef.weapon && usable
+      && Number(heldDef.weapon.knockback) > 0) {
+      applyKnockback(
+        enemy,
+        player.x,
+        player.y,
+        Number(heldDef.weapon.knockback),
+        (x, y) => this._blockedForAnimal(x, y)
+      );
+    }
     // Buz Hançeri gibi yavaşlatan silahlar: sunucu EnemySystem ile aynı kural.
     if (enemy.health > 0 && heldDef && heldDef.weapon && usable && heldDef.weapon.slow) {
       const slowMul = Number(heldDef.weapon.slow.multiplier);

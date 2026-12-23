@@ -150,6 +150,9 @@ export class InventoryView {
           const sec = (Number(def.weapon.slow.durationMs) / 1000).toFixed(1);
           parts.push(`vuruşta ${sec} sn yavaşlatır (x${Number(def.weapon.slow.multiplier || 1).toFixed(2)})`);
         }
+        if (Number(def.weapon.knockback) > 0) {
+          parts.push(`vuruşta ${Math.round(Number(def.weapon.knockback))}px geri iter`);
+        }
       }
     }
     if (def.ammo) parts.push('yay mühimmatı');
