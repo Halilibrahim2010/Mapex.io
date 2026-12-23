@@ -1911,6 +1911,40 @@ export class MainScene extends Phaser.Scene {
     if (this.enemySystem) this.enemySystem.sync(payload || { enemies: [] });
   }
 
+  // Düşman öldürüldü (sunucu genel yayını veya offline): kısa dağılma
+  // efekti, tıklama halkası ve özel yenilme sesi.
+  onEnemyKilled(data) {
+    if (!data) return;
+    const x = Number(data.x) || 0;
+    const y = Number(data.y) || 0;
+    if (this.sfx && this.sfx.enemyDown) this.sfx.enemyDown();
+    this.spawnClickEffect(x, y);
+    this.spawnKillBurst(x, y);
+  }
+
+  spawnKillBurst(x, y) {
+    if (!this.add || typeof this.add.circle !== 'function') return;
+    try {
+      const ring = this.add.circle(x, y, 10, 0x000000, 0).setDepth(9000);
+      if (ring.setStrokeStyle) ring.setStrokeStyle(2, 0xffd166, 0.9);
+      const cleanup = () => {
+        if (ring && ring.destroy) ring.destroy();
+      };
+      if (this.tweens && typeof this.tweens.add === 'function') {
+        this.tweens.add({
+          targets: ring,
+          scale: 2.8,
+          alpha: 0,
+          duration: 420,
+          ease: 'Cubic.easeOut',
+          onComplete: cleanup
+        });
+      } else {
+        cleanup();
+      }
+    } catch (error) { /* görsel efekt oyunu durdurmasın */ }
+  }
+
   // Vahşi hayat karesi (sunucu veya offline moddan).
   applyAnimalsUpdate(payload) {
     if (this.animals) this.animals.sync(payload || { animals: [] });

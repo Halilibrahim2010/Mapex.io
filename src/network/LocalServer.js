@@ -2547,6 +2547,15 @@ export class LocalServer {
   _recordEnemyKill(enemy, weaponId = null) {
     if (!enemy || !enemy.name) return;
     const name = enemy.name;
+    // Sunucudaki EnemySystem.killEnemy ile aynı genel bildirim: istemci
+    // yenilme sesi ve dağılma efektini bu olayla tetikler.
+    this._fire('enemyKilled', {
+      id: enemy.id || null,
+      name,
+      x: Number(enemy.x) || 0,
+      y: Number(enemy.y) || 0,
+      by: 'local'
+    });
     // Düşman ganimeti (offline): creatures.json "loot" listesi yere serilir.
     const enemyDefs = getEnemyDefs() || {};
     const loot = (enemyDefs[name] && Array.isArray(enemyDefs[name].loot)) ? enemyDefs[name].loot : [];

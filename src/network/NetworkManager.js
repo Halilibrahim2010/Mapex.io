@@ -210,6 +210,11 @@ export class NetworkManager {
       if (this.scene.applyEnemiesUpdate) this.scene.applyEnemiesUpdate(payload);
     });
 
+    // Düşman öldürüldü: kısa dağılma efekti + ses (sunucu genel yayını).
+    this.on("enemyKilled", (payload) => {
+      if (this.scene.onEnemyKilled) this.scene.onEnemyKilled(payload || {});
+    });
+
     // Vahşi hayat karesi: { t, animals: [...] } (hayvanlar sunucuda yaşar).
     this.on("animalsState", (payload) => {
       if (this.scene.applyAnimalsUpdate) this.scene.applyAnimalsUpdate(payload);

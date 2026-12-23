@@ -449,6 +449,48 @@ export class SoundFX {
     }
   }
 
+  // Düşman yenildi: kısa alçak gövde + dağılan parlak iki notalı çınlama.
+  enemyDown() {
+    const ctx = this._ctx();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const thump = ctx.createOscillator();
+    thump.type = 'triangle';
+    thump.frequency.setValueAtTime(160, t);
+    thump.frequency.exponentialRampToValueAtTime(55, t + 0.18);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.32, t);
+    tg.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+    thump.connect(tg).connect(this._output());
+    thump.start(t);
+    thump.stop(t + 0.28);
+    const src = ctx.createBufferSource();
+    src.buffer = this._noiseBuffer(ctx, 0.12);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1200, t);
+    bp.frequency.exponentialRampToValueAtTime(400, t + 0.14);
+    bp.Q.value = 0.9;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.16, t);
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    src.connect(bp).connect(ng).connect(this._output());
+    src.start(t);
+    [784, 1046].forEach((freq, i) => {
+      const start = t + 0.05 + i * 0.07;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, start);
+      g.gain.linearRampToValueAtTime(0.11, start + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.2);
+      osc.connect(g).connect(this._output());
+      osc.start(start);
+      osc.stop(start + 0.22);
+    });
+  }
+
   // Ağaç kırılma sesi: daha derin çatlama + uzun düşen gürültü
   treeBreak() {
     const ctx = this._ctx();

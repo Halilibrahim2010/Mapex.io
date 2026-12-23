@@ -58,6 +58,7 @@ const UNIT_TESTS = [
   'low-health-overlay.test.mjs',
   'fishing-lure.test.mjs',
   'local-enemy-weather.test.mjs',
+  'enemy-kill-feedback.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];
