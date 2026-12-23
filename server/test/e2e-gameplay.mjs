@@ -369,6 +369,20 @@ async function main() {
     Boolean(caughtFish) && typeof caughtFish.itemId === 'string',
     JSON.stringify(caughtFish));
 
+  // Tüy Yem: sunucu yemi tüketir ve fishCaught yükünde bildirir.
+  ahmet.socket.emit('chatSend', { kind: 'chat', text: '/give Ahmet feather_lure 1' });
+  await sleep(300);
+  ahmet.events.fishCaught.length = 0;
+  await sleep(3600);
+  ahmet.socket.emit('fish', {});
+  await sleep(400);
+  const luredCatch = ahmet.events.fishCaught[0];
+  const lastInvAfterLure = ahmet.events.inventoryState[ahmet.events.inventoryState.length - 1];
+  check('tüy yemli av lureUsed bildirir ve yemi tüketir',
+    Boolean(luredCatch && luredCatch.lureUsed === 'feather_lure')
+      && total(lastInvAfterLure, 'feather_lure') === 0,
+    JSON.stringify({ caught: luredCatch, lureLeft: total(lastInvAfterLure, 'feather_lure') }));
+
   // --- 3. Ölümde envanterin yarısı düşer -----------------------------------
   ahmet.socket.emit('give', {});
   ahmet.socket.emit('chatSend', { kind: 'chat', text: '/give Mehmet wood 5' });

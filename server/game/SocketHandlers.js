@@ -1497,11 +1497,13 @@ function attachSocketHandlers(io, world, store, clock, players, authLayer, admin
       }
       socket.emit('inventoryState', result.snapshot);
       const itemDef = GameData.def(result.itemId) || {};
-      socket.emit('fishCaught', {
+      const caughtPayload = {
         itemId: result.itemId,
         name: itemDef.name || result.itemId,
         count: result.count
-      });
+      };
+      if (result.lureUsed) caughtPayload.lureUsed = result.lureUsed;
+      socket.emit('fishCaught', caughtPayload);
       void persistInventory(socket.id, result.snapshot);
       if (waterKind) socket.emit('fishWater', { waterKind, weather: weatherType });
       achievements.recordFish(socket.id, result.itemId, weatherType);

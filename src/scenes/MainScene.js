@@ -1640,6 +1640,23 @@ export class MainScene extends Phaser.Scene {
         durationMs: template.durationMs || 3500
       });
     }
+    if (data.lureUsed) {
+      const lureDef = this.inventoryDefOf ? this.inventoryDefOf(data.lureUsed) : null;
+      const lureName = (lureDef && lureDef.name) || data.lureUsed;
+      const lureTemplate = defs.lureUsed || {
+        id: 'lureUsed', kind: 'notice', title: 'Yem Harcandı',
+        text: '{item} nadir av şansını artırdı ve harcandı.', durationMs: 2600
+      };
+      if (this.eventBanner) {
+        this.eventBanner.push({
+          id: lureTemplate.id || 'lureUsed',
+          kind: lureTemplate.kind || 'notice',
+          title: lureTemplate.title || 'Yem Harcandı',
+          text: String(lureTemplate.text || '{item} harcandı.').replace('{item}', lureName),
+          durationMs: lureTemplate.durationMs || 2600
+        });
+      }
+    }
   }
 
   // Alet/silah dayanıklılığı kritik seviyeye düşünce veya kırılınca bir kez

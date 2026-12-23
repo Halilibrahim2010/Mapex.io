@@ -1096,6 +1096,13 @@
         "Nefesin tükendi…",
         "Sonun geldi, kimse görmedi…"
       ]
+    },
+    "lureUsed": {
+      "id": "lureUsed",
+      "kind": "notice",
+      "title": "Yem Harcandı",
+      "text": "{item} nadir av şansını artırdı ve harcandı.",
+      "durationMs": 2600
     }
   },
   "help": {
@@ -1141,6 +1148,7 @@
           "Ağaç, canavar, üretim ve başarımlar XP kazandırır; seviye atlayınca güçlenirsin.",
           "Erzak sandıklarını kır, canavar ganimetleriyle Kahraman İksiri üret.",
           "Olta ile göl kenarında balık tut (G); balıklar can ve enerji verir.",
+          "Tüy Yem envanterdeyken her avda 1 adet harcanır ve nadir balık şansını x1.6 yapar.",
           "B: dükkan — altınla alışveriş yap, fazla kaynakları altına sat; listeyi fare tekerleğiyle sayfalara böl."
         ]
       },

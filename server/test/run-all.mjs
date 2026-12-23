@@ -56,6 +56,7 @@ const UNIT_TESTS = [
   'sand-wraith.test.mjs',
   'durability-warn.test.mjs',
   'low-health-overlay.test.mjs',
+  'fishing-lure.test.mjs',
   'polish.test.mjs',
   'performance.test.mjs'
 ];

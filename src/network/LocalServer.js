@@ -744,9 +744,20 @@ export class LocalServer {
       }
     }
     const weatherType = (this._timeState().weather && this._timeState().weather.type) || 'clear';
+    // Tüy Yem gibi yemler: nadir av şansını çarpar ve başarılı avda bir adet
+    // harcanır (sunucudaki InventoryStore.fish ile aynı kural).
+    const lureSlot = this.inventory.find((slot) => {
+      if (!slot || !slot.itemId || !(slot.count > 0)) return false;
+      const item = getObjectDef(slot.itemId);
+      return Boolean(item && item.lure && Number(item.lure.rareMultiplier) > 1);
+    }) || null;
+    const lureDef = lureSlot ? getObjectDef(lureSlot.itemId) : null;
+    const lureMultiplier = lureDef && lureDef.lure
+      ? Math.max(1, Number(lureDef.lure.rareMultiplier) || 1)
+      : 1;
     const rareMultiplier = fishingRareMultiplier(
       defs, getWeatherDefs(), waterKind || 'lake', weatherType
-    );
+    ) * lureMultiplier;
     const rareIds = Array.isArray(defs.rareItems) ? defs.rareItems : [];
     const pool = defs.pool
       .filter((entry) => entry && entry.itemId && getObjectDef(entry.itemId) && Number(entry.weight) > 0)
@@ -767,13 +778,20 @@ export class LocalServer {
     if (added <= 0) return;
     this._lastFishAt = now;
     if (defs.requiresItem) this._wearTool(defs.requiresItem, 1);
+    let lureUsed = null;
+    if (lureSlot && lureMultiplier > 1) {
+      this._remove(lureSlot.itemId, 1);
+      lureUsed = lureSlot.itemId;
+    }
     this._fire('inventoryState', this._snapshot());
     const def = getObjectDef(chosen.itemId) || {};
-    this._fire('fishCaught', {
+    const caught = {
       itemId: chosen.itemId,
       name: def.name || chosen.itemId,
       count: added
-    });
+    };
+    if (lureUsed) caught.lureUsed = lureUsed;
+    this._fire('fishCaught', caught);
     this._fire('fishWater', { waterKind: waterKind || 'lake', weather: weatherType });
     this._unlockByTrigger('fish_catch', (achievement) =>
       (!achievement.itemId || achievement.itemId === chosen.itemId)
