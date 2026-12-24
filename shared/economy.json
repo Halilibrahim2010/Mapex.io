@@ -220,6 +220,15 @@
       "trigger": "craft_item",
       "itemId": "wolf_spear",
       "count": 1
+    },
+    {
+      "id": "lamp_lighter",
+      "name": "Fenerci",
+      "desc": "Kor Feneri’ni yaktın. Karanlık artık senin mahallene giremiyor.",
+      "gold": 55,
+      "trigger": "craft_item",
+      "itemId": "ember_lantern",
+      "count": 1
     }
   ],
   "progression": {
@@ -485,6 +494,12 @@
         "itemId": "wolf_spear",
         "count": 1,
         "price": 280
+      },
+      {
+        "id": "ember_lantern",
+        "itemId": "ember_lantern",
+        "count": 1,
+        "price": 200
       }
     ],
     "sell": [
@@ -695,6 +710,10 @@
       {
         "itemId": "wolf_spear",
         "price": 98
+      },
+      {
+        "itemId": "ember_lantern",
+        "price": 64
       }
     ]
   }

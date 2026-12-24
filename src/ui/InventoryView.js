@@ -177,6 +177,15 @@ export class InventoryView {
         const pct = Math.round((1 - Number(def.placeable.aura.slow && def.placeable.aura.slow.multiplier || 1)) * 100);
         parts.push(`çevresindeki düşmanları %${pct} yavaşlatır (${Math.round(Number(def.placeable.aura.radius) || 0)}px)`);
       }
+      if (def.placeable.aura && def.placeable.aura.kind === 'damageEnemies') {
+        const dps = Number(def.placeable.aura.damagePerSecond) || 0;
+        if (dps > 0) {
+          parts.push(`çevresindeki düşmanlara saniyede ${dps} hasar verir (${Math.round(Number(def.placeable.aura.radius) || 0)}px)`);
+        }
+      }
+      if (def.light && Number(def.light.radius) > 0) {
+        parts.push(`ışık yarıçapı ${Math.round(Number(def.light.radius))}px`);
+      }
       parts.push('F ile yerleştir');
     }
     // İstasyon isteyen tariflerin çıktısı için hangi istasyonun gerektiğini söyle.

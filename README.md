@@ -67,9 +67,9 @@ yeterlidir.
   kesme hızını değiştirir; Buz Hançeri vuruşta düşmanı yavaşlatır. Kamp ateşi,
   çadır, meşale, sandık, fıçı, taş duvar, ahşap çit, Kırağı Totemi (çevresini
   yavaşlatan buz aurası) ve Kor Totemi (ateş canavarlarının kor parçalarından
-  yapılan, çevresindeki düşmanlara saniyede 10 hasar veren alev aurası)
-  yerleştirilebilir (`F` ile koy, `E` ile aç/geri al); totemler mini haritada
-  halkayla görünür. Kırağı Bombası (`G`) kalabalığı yavaşlatır, Kırağı Totemi
+  yapılan, çevresindeki düşmanlara saniyede 10 hasar veren alev aurası) ve
+  Kor Parçası'ndan yapılan 260px ışık yarıçaplı Kor Feneri yerleştirilebilir
+  (`F` ile koy, `E` ile aç/geri al); totemler mini haritada halkayla görünür. Kırağı Bombası (`G`) kalabalığı yavaşlatır, Kırağı Totemi
   kalıcı alan yavaşlatması sağlar.
 - **Yiyecek, ganimet ve iksirler** — Çilek çalılarından çilek topla, çilek
   yahnisi pişir; kamp ateşi yanında Balık Çorbası ve Kamp Ziyafeti gibi

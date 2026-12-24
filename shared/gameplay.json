@@ -214,6 +214,27 @@
         }
       },
       {
+        "id": "ember_lantern",
+        "inputs": [
+          {
+            "itemId": "ember_shard",
+            "count": 1
+          },
+          {
+            "itemId": "stone",
+            "count": 2
+          },
+          {
+            "itemId": "stick",
+            "count": 1
+          }
+        ],
+        "output": {
+          "itemId": "ember_lantern",
+          "count": 1
+        }
+      },
+      {
         "id": "frost_bomb",
         "inputs": [
           {
@@ -1263,7 +1284,8 @@
           "Kamp ateşinin yanında Balık Çorbası ve Kamp Ziyafeti pişir (envanterde tarife tıkla).",
           "Çadır kur: ölünce en yakın çadırının yanında yeniden doğarsın.",
           "Ölünce envanterinin yarısı yere düşer — dikkatli ol!",
-          "Harabe Muhafızı saate bağlı değildir ve yuvasından uzaklaşmaz; kanlı ay tüm doğal canavarları tavan dahilinde uyandırır."
+          "Harabe Muhafızı saate bağlı değildir ve yuvasından uzaklaşmaz; kanlı ay tüm doğal canavarları tavan dahilinde uyandırır.",
+          "Kor Feneri kur (F): 260px ışık yarıçapıyla geceyi aydınlatır; Kor Parçası + 2 taş + çubukla üretilir."
         ]
       },
       {

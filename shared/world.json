@@ -1326,6 +1326,35 @@
       },
       "stackLabel": "Meşale"
     },
+    "ember_lantern": {
+      "footprint": {
+        "h": 1,
+        "w": 1
+      },
+      "interaction": "none",
+      "kind": "decor",
+      "name": "Kor Feneri",
+      "light": {
+        "radius": 260,
+        "strength": 0.95
+      },
+      "placeable": {
+        "range": 90
+      },
+      "spawn": {
+        "chance": 0
+      },
+      "sprite": {
+        "depth": 40,
+        "groundOffset": -10,
+        "originY": 0.9,
+        "scale": 3,
+        "textures": [
+          "assets/Objects/Decor/EmberLantern.png"
+        ]
+      },
+      "stackLabel": "Kor Feneri"
+    },
     "red_essence": {
       "footprint": {
         "h": 1,
